@@ -16,6 +16,7 @@
 
 mod mock_peer_cert_store;
 mod mock_platform;
+mod rounds;
 
 use app_spdm_requester::handle;
 use mock_peer_cert_store::MockPeerCertStore;
@@ -290,6 +291,9 @@ fn run() -> Result<(), u32> {
 
         round += 1;
         pw_log::info!("auth round {} complete", round as u32);
+        if round >= rounds::MAX_ROUNDS {
+            return Ok(());
+        }
     }
 }
 
