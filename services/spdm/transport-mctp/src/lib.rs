@@ -22,6 +22,8 @@ use openprot_mctp_api::{MctpClient, MctpListener, MctpReqChannel, MctpRespChanne
 use spdm_lib::codec::MessageBuf;
 use spdm_lib::platform::transport::{SpdmTransport, TransportError, TransportResult};
 
+pub mod pal;
+
 /// MCTP message type for SPDM (DMTF DSP0236 §4.2.1)
 const MCTP_MSG_TYPE_SPDM: u8 = 0x05;
 
