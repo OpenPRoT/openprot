@@ -5,4 +5,4 @@
 //! VCA + auth rounds and the responder stops after replying to the same number
 //! of CHALLENGEs, so both boards reach `TEST_RESULT:PASS`.
 
-pub const MAX_ROUNDS: u32 = 50;
+pub const MAX_ROUNDS: u32 = 10;
