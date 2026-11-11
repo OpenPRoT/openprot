@@ -43,6 +43,25 @@ const RESPONDER_EID: u8 = 9;
 /// Maximum certificate chain size (bytes).
 const MAX_CERT_SIZE: u16 = 512;
 
+/// Log an SPDM message: direction, step, length, and the first 16 bytes
+/// as big-endian hex words (byte 0 = SPDM version, byte 1 = request/response code).
+fn log_msg(dir: &str, step: &str, buf: &MessageBuf<'_>) {
+    let d = buf.message_data().unwrap_or(&[]);
+    let mut head = [0u8; 16];
+    head[..d.len().min(16)].copy_from_slice(&d[..d.len().min(16)]);
+    let w = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+    pw_log::info!(
+        "{} {}: len={} {:08x} {:08x} {:08x} {:08x}",
+        dir as &str,
+        step as &str,
+        d.len() as u32,
+        w(0) as u32,
+        w(4) as u32,
+        w(8) as u32,
+        w(12) as u32
+    );
+}
+
 #[entry]
 fn entry() {
     match run() {
@@ -115,6 +134,7 @@ fn run() -> Result<(), u32> {
             pw_log::error!("generate_get_version failed on round {}", round as u32);
             4u32
         })?;
+        log_msg("TX", "GET_VERSION", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -129,6 +149,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process VERSION failed on round {}", round as u32);
                 6u32
             })?;
+        log_msg("RX", "GET_VERSION", &buf);
 
         // ── GET_CAPABILITIES → CAPABILITIES ──────────────────────────────
 
@@ -140,6 +161,7 @@ fn run() -> Result<(), u32> {
             );
             7u32
         })?;
+        log_msg("TX", "GET_CAPABILITIES", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -154,6 +176,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process CAPABILITIES failed on round {}", round as u32);
                 9u32
             })?;
+        log_msg("RX", "GET_CAPABILITIES", &buf);
 
         // ── NEGOTIATE_ALGORITHMS → ALGORITHMS ────────────────────────────
 
@@ -173,6 +196,7 @@ fn run() -> Result<(), u32> {
             );
             10u32
         })?;
+        log_msg("TX", "NEGOTIATE_ALGORITHMS", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -187,6 +211,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process ALGORITHMS failed on round {}", round as u32);
                 12u32
             })?;
+        log_msg("RX", "NEGOTIATE_ALGORITHMS", &buf);
 
         // ── GET_DIGESTS → DIGESTS ─────────────────────────────────────────
 
@@ -195,6 +220,7 @@ fn run() -> Result<(), u32> {
             pw_log::error!("generate_digest_request failed on round {}", round as u32);
             13u32
         })?;
+        log_msg("TX", "GET_DIGESTS", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -209,6 +235,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process DIGESTS failed on round {}", round as u32);
                 15u32
             })?;
+        log_msg("RX", "GET_DIGESTS", &buf);
 
         // ── GET_CERTIFICATE → CERTIFICATE ────────────────────────────────
         // Request the full certificate chain in one shot (offset=0, length=MAX_CERT_SIZE).
@@ -226,6 +253,7 @@ fn run() -> Result<(), u32> {
             pw_log::error!("generate_get_certificate failed on round {}", round as u32);
             16u32
         })?;
+        log_msg("TX", "GET_CERTIFICATE", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -240,6 +268,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process CERTIFICATE failed on round {}", round as u32);
                 18u32
             })?;
+        log_msg("RX", "GET_CERTIFICATE", &buf);
 
         // ── CHALLENGE → CHALLENGE_AUTH ────────────────────────────────────
         // The mock responder signs with a fixed value; we accept without
@@ -270,6 +299,7 @@ fn run() -> Result<(), u32> {
             );
             20u32
         })?;
+        log_msg("TX", "CHALLENGE", &buf);
         requester
             .context_mut()
             .requester_send_request(&mut buf, RESPONDER_EID)
@@ -284,6 +314,7 @@ fn run() -> Result<(), u32> {
                 pw_log::error!("process CHALLENGE_AUTH failed on round {}", round as u32);
                 22u32
             })?;
+        log_msg("RX", "CHALLENGE", &buf);
 
         // The signature bytes remain in buf; we accept them without cryptographic
         // verification — this is a protocol-layer stress test, not a crypto test.
