@@ -13,8 +13,8 @@
 //! persistent allocators are unsupported (the test stops at CHALLENGE, so
 //! neither chunking nor sessions are exercised).
 
-use core::cell::{Cell, RefCell};
 use core::cell::RefMut;
+use core::cell::{Cell, RefCell};
 use core::convert::Infallible;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
@@ -179,7 +179,11 @@ impl<'s, C: MctpClient> MockPal<'s, C> {
     }
 }
 
-impl<C: MctpClient> SpdmPal for MockPal<'_, C> {}
+impl<C: MctpClient> SpdmPal for MockPal<'_, C> {
+    fn generate_nonce(&self, io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
+        self.fill_random(io, out)
+    }
+}
 
 // ---- transport (delegates to MCTP) ----------------------------------------
 
@@ -431,14 +435,13 @@ impl<C: MctpClient> SpdmPalCertStore for MockPal<'_, C> {
         &self,
         _io: &Self::Io<'_>,
         slot: u8,
-        algo: SpdmPalAsymAlgo,
         signing_input: SigningInput<'_>,
         signature: &mut [u8],
     ) -> PalResult<usize> {
-        check(slot, algo)?;
+        check(slot, SpdmPalAsymAlgo::EccP384)?;
         match signing_input {
             SigningInput::EccP384Digest(_) => {
-                let n = algo.signature_size();
+                let n = SpdmPalAsymAlgo::EccP384.signature_size();
                 signature
                     .get_mut(..n)
                     .ok_or(INVARIANT)?
@@ -459,13 +462,6 @@ impl<C: MctpClient> SpdmPalCertStore for MockPal<'_, C> {
 
     fn key_usage_mask(&self, _slot: u8, _algo: SpdmPalAsymAlgo) -> Option<u16> {
         None
-    }
-
-    fn generate_nonce(&self, _io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
-        for (i, b) in out.iter_mut().enumerate() {
-            *b = ((i + 0x42) & 0xFF) as u8;
-        }
-        Ok(())
     }
 }
 
@@ -521,7 +517,13 @@ impl<C: MctpClient> SpdmPalSessionCrypto for MockPal<'_, C> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn hkdf_expand(&self, _: &impl SpdmPalIo, _: &Self::Key, _: u32, _: &[u8]) -> PalResult<Self::Key> {
+    fn hkdf_expand(
+        &self,
+        _: &impl SpdmPalIo,
+        _: &Self::Key,
+        _: u32,
+        _: &[u8],
+    ) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
