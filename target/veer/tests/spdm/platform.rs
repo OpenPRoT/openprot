@@ -17,10 +17,15 @@
 //! `runtime/userspace/api/spdm-lib/pal/src/cert/store.rs`).
 //!
 //! The store signs with the key of the leaf certificate, through the `Sign`
-//! command of the DPE. The evidence source has no evidence, so the responder
-//! does not advertise measurements.
+//! command of the DPE.
 //!
-//! The service takes the nonce of `CHALLENGE_AUTH` from `CaliptraRandom`.
+//! The evidence is a quote of Caliptra's PCRs. The service sends it as the
+//! value of its one measurement.
+//!
+//! TODO: replace the quote with EAT evidence (OpenPRoT/openprot#850).
+//!
+//! The service takes the nonces of `CHALLENGE_AUTH` and `MEASUREMENTS` from
+//! `CaliptraRandom`.
 
 use core::cell::Cell;
 
@@ -38,6 +43,7 @@ use spdm_lib::protocol::algorithms::{AsymAlgo, ECC_P384_SIGNATURE_SIZE, SHA384_H
 use spdm_lib::protocol::certs::{CertificateInfo, KeyUsageMask};
 use veer_dpe::CaliptraDpe;
 use veer_mailbox::Mailbox;
+use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_rng::CaliptraRng;
 use veer_sha::{CaliptraSha, OwnedSha2Op};
 
@@ -456,15 +462,50 @@ impl<S: CertificateStore> SpdmCertStore for SpdmCertificates<'_, S> {
     }
 }
 
-/// Evidence source with no evidence.
-pub struct NoEvidence;
+/// Evidence source: a quote of Caliptra's PCRs with an ECDSA P-384
+/// signature.
+///
+/// The service asks for the quote several times for one `MEASUREMENTS`
+/// response and sends bytes from more than one of the answers, so the
+/// answers must be equal. Every quote has the same nonce. With one nonce and
+/// unchanged PCRs, Caliptra returned the same quote each time on the
+/// emulator and on the VCK190 FPGA.
+pub struct QuoteEvidence<'m> {
+    source: CaliptraPcrQuote<'m>,
+    nonce: [u8; NONCE_SIZE],
+}
 
-impl SpdmEvidence for NoEvidence {
-    fn pcr_quote(&self, _buffer: &mut [u8], _with_pqc_sig: bool) -> SpdmEvidenceResult<usize> {
-        Err(SpdmEvidenceError::UnsupportedEvidenceType)
+impl<'m> QuoteEvidence<'m> {
+    /// `nonce` is the nonce of every quote.
+    pub fn new(mailbox: &'m Mailbox, nonce: [u8; NONCE_SIZE]) -> Self {
+        Self {
+            source: CaliptraPcrQuote::new(mailbox),
+            nonce,
+        }
+    }
+}
+
+impl SpdmEvidence for QuoteEvidence<'_> {
+    fn pcr_quote(&self, buffer: &mut [u8], with_pqc_sig: bool) -> SpdmEvidenceResult<usize> {
+        if with_pqc_sig {
+            return Err(SpdmEvidenceError::UnsupportedEvidenceType);
+        }
+        let mut quote = PcrQuoteEcdsaP384::new();
+        self.source
+            .quote_ecdsa_p384(&self.nonce, &mut quote)
+            .map_err(|_| SpdmEvidenceError::MissingEvidenceData)?;
+        let quote = quote.as_bytes();
+        buffer
+            .get_mut(..quote.len())
+            .ok_or(SpdmEvidenceError::InvalidEvidenceFormat)?
+            .copy_from_slice(quote);
+        Ok(quote.len())
     }
 
-    fn pcr_quote_size(&self, _with_pqc_sig: bool) -> SpdmEvidenceResult<usize> {
-        Err(SpdmEvidenceError::UnsupportedEvidenceType)
+    fn pcr_quote_size(&self, with_pqc_sig: bool) -> SpdmEvidenceResult<usize> {
+        if with_pqc_sig {
+            return Err(SpdmEvidenceError::UnsupportedEvidenceType);
+        }
+        Ok(size_of::<PcrQuoteEcdsaP384>())
     }
 }

@@ -5,11 +5,11 @@
 //!
 //! The responder runs the `//services/spdm/responder` service over MCTP. It
 //! has one certificate chain, signs with the key of the chain's leaf
-//! certificate and has no measurements. It supports `GET_VERSION`,
-//! `GET_CAPABILITIES`, `NEGOTIATE_ALGORITHMS`, `GET_DIGESTS`,
-//! `GET_CERTIFICATE` and `CHALLENGE`. `platform.rs` has the hash, random
-//! number generator, certificate store and evidence source that the service
-//! needs.
+//! certificate and has one measurement, a quote of Caliptra's PCRs. It
+//! supports `GET_VERSION`, `GET_CAPABILITIES`, `NEGOTIATE_ALGORITHMS`,
+//! `GET_DIGESTS`, `GET_CERTIFICATE`, `CHALLENGE`, `GET_MEASUREMENTS` and
+//! `CHUNK_GET`. `platform.rs` has the hash, random number generator,
+//! certificate store and evidence source that the service needs.
 
 #![no_main]
 #![no_std]
@@ -22,9 +22,10 @@ use openprot_mctp_api::Stack;
 use openprot_mctp_client_ipc::IpcMctpClient;
 use openprot_spdm_responder::{ResponderConfig, SpdmResponder};
 use openprot_spdm_transport_mctp::MctpSpdmTransport;
-use platform::{CaliptraHash, CaliptraRandom, LeafKey, NoEvidence, OneSlot, SpdmCertificates};
+use platform::{CaliptraHash, CaliptraRandom, LeafKey, OneSlot, QuoteEvidence, SpdmCertificates};
 use spdm_lib::codec::MessageBuf;
 use spdm_lib::error::SpdmError;
+use spdm_lib::platform::rng::SpdmRng as _;
 use spdm_lib::platform::transport::SpdmTransport as _;
 use spdm_lib::protocol::CapabilityFlags;
 use spdm_responder_codegen::handle;
@@ -36,8 +37,8 @@ use veer_mailbox::Mailbox;
 /// Size in bytes of the buffer for one SPDM message.
 const MESSAGE_BUF: usize = 2048;
 
-/// The largest SPDM message that the responder sends or receives, which
-/// fits in the 1032 bytes that the MCTP server accepts.
+/// The largest SPDM message that the responder sends or receives without
+/// chunks, which fits in the 1032 bytes that the MCTP server accepts.
 const MAX_SPDM_MESSAGE: u32 = 1024;
 
 /// Size in bytes of the buffer for the leaf certificate.
@@ -87,14 +88,21 @@ fn entry() {
     let mut m1_hash = CaliptraHash::new(&mailbox);
     let mut l1_hash = CaliptraHash::new(&mailbox);
     let mut rng = CaliptraRandom::new(&mailbox);
-    let evidence = NoEvidence;
+    let mut quote_nonce = [0u8; 32];
+    if rng.generate_random_number(&mut quote_nonce).is_err() {
+        fail("no nonce for the PCR quote");
+    }
+    let evidence = QuoteEvidence::new(&mailbox, quote_nonce);
 
-    // The responder has certificates and answers challenges. It has no
-    // measurements.
+    // The responder has certificates, answers challenges and signs its
+    // measurements. A signed `MEASUREMENTS` response is larger than
+    // `MAX_SPDM_MESSAGE`, so the responder sends it in chunks.
     let mut capabilities = ResponderConfig::default_capabilities();
     capabilities.flags = CapabilityFlags::default();
     capabilities.flags.set_cert_cap(1);
     capabilities.flags.set_chal_cap(1);
+    capabilities.flags.set_meas_cap(2);
+    capabilities.flags.set_chunk_cap(1);
     capabilities.data_transfer_size = MAX_SPDM_MESSAGE;
     capabilities.max_spdm_msg_size = MAX_SPDM_MESSAGE;
     let config = ResponderConfig {

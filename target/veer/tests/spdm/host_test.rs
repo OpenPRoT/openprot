@@ -21,6 +21,19 @@
 //! and response from `GET_VERSION` to `CHALLENGE_AUTH`, without the
 //! signature itself. The test records them.
 //!
+//! The test then reads the measurements with `GET_MEASUREMENTS`. The
+//! responder has one measurement, whose value is a quote of Caliptra's PCRs.
+//! The signed `MEASUREMENTS` response does not fit in one message, so the
+//! test reads it in chunks with `CHUNK_GET`. It checks that the key of the
+//! last certificate signed the response, that the digest of the quote is
+//! the hash of the PCRs and the nonce of the quote, and that the key of the
+//! second certificate, the FMC alias certificate, signed the quote. The
+//! order in which Caliptra hashes the bytes of the nonce differs between the
+//! emulator and the FPGA (see `//target/veer/peripherals:pcr_quote`). It
+//! reads the response again on a connection with a smaller
+//! `DataTransferSize`, for which the signature of the response starts in
+//! one chunk and ends in the next.
+//!
 //! Last, it sends two requests for a slot that has no chain,
 //! `GET_CERTIFICATE` and `CHALLENGE`, and checks that the responder answers
 //! each with an error. It checks that the responder still answers
@@ -41,7 +54,7 @@ use caliptra_mcu_testing_common::i3c_socket::BufferedStream;
 use mctp_i3c_ids::{HOST_EID, OWN_EID};
 use p384::ecdsa::signature::hazmat::PrehashVerifier;
 use p384::ecdsa::{Signature, VerifyingKey};
-use sha2::{Digest, Sha384};
+use sha2::{Digest, Sha384, Sha512};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use test_boot_files::BootFiles;
@@ -86,12 +99,16 @@ const GET_DIGESTS: u8 = 0x81;
 const GET_CERTIFICATE: u8 = 0x82;
 const CHALLENGE: u8 = 0x83;
 const GET_VERSION: u8 = 0x84;
+const CHUNK_GET: u8 = 0x86;
+const GET_MEASUREMENTS: u8 = 0xe0;
 const GET_CAPABILITIES: u8 = 0xe1;
 const NEGOTIATE_ALGORITHMS: u8 = 0xe3;
 const DIGESTS: u8 = 0x01;
 const CERTIFICATE: u8 = 0x02;
 const CHALLENGE_AUTH: u8 = 0x03;
 const VERSION: u8 = 0x04;
+const CHUNK_RESPONSE: u8 = 0x06;
+const MEASUREMENTS: u8 = 0x60;
 const CAPABILITIES: u8 = 0x61;
 const ALGORITHMS: u8 = 0x63;
 const ERROR: u8 = 0x7f;
@@ -99,11 +116,30 @@ const ERROR: u8 = 0x7f;
 /// The SPDM error code `InvalidRequest`.
 const INVALID_REQUEST: u8 = 0x01;
 
+/// The SPDM error code `UnexpectedRequest`.
+const UNEXPECTED_REQUEST: u8 = 0x04;
+
+/// The SPDM error code `LargeResponse`.
+const LARGE_RESPONSE: u8 = 0x0f;
+
 /// The `CERT_CAP` responder capability flag.
 const CERT_CAP: u32 = 1 << 1;
 
 /// The `CHAL_CAP` responder capability flag.
 const CHAL_CAP: u32 = 1 << 2;
+
+/// The value of the `MEAS_CAP` responder capability field for a responder
+/// that signs its measurements.
+const MEAS_CAP_SIGNED: u32 = 2 << 3;
+
+/// The `CHUNK_CAP` capability flag of a requester or a responder.
+const CHUNK_CAP: u32 = 1 << 17;
+
+/// `MeasurementSpecification` bit for the DMTF measurement specification.
+const DMTF_MEASUREMENT_SPEC: u8 = 1 << 0;
+
+/// `MeasurementHashAlgo` bit for SHA-384.
+const MEASUREMENT_HASH_SHA_384: u32 = 1 << 2;
 
 /// Size in bytes of a SHA-384 hash.
 const HASH_LEN: usize = 48;
@@ -119,9 +155,36 @@ const SIGNATURE_LEN: usize = 96;
 /// endpoint signs starts with four copies of it.
 const SIGNING_VERSION: &[u8; 16] = b"dmtf-spdm-v1.2.*";
 
-/// The end of that prefix for `CHALLENGE_AUTH`, which follows the copies
-/// after four zero bytes.
-const CHALLENGE_AUTH_CONTEXT: &[u8; 32] = b"responder-challenge_auth signing";
+/// Size in bytes of that prefix: the copies, zero bytes and then a string
+/// that names the signed response.
+const SIGNING_PREFIX_LEN: usize = 100;
+
+/// The end of the prefix for `CHALLENGE_AUTH`.
+const CHALLENGE_AUTH_CONTEXT: &[u8] = b"responder-challenge_auth signing";
+
+/// The end of the prefix for `MEASUREMENTS`.
+const MEASUREMENTS_CONTEXT: &[u8] = b"responder-measurements signing";
+
+/// The index of the responder's measurement.
+const MEASUREMENT_INDEX: u8 = 0xfd;
+
+/// The `DMTFSpecMeasurementValueType` of the measurement: a freeform
+/// manifest (4) that is not hashed (bit 7).
+const MEASUREMENT_VALUE_TYPE: u8 = 0x84;
+
+/// Size in bytes of the header of a measurement block: the index, the
+/// measurement specification and the size of the measurement (2 bytes),
+/// then the value type and the size of the value (2 bytes).
+const MEASUREMENT_BLOCK_HEADER_LEN: usize = 7;
+
+/// Number of PCRs in a quote, and the size in bytes of each.
+const PCR_COUNT: usize = 32;
+const PCR_LEN: usize = 48;
+
+/// Size in bytes of a quote of Caliptra's PCRs: the PCRs, a nonce, a reset
+/// counter (4 bytes) for each PCR, a digest (48 bytes) and an ECDSA P-384
+/// signature.
+const QUOTE_LEN: usize = PCR_COUNT * PCR_LEN + NONCE_LEN + PCR_COUNT * 4 + 48 + SIGNATURE_LEN;
 
 /// Size in bytes of the header of an SPDM certificate chain: the length of
 /// the chain (2 bytes) and a reserved field (2 bytes). The root hash follows
@@ -136,9 +199,18 @@ const CERTIFICATE_PORTION: u16 = 500;
 /// runtime alias certificates of Caliptra, and the leaf certificate.
 const CHAIN_CERTIFICATES: usize = 4;
 
-/// The largest SPDM message that the responder (`MAX_SPDM_MESSAGE` in
-/// `spdm_responder.rs`) and this requester send or receive.
+/// The `DataTransferSize` of the responder (`MAX_SPDM_MESSAGE` in
+/// `spdm_responder.rs`) and of this requester: the largest SPDM message
+/// that they send or receive without chunks.
 const MAX_SPDM_MESSAGE: u32 = 1024;
+
+/// The `MaxSPDMmsgSize` of this requester: the largest SPDM message that it
+/// reads in chunks.
+const MAX_LARGE_SPDM_MESSAGE: u32 = 4096;
+
+/// A `DataTransferSize` for which the signature of the signed
+/// `MEASUREMENTS` response starts in one chunk and ends in the next.
+const SPLIT_SIGNATURE_TRANSFER_SIZE: u32 = 1000;
 
 /// `BaseAsymAlgo` bit for ECDSA with NIST P-384.
 const ECDSA_P384: u32 = 1 << 7;
@@ -349,6 +421,91 @@ impl<M: McuHwModel> Requester<M> {
         response
     }
 
+    /// Send `GET_CAPABILITIES` with `data_transfer_size`, then
+    /// `NEGOTIATE_ALGORITHMS`. Return the two responses.
+    fn negotiate(&mut self, data_transfer_size: u32) -> (Vec<u8>, Vec<u8>) {
+        // GET_CAPABILITIES of SPDM 1.2:
+        // [version][code][param1][param2][reserved][CTExponent][reserved x2]
+        // [Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
+        let mut request = vec![SPDM_12, GET_CAPABILITIES, 0, 0, 0, 0, 0, 0];
+        request.extend_from_slice(&CHUNK_CAP.to_le_bytes());
+        request.extend_from_slice(&data_transfer_size.to_le_bytes());
+        request.extend_from_slice(&MAX_LARGE_SPDM_MESSAGE.to_le_bytes());
+        let capabilities = self.exchange(&request);
+        assert_eq!(
+            &capabilities[..2],
+            [SPDM_12, CAPABILITIES],
+            "CAPABILITIES header"
+        );
+
+        // NEGOTIATE_ALGORITHMS of SPDM 1.2 with no algorithm structures:
+        // [version][code][param1 = structures][param2][Length x2]
+        // [MeasurementSpecification][OtherParamsSupport][BaseAsymAlgo x4]
+        // [BaseHashAlgo x4][reserved x12][ExtAsymCount][ExtHashCount]
+        // [reserved x2]
+        let mut request = vec![SPDM_12, NEGOTIATE_ALGORITHMS, 0, 0, 32, 0, 0x01, 0];
+        request.extend_from_slice(&ECDSA_P384.to_le_bytes());
+        request.extend_from_slice(&SHA_384.to_le_bytes());
+        request.extend_from_slice(&[0; 16]);
+        assert_eq!(request.len(), 32);
+        let algorithms = self.exchange(&request);
+        assert_eq!(&algorithms[..2], [SPDM_12, ALGORITHMS], "ALGORITHMS header");
+        (capabilities, algorithms)
+    }
+
+    /// Send one SPDM request and return the SPDM response. If the responder
+    /// answers that the response is large, read the response with
+    /// `CHUNK_GET` requests and return the size of each chunk with it. The
+    /// list of sizes is empty for a response that is not large.
+    fn exchange_large(&mut self, request: &[u8]) -> (Vec<u8>, Vec<usize>) {
+        let response = self.exchange(request);
+        if response[1] != ERROR || response[2] != LARGE_RESPONSE {
+            return (response, Vec::new());
+        }
+        // ERROR for a large response:
+        // [version][code][error code][error data][handle]
+        assert_eq!(response.len(), 5, "ERROR length for a large response");
+        assert_eq!(response[3], 0, "error data for a large response");
+        let handle = response[4];
+
+        let mut large = Vec::new();
+        let mut sizes = Vec::new();
+        let mut size = 0;
+        for sequence in 0u16.. {
+            // CHUNK_GET: [version][code][param1][handle][ChunkSeqNo x2]
+            let mut request = vec![SPDM_12, CHUNK_GET, 0, handle];
+            request.extend_from_slice(&sequence.to_le_bytes());
+            let response = self.exchange(&request);
+            // CHUNK_RESPONSE: [version][code][param1 = attributes][handle]
+            // [ChunkSeqNo x2][reserved x2][ChunkSize x4]
+            // [LargeMessageSize x4, in the first chunk only][chunk]
+            assert_eq!(
+                &response[..2],
+                [SPDM_12, CHUNK_RESPONSE],
+                "CHUNK_RESPONSE header"
+            );
+            assert_eq!(response[3], handle, "CHUNK_RESPONSE handle");
+            assert_eq!(u16_at(&response, 4), sequence, "ChunkSeqNo");
+            let chunk = if sequence == 0 {
+                size = u32_at(&response, 12) as usize;
+                &response[16..]
+            } else {
+                &response[12..]
+            };
+            assert_eq!(u32_at(&response, 8) as usize, chunk.len(), "ChunkSize");
+            large.extend_from_slice(chunk);
+            sizes.push(chunk.len());
+            // Bit 0 of the attributes marks the last chunk.
+            let last = response[2] & 1 == 1;
+            assert_eq!(last, large.len() == size, "last chunk attribute");
+            if last {
+                return (large, sizes);
+            }
+            assert!(large.len() < size, "chunks are longer than the response");
+        }
+        unreachable!("the responder sent 65536 chunks");
+    }
+
     /// Send `GET_VERSION` and return the versions that the responder supports,
     /// each as one byte (major in the high four bits, minor in the low four).
     fn get_version(&mut self) -> Vec<u8> {
@@ -430,21 +587,36 @@ fn certificates(mut der: &[u8]) -> Vec<&[u8]> {
 /// the issuer signed.
 type Certificate = CertificateInner<Raw>;
 
-/// Return whether `signature` is a valid ECDSA P-384 signature of the
-/// SHA-384 hash of `message` for the public key of `certificate`.
-fn verify(certificate: &Certificate, message: &[u8], signature: &Signature) -> bool {
+/// Return whether `signature` is a valid ECDSA P-384 signature of `digest`
+/// for the public key of `certificate`.
+fn verify_digest(certificate: &Certificate, digest: &[u8], signature: &Signature) -> bool {
     let public_key = certificate
         .tbs_certificate()
         .subject_public_key_info()
         .subject_public_key
         .raw_bytes();
     let key = VerifyingKey::from_sec1_bytes(public_key).expect("public key is a P-384 point");
-    key.verify_prehash(&Sha384::digest(message), signature)
-        .is_ok()
+    key.verify_prehash(digest, signature).is_ok()
+}
+
+/// Return whether `signature` is a valid ECDSA P-384 signature of the
+/// SHA-384 hash of `message` for the public key of `certificate`.
+fn verify(certificate: &Certificate, message: &[u8], signature: &Signature) -> bool {
+    verify_digest(certificate, &Sha384::digest(message), signature)
+}
+
+/// The message that an SPDM 1.2 responder signs for a response: the prefix
+/// that ends with `context`, then the hash of `transcript`.
+fn signed_message(context: &[u8], transcript: &[u8]) -> Vec<u8> {
+    let mut message = SIGNING_VERSION.repeat(4);
+    message.resize(SIGNING_PREFIX_LEN - context.len(), 0);
+    message.extend_from_slice(context);
+    message.extend_from_slice(&Sha384::digest(transcript));
+    message
 }
 
 #[test]
-fn spdm_challenge_host_test() {
+fn spdm_measurements_host_test() {
     // A free port for the model's I3C socket.
     let i3c_port = TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
@@ -480,39 +652,20 @@ fn spdm_challenge_host_test() {
     assert!(versions.contains(&0x11), "responder supports SPDM 1.1");
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
 
-    // GET_CAPABILITIES of SPDM 1.2:
-    // [version][code][param1][param2][reserved][CTExponent][reserved x2]
-    // [Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
-    let mut request = vec![SPDM_12, GET_CAPABILITIES, 0, 0, 0, 0, 0, 0];
-    request.extend_from_slice(&0u32.to_le_bytes());
-    request.extend_from_slice(&MAX_SPDM_MESSAGE.to_le_bytes());
-    request.extend_from_slice(&MAX_SPDM_MESSAGE.to_le_bytes());
-    let response = requester.exchange(&request);
-    assert_eq!(
-        &response[..2],
-        [SPDM_12, CAPABILITIES],
-        "CAPABILITIES header"
-    );
+    let (response, algorithms) = requester.negotiate(MAX_SPDM_MESSAGE);
+    // CAPABILITIES: [version][code][param1][param2][reserved][CTExponent]
+    // [reserved x2][Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
     assert_eq!(response.len(), 20, "CAPABILITIES length");
     assert_eq!(
         u32_at(&response, 8),
-        CERT_CAP | CHAL_CAP,
+        CERT_CAP | CHAL_CAP | MEAS_CAP_SIGNED | CHUNK_CAP,
         "responder capability flags"
     );
     assert_eq!(u32_at(&response, 12), MAX_SPDM_MESSAGE, "DataTransferSize");
     assert_eq!(u32_at(&response, 16), MAX_SPDM_MESSAGE, "MaxSPDMmsgSize");
 
-    // NEGOTIATE_ALGORITHMS of SPDM 1.2 with no algorithm structures:
-    // [version][code][param1 = structures][param2][Length x2]
-    // [MeasurementSpecification][OtherParamsSupport][BaseAsymAlgo x4]
-    // [BaseHashAlgo x4][reserved x12][ExtAsymCount][ExtHashCount][reserved x2]
-    let mut request = vec![SPDM_12, NEGOTIATE_ALGORITHMS, 0, 0, 32, 0, 0x01, 0];
-    request.extend_from_slice(&ECDSA_P384.to_le_bytes());
-    request.extend_from_slice(&SHA_384.to_le_bytes());
-    request.extend_from_slice(&[0; 16]);
-    assert_eq!(request.len(), 32);
-    let response = requester.exchange(&request);
-    assert_eq!(&response[..2], [SPDM_12, ALGORITHMS], "ALGORITHMS header");
+    let response = algorithms;
+    // ALGORITHMS:
     // [version][code][param1][param2][Length x2][MeasurementSpecificationSel]
     // [OtherParamsSelection][MeasurementHashAlgo x4][BaseAsymSel x4]
     // [BaseHashSel x4]...
@@ -521,12 +674,19 @@ fn spdm_challenge_host_test() {
         response.len(),
         "ALGORITHMS length"
     );
-    // The responder has no measurements, so it selects no measurement
-    // specification and no measurement hash.
-    assert_eq!(response[6], 0, "MeasurementSpecificationSel");
-    assert_eq!(u32_at(&response, 8), 0, "MeasurementHashAlgo");
+    assert_eq!(
+        response[6], DMTF_MEASUREMENT_SPEC,
+        "MeasurementSpecificationSel"
+    );
+    assert_eq!(
+        u32_at(&response, 8),
+        MEASUREMENT_HASH_SHA_384,
+        "MeasurementHashAlgo"
+    );
     assert_eq!(u32_at(&response, 12), ECDSA_P384, "BaseAsymSel");
     assert_eq!(u32_at(&response, 16), SHA_384, "BaseHashSel");
+    // The signature of `MEASUREMENTS` covers these three exchanges.
+    let vca = requester.transcript.clone();
 
     // DIGESTS: [version][code][param1][param2 = slot mask][digest per slot]
     let response = requester.exchange(&[SPDM_12, GET_DIGESTS, 0, 0]);
@@ -628,14 +788,7 @@ fn spdm_challenge_host_test() {
     // The responder signs a prefix, then the hash of every request and
     // response of the connection up to the signature.
     let signed_len = requester.transcript.len() - SIGNATURE_LEN;
-    let signed_message = |transcript: &[u8]| {
-        let mut message = SIGNING_VERSION.repeat(4);
-        message.extend_from_slice(&[0; 4]);
-        message.extend_from_slice(CHALLENGE_AUTH_CONTEXT);
-        message.extend_from_slice(&Sha384::digest(transcript));
-        message
-    };
-    let message = signed_message(&requester.transcript[..signed_len]);
+    let message = signed_message(CHALLENGE_AUTH_CONTEXT, &requester.transcript[..signed_len]);
     assert!(
         verify(leaf, &message, &signature),
         "CHALLENGE_AUTH is signed by the key of the leaf certificate"
@@ -645,9 +798,157 @@ fn spdm_challenge_host_test() {
     let mut other = requester.transcript[..signed_len].to_vec();
     other[signed_len - 1] ^= 1;
     assert!(
-        !verify(leaf, &signed_message(&other), &signature),
+        !verify(
+            leaf,
+            &signed_message(CHALLENGE_AUTH_CONTEXT, &other),
+            &signature
+        ),
         "signature does not verify for another transcript"
     );
+
+    // GET_MEASUREMENTS: [version][code][param1 = attributes]
+    // [param2 = operation]. Operation 0 asks for the number of measurements.
+    let count_request = [SPDM_12, GET_MEASUREMENTS, 0, 0];
+    let count_response = requester.exchange(&count_request);
+    // MEASUREMENTS: [version][code][param1][param2][NumberOfBlocks]
+    // [MeasurementRecordLength x3][MeasurementRecord][Nonce x32]
+    // [OpaqueDataLength x2][Signature x96, if the request asked for one]
+    assert_eq!(
+        &count_response[..2],
+        [SPDM_12, MEASUREMENTS],
+        "MEASUREMENTS header"
+    );
+    assert_eq!(count_response[2], 1, "number of measurements");
+    assert_eq!(count_response[4..8], [0; 4], "MEASUREMENTS has no record");
+    assert_eq!(
+        count_response.len(),
+        8 + NONCE_LEN + 2,
+        "MEASUREMENTS length"
+    );
+
+    // Bit 0 of the attributes asks for a signature. Operation 0xff asks for
+    // every measurement. A request for a signature ends with
+    // [Nonce x32][SlotIDParam].
+    let mut request = vec![SPDM_12, GET_MEASUREMENTS, 0x01, 0xff];
+    request.extend_from_slice(&nonce);
+    request.push(0);
+    let (response, chunks) = requester.exchange_large(&request);
+    println!(
+        "spdm host: MEASUREMENTS of {} bytes in chunks of {:?} bytes",
+        response.len(),
+        chunks
+    );
+    assert!(chunks.len() > 1, "MEASUREMENTS is sent in chunks");
+    assert_eq!(
+        &response[..2],
+        [SPDM_12, MEASUREMENTS],
+        "MEASUREMENTS header"
+    );
+    assert_eq!(response[3] & 0x0f, 0, "MEASUREMENTS slot");
+    assert_eq!(response[4], 1, "NumberOfBlocks");
+    let record_len = MEASUREMENT_BLOCK_HEADER_LEN + QUOTE_LEN;
+    assert_eq!(
+        u32_at(&response, 4) >> 8,
+        record_len as u32,
+        "MeasurementRecordLength"
+    );
+    assert_eq!(
+        response.len(),
+        8 + record_len + NONCE_LEN + 2 + SIGNATURE_LEN,
+        "MEASUREMENTS length"
+    );
+    // The measurement block: [Index][MeasurementSpecification]
+    // [MeasurementSize x2][value type][value size x2][value]
+    let (block, rest) = response[8..].split_at(record_len);
+    assert_eq!(block[0], MEASUREMENT_INDEX, "measurement index");
+    assert_eq!(block[1], DMTF_MEASUREMENT_SPEC, "MeasurementSpecification");
+    assert_eq!(
+        usize::from(u16_at(block, 2)),
+        3 + QUOTE_LEN,
+        "MeasurementSize"
+    );
+    assert_eq!(block[4], MEASUREMENT_VALUE_TYPE, "measurement value type");
+    assert_eq!(
+        usize::from(u16_at(block, 5)),
+        QUOTE_LEN,
+        "measurement value size"
+    );
+    let quote = &block[MEASUREMENT_BLOCK_HEADER_LEN..];
+    let responder_nonce = &rest[..NONCE_LEN];
+    assert_ne!(responder_nonce, [0; NONCE_LEN], "responder nonce");
+    assert_ne!(responder_nonce, nonce, "responder nonce");
+    assert_eq!(u16_at(rest, NONCE_LEN), 0, "OpaqueDataLength");
+    let signature = Signature::from_slice(&rest[NONCE_LEN + 2..])
+        .expect("MEASUREMENTS has an ECDSA P-384 signature");
+
+    // The responder signs a prefix, then the hash of the three exchanges
+    // that negotiate the connection and of every `GET_MEASUREMENTS` request
+    // and `MEASUREMENTS` response since the last request of another kind,
+    // up to the signature. The `ERROR` response, the `CHUNK_GET` requests
+    // and the headers of their responses are not part of it.
+    let mut transcript = vca.clone();
+    transcript.extend_from_slice(&count_request);
+    transcript.extend_from_slice(&count_response);
+    transcript.extend_from_slice(&request);
+    transcript.extend_from_slice(&response[..response.len() - SIGNATURE_LEN]);
+    assert!(
+        verify(
+            leaf,
+            &signed_message(MEASUREMENTS_CONTEXT, &transcript),
+            &signature
+        ),
+        "MEASUREMENTS is signed by the key of the leaf certificate"
+    );
+    assert!(
+        !verify(
+            leaf,
+            &signed_message(MEASUREMENTS_CONTEXT, &transcript[..transcript.len() - 1]),
+            &signature
+        ),
+        "signature does not verify for another transcript"
+    );
+
+    // The quote: [PCRs x1536][nonce x32][reset counters x128][digest x48]
+    // [signature x96]. The digest is the first 48 bytes of the SHA-512 hash
+    // of the PCRs and the nonce. The FMC alias key, the key of the second
+    // certificate of the chain, signs the digest.
+    let (pcrs, rest) = quote.split_at(PCR_COUNT * PCR_LEN);
+    let (quote_nonce, rest) = rest.split_at(NONCE_LEN);
+    let (quote_digest, quote_signature) = rest[PCR_COUNT * 4..].split_at(48);
+    assert!(pcrs.iter().any(|byte| *byte != 0), "a PCR is not zero");
+    // The FPGA hashes the 4-byte words of the nonce from the last to the
+    // first. The emulator hashes the words in their order, with the bytes
+    // of each word reversed.
+    let hashed_nonce: Vec<u8> = if std::env::var("CALIPTRA_INTERFACE").as_deref() == Ok("fpga") {
+        quote_nonce.rchunks(4).flatten().copied().collect()
+    } else {
+        quote_nonce
+            .chunks(4)
+            .flat_map(|word| word.iter().rev())
+            .copied()
+            .collect()
+    };
+    assert_eq!(
+        quote_digest,
+        &Sha512::digest([pcrs, &hashed_nonce].concat())[..48],
+        "digest of the quote"
+    );
+    let quote_signature =
+        Signature::from_slice(quote_signature).expect("quote has an ECDSA P-384 signature");
+    let fmc_alias = &certificates[1];
+    assert!(
+        verify_digest(fmc_alias, quote_digest, &quote_signature),
+        "quote is signed by the FMC alias key"
+    );
+    assert!(
+        !verify_digest(leaf, quote_digest, &quote_signature),
+        "quote is not signed by the key of the leaf certificate"
+    );
+
+    // The responder has no chunk left to send.
+    let response = requester.exchange(&[SPDM_12, CHUNK_GET, 0, 0, 0, 0]);
+    assert_eq!(&response[..2], [SPDM_12, ERROR], "ERROR header");
+    assert_eq!(response[2], UNEXPECTED_REQUEST, "error code");
 
     // Slot 1 has no chain.
     let response = requester.exchange(&[SPDM_12, GET_CERTIFICATE, 1, 0, 0, 0, 0xff, 0xff]);
@@ -662,4 +963,36 @@ fn spdm_challenge_host_test() {
     // The responder still answers after the errors.
     let versions = requester.get_version();
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
+
+    // A connection with a `DataTransferSize` for which the signature of
+    // `MEASUREMENTS` starts in one chunk and ends in the next.
+    requester.negotiate(SPLIT_SIGNATURE_TRANSFER_SIZE);
+    let mut transcript = requester.transcript.clone();
+    let mut request = vec![SPDM_12, GET_MEASUREMENTS, 0x01, 0xff];
+    request.extend_from_slice(&nonce);
+    request.push(0);
+    let (response, chunks) = requester.exchange_large(&request);
+    println!(
+        "spdm host: MEASUREMENTS of {} bytes in chunks of {:?} bytes",
+        response.len(),
+        chunks
+    );
+    let signature_start = response.len() - SIGNATURE_LEN;
+    let last_chunk_start = response.len() - chunks.last().unwrap();
+    assert!(
+        last_chunk_start > signature_start,
+        "the last chunk starts inside the signature"
+    );
+    let signature = Signature::from_slice(&response[signature_start..])
+        .expect("MEASUREMENTS has an ECDSA P-384 signature");
+    transcript.extend_from_slice(&request);
+    transcript.extend_from_slice(&response[..signature_start]);
+    assert!(
+        verify(
+            leaf,
+            &signed_message(MEASUREMENTS_CONTEXT, &transcript),
+            &signature
+        ),
+        "MEASUREMENTS is signed by the key of the leaf certificate"
+    );
 }
