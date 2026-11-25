@@ -81,6 +81,7 @@ rust_process(
         "//target/veer:config",
         "//target/veer/peripherals:dpe",
         "//target/veer/peripherals:mailbox",
+        "//target/veer/peripherals:pcr_quote",
         "//target/veer/peripherals:rng",
         "//target/veer/peripherals:sha",
         "@pigweed//pw_kernel/userspace",
