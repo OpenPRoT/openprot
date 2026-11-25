@@ -159,6 +159,19 @@ rust_test(
 )
 
 rust_library(
+    name = "pcr_quote",
+    srcs = ["pcr_quote.rs"],
+    crate_name = "veer_pcr_quote",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mailbox",
+        "@rust_caliptra_crates//:caliptra-api",
+        "@rust_caliptra_crates//:zerocopy",
+    ],
+)
+
+rust_library(
     name = "rng",
     srcs = ["rng.rs"],
     crate_name = "veer_rng",
