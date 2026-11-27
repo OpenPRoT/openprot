@@ -122,44 +122,44 @@ impl KeyHandle for HmacKey {}
 
 /// HMAC controller. Holds the caller's exclusive [`Hace`] borrow; every
 /// sub-hash reborrows it through the standard [`HaceDigest`] path.
-pub struct HaceHmac<'d, Y: FnMut(u32)> {
-    dev: &'d mut Hace<Y>,
+pub struct HaceHmac<'d, 's, Y: FnMut(u32)> {
+    dev: &'d mut Hace<'s, Y>,
 }
 
-impl<'d, Y: FnMut(u32)> HaceHmac<'d, Y> {
+impl<'d, 's, Y: FnMut(u32)> HaceHmac<'d, 's, Y> {
     /// Construct an HMAC controller from a [`Hace`].
     ///
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the
     /// exclusive borrow is exclusive access to the engine and to the HMAC
     /// buffers for the lifetime of this controller and its operations.
-    pub fn from_device(dev: &'d mut Hace<Y>) -> Self {
+    pub fn from_device(dev: &'d mut Hace<'s, Y>) -> Self {
         Self { dev }
     }
 }
 
-impl<Y: FnMut(u32)> MacErrorType for HaceHmac<'_, Y> {
+impl<'s, Y: FnMut(u32)> MacErrorType for HaceHmac<'_, 's, Y> {
     type Error = HaceError;
 }
 
 /// In-flight HMAC operation. All large buffers (ipad, opad, key, msg) live in
 /// the `.ram_nc` static `HMAC_NC`; this struct holds only the engine borrow and
 /// the scalars needed to drive `finalize()`.
-pub struct HaceHmacCtx<'a, Inner, Y: FnMut(u32)> {
-    dev: &'a mut Hace<Y>,
+pub struct HaceHmacCtx<'a, 's, Inner, Y: FnMut(u32)> {
+    dev: &'a mut Hace<'s, Y>,
     msg_len: usize,
     _inner: PhantomData<Inner>,
 }
 
-impl<Inner, Y: FnMut(u32)> MacErrorType for HaceHmacCtx<'_, Inner, Y> {
+impl<'s, Inner, Y: FnMut(u32)> MacErrorType for HaceHmacCtx<'_, 's, Inner, Y> {
     type Error = HaceError;
 }
 
 macro_rules! hmac_variant {
     ($mac:ty, $inner:ty, $algo:expr, $b:expr, $nw:expr) => {
-        impl<'d, Y: FnMut(u32)> MacInit<$mac> for HaceHmac<'d, Y> {
+        impl<'d, 's, Y: FnMut(u32)> MacInit<$mac> for HaceHmac<'d, 's, Y> {
             type Key = HmacKey;
             type OpContext<'a>
-                = HaceHmacCtx<'a, $inner, Y>
+                = HaceHmacCtx<'a, 's, $inner, Y>
             where
                 Self: 'a;
 
@@ -230,7 +230,7 @@ macro_rules! hmac_variant {
             }
         }
 
-        impl<Y: FnMut(u32)> MacOp for HaceHmacCtx<'_, $inner, Y> {
+        impl<'s, Y: FnMut(u32)> MacOp for HaceHmacCtx<'_, 's, $inner, Y> {
             type Output = Digest<$nw>;
 
             fn update(&mut self, input: &[u8]) -> Result<(), HaceError> {

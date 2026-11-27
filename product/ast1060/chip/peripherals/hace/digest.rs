@@ -95,20 +95,20 @@ impl HaceDigestSpec for Sha2_512 {
     }
 }
 
-pub struct HaceDigest<'a, T: DigestAlgorithm, Y: FnMut(u32)> {
+pub struct HaceDigest<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> {
     /// The engine owner. The exclusive borrow is the arbiter: a second `HaceDigest`/`HaceHmac`/
     /// `AesCipher` needs `&mut Hace` again, which is a borrow-check error while this one lives.
-    pub(crate) dev: &'a mut Hace<Y>,
+    pub(crate) dev: &'a mut Hace<'s, Y>,
     pub(crate) ctx: &'a mut HashContext,
     _algo: PhantomData<T>,
 }
 
-impl<'a, T: DigestAlgorithm, Y: FnMut(u32)> HaceDigest<'a, T, Y> {
+impl<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> HaceDigest<'a, 's, T, Y> {
     /// Construct a digest adapter from a [`Hace`].
     ///
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the exclusive borrow
     /// is exclusive access to the engine for the lifetime of the returned [`HaceDigest`].
-    pub fn from_device(dev: &'a mut Hace<Y>) -> Self {
+    pub fn from_device(dev: &'a mut Hace<'s, Y>) -> Self {
         // SAFETY: `dev` holds the sole pointer to this `.ram_nc` context (acquired once at
         // construction from the token), and the live `&'a mut Hace` gates it, so no other `&mut`
         // to it is live. The context is not part of `Hace`'s own memory, so holding both `&mut`
@@ -152,16 +152,16 @@ impl<'a, T: DigestAlgorithm, Y: FnMut(u32)> HaceDigest<'a, T, Y> {
     }
 }
 
-impl<'a, T: DigestAlgorithm, Y: FnMut(u32)> ErrorType for HaceDigest<'a, T, Y> {
+impl<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> ErrorType for HaceDigest<'a, 's, T, Y> {
     type Error = HaceError;
 }
 
-impl<'a, T: HaceDigestSpec, Y: FnMut(u32)> DigestInit<T> for HaceDigest<'a, T, Y>
+impl<'a, 's, T: HaceDigestSpec, Y: FnMut(u32)> DigestInit<T> for HaceDigest<'a, 's, T, Y>
 where
     T::Digest: IntoBytes,
 {
     type OpContext<'b>
-        = HaceDigest<'b, T, Y>
+        = HaceDigest<'b, 's, T, Y>
     where
         Self: 'b;
 
@@ -189,7 +189,7 @@ where
     }
 }
 
-impl<'a, T: HaceDigestSpec, Y: FnMut(u32)> DigestOp for HaceDigest<'a, T, Y>
+impl<'a, 's, T: HaceDigestSpec, Y: FnMut(u32)> DigestOp for HaceDigest<'a, 's, T, Y>
 where
     T::Digest: IntoBytes,
 {
@@ -278,7 +278,7 @@ where
         for _ in 0..this.dev.poll_budget {
             if this.dev.hash_intflag_is_set() {
                 // Invalidate stale CPU cache lines over the digest buffer.
-                (this.dev.cache_flush)();
+                this.dev.flush_cache();
                 let result = T::digest_from_context(this.ctx);
                 // Cleanup context (mirrors cleanup_context in aspeed-rust).
                 this.ctx.bufcnt = 0;
@@ -296,7 +296,7 @@ where
     }
 }
 
-impl<'a, T: DigestAlgorithm, Y: FnMut(u32)> DigestCtrlReset for HaceDigest<'a, T, Y> {
+impl<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> DigestCtrlReset for HaceDigest<'a, 's, T, Y> {
     fn reset(&mut self) -> Result<(), Self::Error> {
         self.ctx.bufcnt = 0;
         self.ctx.digcnt = [0; 2];

@@ -5,7 +5,7 @@
 
 use core::task::Poll;
 
-use crate::scu::{ScuRegisters, SpiMonitorInstance, SpiMonitorSource, SpimGpioOriVal};
+use crate::scu::{Scu, SpiMonitorInstance, SpiMonitorSource, SpimGpioOriVal};
 use crate::smc::controller::Cs;
 use crate::smc::interrupts::SmcInterrupt;
 use crate::smc::types::{SmcController, SmcError, TransferMode};
@@ -26,20 +26,24 @@ struct SpiMuxState {
 /// DMA completion.
 pub struct SpiTransaction<'a> {
     cs: Cs<'a>,
+    /// The SCU, lent for the SPIM mux bracket. `None` when no SPIM is involved.
+    scu: Option<&'a Scu>,
     previous_mux: Option<SpiMuxState>,
 }
 
 impl<'a> SpiTransaction<'a> {
-    fn begin(cs: Cs<'a>, spim: Option<SpiMonitorInstance>) -> Result<Self, SmcError> {
+    fn begin(
+        cs: Cs<'a>,
+        scu: Option<&'a Scu>,
+        spim: Option<SpiMonitorInstance>,
+    ) -> Result<Self, SmcError> {
         let mut mux_state = SpiMuxState {
             spim_present: spim.is_some(),
             internal_mux_active: false,
             proprietary_state: None,
         };
 
-        if let Some(spim) = spim {
-            let scu = unsafe { ScuRegisters::new_global() };
-
+        if let (Some(scu), Some(spim)) = (scu, spim) {
             scu.unlock_and_lock_after(|scu| {
                 scu.validate_spim_instance(spim)
                     .map_err(|_| SmcError::HardwareError)?;
@@ -58,21 +62,33 @@ impl<'a> SpiTransaction<'a> {
 
         Ok(Self {
             cs,
+            scu,
             previous_mux: Some(mux_state),
         })
     }
 
     pub fn read(cs: Cs<'a>, offset: u32, buf: &mut [u8]) -> Result<usize, SmcError> {
-        Self::read_with_spim(cs, None, offset, buf)
+        Self::read_inner(cs, None, None, offset, buf)
     }
 
     pub fn read_with_spim(
         cs: Cs<'a>,
+        scu: &'a Scu,
         spim: impl Into<Option<SpiMonitorInstance>>,
         offset: u32,
         buf: &mut [u8],
     ) -> Result<usize, SmcError> {
-        let mut txn = Self::begin(cs, spim.into())?;
+        Self::read_inner(cs, Some(scu), spim.into(), offset, buf)
+    }
+
+    fn read_inner(
+        cs: Cs<'a>,
+        scu: Option<&'a Scu>,
+        spim: Option<SpiMonitorInstance>,
+        offset: u32,
+        buf: &mut [u8],
+    ) -> Result<usize, SmcError> {
+        let mut txn = Self::begin(cs, scu, spim)?;
         let result = txn.cs.read(offset, buf);
         txn.finish_result(result)
     }
@@ -84,18 +100,31 @@ impl<'a> SpiTransaction<'a> {
         rx: &mut [u8],
         mode: TransferMode,
     ) -> Result<(), SmcError> {
-        Self::transceive_user_with_spim(cs, None, cmd, tx_payload, rx, mode)
+        Self::transceive_user_inner(cs, None, None, cmd, tx_payload, rx, mode)
     }
 
     pub fn transceive_user_with_spim(
         cs: Cs<'a>,
+        scu: &'a Scu,
         spim: impl Into<Option<SpiMonitorInstance>>,
         cmd: &[u8],
         tx_payload: &[u8],
         rx: &mut [u8],
         mode: TransferMode,
     ) -> Result<(), SmcError> {
-        let mut txn = Self::begin(cs, spim.into())?;
+        Self::transceive_user_inner(cs, Some(scu), spim.into(), cmd, tx_payload, rx, mode)
+    }
+
+    fn transceive_user_inner(
+        cs: Cs<'a>,
+        scu: Option<&'a Scu>,
+        spim: Option<SpiMonitorInstance>,
+        cmd: &[u8],
+        tx_payload: &[u8],
+        rx: &mut [u8],
+        mode: TransferMode,
+    ) -> Result<(), SmcError> {
+        let mut txn = Self::begin(cs, scu, spim)?;
         let result = txn.cs.transceive_user(cmd, tx_payload, rx, mode);
         txn.finish_result(result)
     }
@@ -106,17 +135,29 @@ impl<'a> SpiTransaction<'a> {
         dram_addr: usize,
         len: u32,
     ) -> Result<Self, SmcError> {
-        Self::dma_read_with_spim(cs, None, flash_offset, dram_addr, len)
+        Self::dma_read_inner(cs, None, None, flash_offset, dram_addr, len)
     }
 
     pub fn dma_read_with_spim(
         cs: Cs<'a>,
+        scu: &'a Scu,
         spim: impl Into<Option<SpiMonitorInstance>>,
         flash_offset: u32,
         dram_addr: usize,
         len: u32,
     ) -> Result<Self, SmcError> {
-        let mut txn = Self::begin(cs, spim.into())?;
+        Self::dma_read_inner(cs, Some(scu), spim.into(), flash_offset, dram_addr, len)
+    }
+
+    fn dma_read_inner(
+        cs: Cs<'a>,
+        scu: Option<&'a Scu>,
+        spim: Option<SpiMonitorInstance>,
+        flash_offset: u32,
+        dram_addr: usize,
+        len: u32,
+    ) -> Result<Self, SmcError> {
+        let mut txn = Self::begin(cs, scu, spim)?;
         txn.cs.dma_read(flash_offset, dram_addr, len)?;
         Ok(txn)
     }
@@ -145,8 +186,7 @@ impl<'a> SpiTransaction<'a> {
 
     fn finish_restore(&mut self) -> Result<(), SmcError> {
         if let Some(state) = self.previous_mux.take() {
-            if state.spim_present {
-                let scu = unsafe { ScuRegisters::new_global() };
+            if let (true, Some(scu)) = (state.spim_present, self.scu) {
                 scu.unlock_and_lock_after(|scu| {
                     if let Some(proprietary_state) = state.proprietary_state {
                         scu.spim_proprietary_post_config(proprietary_state);
@@ -174,8 +214,7 @@ impl<'a> SpiTransaction<'a> {
 impl Drop for SpiTransaction<'_> {
     fn drop(&mut self) {
         if let Some(state) = self.previous_mux.take() {
-            if state.spim_present {
-                let scu = unsafe { ScuRegisters::new_global() };
+            if let (true, Some(scu)) = (state.spim_present, self.scu) {
                 scu.unlock_and_lock_after(|scu| {
                     if let Some(proprietary_state) = state.proprietary_state {
                         scu.spim_proprietary_post_config(proprietary_state);
