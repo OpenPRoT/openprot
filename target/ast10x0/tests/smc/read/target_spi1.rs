@@ -11,13 +11,14 @@ use ast10x0_board::{
     set_bmc_resets,
 };
 use ast10x0_peripherals::scu::{
-    pinctrl::PINCTRL_SPI1_QUAD, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance,
-    SpiMonitorPassthrough, SpiMonitorSource,
+    pinctrl::PINCTRL_SPI1_QUAD, Scu, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough,
+    SpiMonitorSource,
 };
 use ast10x0_peripherals::smc::{
     FlashConfig, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology, SpiNorFlash,
     SpiNorFlashDevice, SpiTransaction, SpiUninit,
 };
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};
@@ -48,12 +49,11 @@ pub struct Target {}
 /// target: power the flash, release its resets, hold the mock BMC in reset so
 /// it isn't contending for the bus, then route SPI1 onto the SPIM0 monitor
 /// path as the active master.
-fn config_spi1_master_controller() -> Result<(), SmcError> {
+fn config_spi1_master_controller(scu: &Scu) -> Result<(), SmcError> {
     const SPIM: SpiMonitorInstance = SpiMonitorInstance::Spim0;
-    let scu = unsafe { ScuRegisters::new_global() };
 
     scu.unlock_and_lock_after(|scu| {
-        if !enable_flash_power(scu) || !release_spi_flash_resets() || !set_bmc_resets(true) {
+        if !enable_flash_power(scu) || !release_spi_flash_resets() || !set_bmc_resets(scu, true) {
             return Err(SmcError::HardwareError);
         }
 
@@ -61,7 +61,7 @@ fn config_spi1_master_controller() -> Result<(), SmcError> {
         scu.apply_pinctrl_group(PINCTRL_SPI1_QUAD);
         scu.disable_spim_cs_internal_pull_down(SPIM);
         scu.set_spim_passthrough(SPIM, SpiMonitorPassthrough::Enabled);
-        apply_spim_external_mux(SPIM, ScuExtMuxSelect::Mux1);
+        apply_spim_external_mux(scu, SPIM, ScuExtMuxSelect::Mux1);
         scu.set_spim_internal_mux(SpiMonitorSource::Spi1, SPIM as u8 + 1)
             .map_err(|_| SmcError::HardwareError)?;
 
@@ -71,7 +71,8 @@ fn config_spi1_master_controller() -> Result<(), SmcError> {
 }
 
 fn run_spi1_read_test() -> Result<(), SmcError> {
-    config_spi1_master_controller()?;
+    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
+    config_spi1_master_controller(&scu)?;
 
     pw_log::info!("=== AST10x0 SMC SPI1 read test ===");
     let mut spi = unsafe { SpiUninit::<Spi1Instance>::new()? }.init()?;
@@ -101,7 +102,8 @@ fn run_spi1_read_test() -> Result<(), SmcError> {
 
     pw_log::info!("=== SPI1 read ===");
     let mut buf = [0u8; 64];
-    let n = SpiTransaction::read_with_spim(spi.cs0()?, SpiMonitorInstance::Spim0, 0x0, &mut buf)?;
+    let n =
+        SpiTransaction::read_with_spim(spi.cs0()?, &scu, SpiMonitorInstance::Spim0, 0x0, &mut buf)?;
     if n != buf.len() {
         return Err(SmcError::HardwareError);
     }
@@ -111,6 +113,7 @@ fn run_spi1_read_test() -> Result<(), SmcError> {
     let dma_buf = unsafe { core::slice::from_raw_parts_mut(0x41500 as *mut u8, 256) };
     let mut dma_txn = SpiTransaction::dma_read_with_spim(
         spi.cs0()?,
+        &scu,
         SpiMonitorInstance::Spim0,
         0x0,
         0x41500usize,

@@ -24,6 +24,8 @@ use ast10x0_peripherals::i2c::{
     Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cSpeed, I2cXferMode,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -49,12 +51,13 @@ fn run_master() -> Result<(), &'static str> {
     pw_log::info!("=== I2C slave IRQ test: MASTER (device A) ===");
     pw_log::info!("J15 must be connected. Load slave image on device B first.");
 
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
     // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init() }.expect("board init failed");
+    unsafe { board.init(&scu) }.expect("board init failed");
 
     // SAFETY: single MMIO-pointer perimeter — the test owns I2C2 for the process lifetime.
     let mut master = unsafe {

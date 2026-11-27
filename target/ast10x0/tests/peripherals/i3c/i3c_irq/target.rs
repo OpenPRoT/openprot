@@ -31,6 +31,8 @@ use ast10x0_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, IbiWork, Ready,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -41,8 +43,8 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-type I3c2Controller<'c> = I3cController<'c, I3cHw, Ready>;
+type I3cHw<'s> = Ast1060I3c<'s, fn(u32)>;
+type I3c2Controller<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
 
 /// Bus index under test (PAC `I3c2`, HV pads).
 const I3C_BUS: u8 = 2;
@@ -159,7 +161,7 @@ fn dump_i3c2(label: u32) {
 
 #[inline(never)]
 fn master_read_from_target(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
 ) -> Result<(u32, [u8; XFER_DATA_LEN]), &'static str> {
     let mut rx_buf = [0u8; 128];
     let actual_len = ctrl
@@ -173,7 +175,7 @@ fn master_read_from_target(
 
 #[inline(never)]
 fn master_write_to_target(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     exchange: u32,
 ) -> Result<(), &'static str> {
     let mut tx_buf: [u8; XFER_DATA_LEN] = [
@@ -189,18 +191,19 @@ fn master_write_to_target(
 fn run_controller() -> Result<(), &'static str> {
     pw_log::info!("####### I3C master test #######");
 
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
     // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.expect("board init failed");
+    unsafe { board.init(&scu) }.expect("board init failed");
 
     // Build the config in a separate (never-inlined) frame, keep the single
     // live copy here, and lend it to the controller — see `build_config`.
     let mut config = build_config()?;
     // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = unsafe { I3cHw::new(I3C_BUS, &scu, yield_delay) }.ok_or("invalid I3C bus index")?;
     let mut ctrl = I3cController::new(hw, &mut config).start().map_err(|e| {
         use ast10x0_peripherals::i3c::I3cError;
         // 1=InvalidParam (validate_clock), 2=Timeout (reset-poll in init),

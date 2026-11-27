@@ -23,11 +23,12 @@ use core::task::Poll;
 
 use arch_arm_cortex_m::Arch;
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::{
     Cs, FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcInterrupt,
     SmcTopology,
 };
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use kernel::Arch as KernelArch;
@@ -111,7 +112,7 @@ fn poll_dma_irq_completion(cs: &mut Cs<'_>) -> Poll<Result<(), SmcError>> {
 }
 
 fn run_dma_read_irq_test() -> Result<(), SmcError> {
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
     scu.unlock_and_lock_after(|scu| scu.apply_pinctrl_group(PINCTRL_FMC_QUAD));
 
     let mut controller = unsafe { FmcUninit::<FmcInstance>::new()? }.init()?;

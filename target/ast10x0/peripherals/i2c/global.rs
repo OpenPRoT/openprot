@@ -18,7 +18,7 @@
 //!
 //! Example in board crate:
 //! ```ignore
-//! let scu = unsafe { ScuRegisters::new_global() };
+//! let scu = unsafe { Scu::new_global() };
 //! scu.ungate_clock_mask(ClockRegisterHalf::Lower, 1 << 2);
 //! scu.assert_reset_mask(ScuRegisterHalf::Upper, 1 << 2);
 //! delay_us(1000);

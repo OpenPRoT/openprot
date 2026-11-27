@@ -6,7 +6,7 @@
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::hace::{Hace, HaceDigest, HaceHmac, HmacKey};
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
@@ -68,19 +68,20 @@ include!("vectors.rs");
 fn run_hace_sha2_kats() -> Result<(), &'static str> {
     pw_log::info!("=== AST10x0 HACE SHA-2 KAT suite ===");
 
+    // The tokens prove this test is the only owner of the HACE engine; the SCU is lent to the
+    // engine for its clock and reset bring-up. Every case below borrows this one `Hace`.
+    let peripherals = Peripherals::take().ok_or(ERR_TAKEN)?;
+    let scu = Scu::new(peripherals.scu);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[],
         i2c_buses: &[],
     });
     // SAFETY: test runs once at boot with exclusive access to the board.
     unsafe {
-        let _ = board.init();
+        let _ = board.init(&scu);
     };
 
-    // The tokens prove this test is the only owner of the HACE engine; the SCU is lent to the
-    // engine for its clock and reset bring-up. Every case below borrows this one `Hace`.
-    let peripherals = Peripherals::take().ok_or(ERR_TAKEN)?;
-    let scu = ScuRegisters::new(peripherals.scu);
     let mut device = Hace::new(peripherals.hace, &scu);
 
     /// One-shot KAT: single `update` of `$input`, compare to `$expected`.

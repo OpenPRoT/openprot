@@ -16,8 +16,7 @@ use ast10x0_peripherals::scu::{
         PINCTRL_GPIOL2, PINCTRL_GPIOL3, PINCTRL_SPIM1_DEFAULT, PINCTRL_SPIM2_DEFAULT,
         PINCTRL_SPIM3_DEFAULT, PINCTRL_SPIM4_DEFAULT,
     },
-    ScuError, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough,
-    SpiMonitorSource,
+    Scu, ScuError, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
 };
 use ast10x0_peripherals::smc::SmcController;
 use ast10x0_peripherals::spimonitor::{
@@ -97,9 +96,7 @@ impl From<SpiMonitorError> for SpimWiringError {
 }
 
 /// Route the SGPIOM clock, load, data-out and data-in signals to their pins.
-fn enable_sgpiom_pins() {
-    // SAFETY: SCU access is coordinated by the board layer.
-    let scu = unsafe { ScuRegisters::new_global() };
+fn enable_sgpiom_pins(scu: &Scu) {
     scu.unlock_and_lock_after(|scu| {
         scu.regs().scu41c().modify(|_, w| {
             w.enbl_sgpiomaster_ckfn_pin()
@@ -118,7 +115,7 @@ fn enable_sgpiom_pins() {
 ///
 /// The instance numbering follows the hardware SPIPF blocks: `Spim0` uses
 /// the device-tree `spim1` pins, through `Spim3` using the `spim4` pins.
-pub fn apply_spim_pinctrl(scu: &ScuRegisters, instance: SpiMonitorInstance) {
+pub fn apply_spim_pinctrl(scu: &Scu, instance: SpiMonitorInstance) {
     let group = match instance {
         SpiMonitorInstance::Spim0 => PINCTRL_SPIM1_DEFAULT,
         SpiMonitorInstance::Spim1 => PINCTRL_SPIM2_DEFAULT,
@@ -132,7 +129,7 @@ pub fn apply_spim_pinctrl(scu: &ScuRegisters, instance: SpiMonitorInstance) {
 ///
 /// SPIM1/2 use GPIO A-D pin 12 plus SGPIOM output 0.
 /// SPIM3/4 use GPIO E-H pin 8 plus SGPIOM output 2.
-pub fn apply_spim_external_mux(instance: SpiMonitorInstance, mux: ScuExtMuxSelect) {
+pub fn apply_spim_external_mux(scu: &Scu, instance: SpiMonitorInstance, mux: ScuExtMuxSelect) {
     let high = matches!(mux, ScuExtMuxSelect::Mux1);
     let (gpio_group, gpio_mask, sgpio_select) = match instance {
         SpiMonitorInstance::Spim0 | SpiMonitorInstance::Spim1 => {
@@ -144,7 +141,7 @@ pub fn apply_spim_external_mux(instance: SpiMonitorInstance, mux: ScuExtMuxSelec
     };
 
     let gpio = unsafe { &*device::Gpio::ptr() };
-    enable_sgpiom_pins();
+    enable_sgpiom_pins(scu);
     match gpio_group {
         ExternalMuxGpioGroup::Abcd => {
             gpio.gpio000()
@@ -273,7 +270,7 @@ pub fn bmc_spim_csin_levels() -> u32 {
 
 /// Enable the flash-power outputs required by older AST1060 demo boards.
 #[must_use]
-pub fn enable_flash_power(scu: &ScuRegisters) -> bool {
+pub fn enable_flash_power(scu: &Scu) -> bool {
     scu.apply_pinctrl_group(PINCTRL_GPIOL2);
     scu.apply_pinctrl_group(PINCTRL_GPIOL3);
 
@@ -294,11 +291,11 @@ pub fn enable_flash_power(scu: &ScuRegisters) -> bool {
 /// SGPIOM output 9. On assertion EXTRST is driven low first; on release SRST
 /// is driven high first.
 #[must_use]
-pub fn set_bmc_resets(asserted: bool) -> bool {
+pub fn set_bmc_resets(scu: &Scu, asserted: bool) -> bool {
     const BMC_SRST_MASK: u32 = 1 << 8;
     const BMC_EXTRST_MASK: u32 = 1 << 9;
 
-    enable_sgpiom_pins();
+    enable_sgpiom_pins(scu);
 
     let sgpio = unsafe { &*device::Sgpiom::ptr() };
     sgpio.gpio554().modify(|_, w| unsafe {
@@ -359,12 +356,12 @@ const fn update_bit(value: u32, mask: u32, set: bool) -> u32 {
 /// # Safety
 /// Caller must hold exclusive access to the SCU register block and to the
 /// target SPIPF block for the lifetime of the returned `LockedSpiMonitor`.
-pub unsafe fn apply_spim_wiring(
-    scu: &ScuRegisters,
+pub unsafe fn apply_spim_wiring<'s>(
+    scu: &'s Scu,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
-) -> Result<LockedSpiMonitor, SpimWiringError> {
+) -> Result<LockedSpiMonitor<'s>, SpimWiringError> {
     unsafe { apply_spim_wiring_with_log(scu, controller_id, wiring, policy, None) }
 }
 
@@ -374,13 +371,13 @@ pub unsafe fn apply_spim_wiring(
 /// # Safety
 /// The caller must satisfy [`apply_spim_wiring`] ownership requirements. A
 /// supplied log buffer must remain exclusively owned by the monitor forever.
-pub unsafe fn apply_spim_wiring_with_log(
-    scu: &ScuRegisters,
+pub unsafe fn apply_spim_wiring_with_log<'s>(
+    scu: &'s Scu,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
     log_buffer: Option<&'static mut [u32]>,
-) -> Result<LockedSpiMonitor, SpimWiringError> {
+) -> Result<LockedSpiMonitor<'s>, SpimWiringError> {
     validate_controller_for_source(controller_id, wiring.source)?;
     scu.validate_spim_instance(wiring.instance)?;
 
@@ -391,7 +388,7 @@ pub unsafe fn apply_spim_wiring_with_log(
     scu.set_spim_internal_mux(wiring.source, 0)?;
     scu.set_spim_passthrough(wiring.instance, wiring.passthrough);
     scu.set_spim_ext_mux(wiring.instance, wiring.ext_mux);
-    apply_spim_external_mux(wiring.instance, wiring.ext_mux);
+    apply_spim_external_mux(scu, wiring.instance, wiring.ext_mux);
     scu.set_spim_miso_multi_func(wiring.instance, wiring.miso_multi_func);
     scu.set_spim_filter(wiring.instance, true);
 
@@ -404,7 +401,7 @@ pub unsafe fn apply_spim_wiring_with_log(
 
     // SAFETY: Caller upholds exclusive SPIPF block access for the chosen
     // instance, mirroring the SCU exclusivity required above.
-    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(monitor_controller) };
+    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(monitor_controller, scu) };
     let configured = monitor.apply_policy(policy)?;
     if let Some(buffer) = log_buffer {
         configured.configure_log(buffer)?;

@@ -9,6 +9,8 @@ use ast10x0_peripherals::i2c::{
     Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -312,13 +314,14 @@ fn verify_init_registers(name: &str, config: &I2cConfig) -> Result<(), &'static 
 fn run_i2c_init_smoke_test() -> Result<(), &'static str> {
     pw_log::info!("=== AST10x0 I2C init smoke test ===");
 
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C1],
         i2c_buses: &[],
     });
 
     // SAFETY: Test target runs once at boot with exclusive access to the board.
-    unsafe { board.init() }.expect("board init failed");
+    unsafe { board.init(&scu) }.expect("board init failed");
     pw_log::info!("Board-level I2C global init complete");
 
     run_init_case(

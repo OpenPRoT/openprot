@@ -33,18 +33,18 @@ pub const AES_BLOCK: usize = 16;
 ///
 /// Created via [`AesCipher::from_device`]. The retained `&mut` borrow prevents
 /// overlapping AES/digest/HMAC operations.
-pub struct AesCipher<'a, Y: FnMut(u32)> {
+pub struct AesCipher<'a, 's, Y: FnMut(u32)> {
     /// The engine owner; the exclusive borrow is the arbiter.
-    dev: &'a mut Hace<Y>,
+    dev: &'a mut Hace<'s, Y>,
     ctx: &'a mut CryptoContext,
 }
 
-impl<'a, Y: FnMut(u32)> AesCipher<'a, Y> {
+impl<'a, 's, Y: FnMut(u32)> AesCipher<'a, 's, Y> {
     /// Build an AES adapter from a [`Hace`].
     ///
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the exclusive borrow
     /// is exclusive access to the engine for the returned lifetime.
-    pub fn from_device(dev: &'a mut Hace<Y>) -> Self {
+    pub fn from_device(dev: &'a mut Hace<'s, Y>) -> Self {
         // SAFETY: single-owner `Hace` + exclusive live borrow gate access; the context is not
         // part of `Hace`'s own memory, so holding both `&mut` does not alias.
         let ctx: &'a mut CryptoContext = unsafe { &mut *dev.crypto_ctx };
@@ -138,7 +138,7 @@ impl<'a, Y: FnMut(u32)> AesCipher<'a, Y> {
         }
 
         // Invalidate the data cache so the CPU reads what the engine wrote.
-        (self.dev.cache_flush)();
+        self.dev.flush_cache();
 
         // Always clear key/IV material from the DMA context buffer.
         self.ctx.ctx = [0u8; 64];
@@ -192,7 +192,7 @@ impl<'a, Y: FnMut(u32)> AesCipher<'a, Y> {
     }
 }
 
-impl<Y: FnMut(u32)> Drop for AesCipher<'_, Y> {
+impl<'s, Y: FnMut(u32)> Drop for AesCipher<'_, 's, Y> {
     fn drop(&mut self) {
         // Defensive scrub on drop.
         self.ctx.ctx = [0u8; 64];
@@ -254,42 +254,42 @@ impl Drop for AesKey {
 /// Fixed-`N` openprot cipher-trait skin bound to one [`Hace`].
 ///
 /// Each context wraps borrow-arbitrated [`AesCipher`].
-pub struct AesSkin<'d, Y: FnMut(u32), const N: usize> {
-    dev: &'d mut Hace<Y>,
+pub struct AesSkin<'d, 's, Y: FnMut(u32), const N: usize> {
+    dev: &'d mut Hace<'s, Y>,
 }
 
-impl<'d, Y: FnMut(u32), const N: usize> AesSkin<'d, Y, N> {
+impl<'d, 's, Y: FnMut(u32), const N: usize> AesSkin<'d, 's, Y, N> {
     /// Bind the cipher skin to the device. The exclusive borrow covers this skin and every
     /// context derived from it.
-    pub fn new(dev: &'d mut Hace<Y>) -> Self {
+    pub fn new(dev: &'d mut Hace<'s, Y>) -> Self {
         Self { dev }
     }
 }
 
 /// In-flight trait-skin op: core plus session key/IV.
-pub struct AesOp<'a, Y: FnMut(u32), const N: usize, M> {
-    core: AesCipher<'a, Y>,
+pub struct AesOp<'a, 's, Y: FnMut(u32), const N: usize, M> {
+    core: AesCipher<'a, 's, Y>,
     key: AesKey,
     iv: [u8; AES_BLOCK],
     _m: PhantomData<M>,
 }
 
-impl<'d, Y: FnMut(u32), const N: usize> ErrorType for AesSkin<'d, Y, N> {
+impl<'d, 's, Y: FnMut(u32), const N: usize> ErrorType for AesSkin<'d, 's, Y, N> {
     type Error = HaceError;
 }
 
-impl<'d, Y: FnMut(u32), const N: usize> SymmetricCipher for AesSkin<'d, Y, N> {
+impl<'d, 's, Y: FnMut(u32), const N: usize> SymmetricCipher for AesSkin<'d, 's, Y, N> {
     type Key = AesKey;
     type Nonce = [u8; AES_BLOCK];
     type PlainText = [u8; N];
     type CipherText = [u8; N];
 }
 
-impl<'a, Y: FnMut(u32), const N: usize, M> ErrorType for AesOp<'a, Y, N, M> {
+impl<'a, 's, Y: FnMut(u32), const N: usize, M> ErrorType for AesOp<'a, 's, Y, N, M> {
     type Error = HaceError;
 }
 
-impl<'a, Y: FnMut(u32), const N: usize, M> SymmetricCipher for AesOp<'a, Y, N, M> {
+impl<'a, 's, Y: FnMut(u32), const N: usize, M> SymmetricCipher for AesOp<'a, 's, Y, N, M> {
     type Key = AesKey;
     type Nonce = [u8; AES_BLOCK];
     type PlainText = [u8; N];
@@ -298,9 +298,9 @@ impl<'a, Y: FnMut(u32), const N: usize, M> SymmetricCipher for AesOp<'a, Y, N, M
 
 macro_rules! cipher_init {
     ($mode:ty) => {
-        impl<'d, Y: FnMut(u32), const N: usize> CipherInit<$mode> for AesSkin<'d, Y, N> {
+        impl<'d, 's, Y: FnMut(u32), const N: usize> CipherInit<$mode> for AesSkin<'d, 's, Y, N> {
             type CipherContext<'a>
-                = AesOp<'a, Y, N, $mode>
+                = AesOp<'a, 's, Y, N, $mode>
             where
                 Self: 'a;
 
@@ -324,7 +324,7 @@ macro_rules! cipher_init {
 cipher_init!(Ecb);
 cipher_init!(Cbc);
 
-impl<'a, Y: FnMut(u32), const N: usize> CipherOp<Ecb> for AesOp<'a, Y, N, Ecb> {
+impl<'a, 's, Y: FnMut(u32), const N: usize> CipherOp<Ecb> for AesOp<'a, 's, Y, N, Ecb> {
     fn encrypt(&mut self, plaintext: [u8; N]) -> Result<[u8; N], HaceError> {
         const { assert!(N % AES_BLOCK == 0, "AesSkin<N>: N must be a multiple of 16") };
         let mut ct = [0u8; N];
@@ -342,7 +342,7 @@ impl<'a, Y: FnMut(u32), const N: usize> CipherOp<Ecb> for AesOp<'a, Y, N, Ecb> {
     }
 }
 
-impl<'a, Y: FnMut(u32), const N: usize> CipherOp<Cbc> for AesOp<'a, Y, N, Cbc> {
+impl<'a, 's, Y: FnMut(u32), const N: usize> CipherOp<Cbc> for AesOp<'a, 's, Y, N, Cbc> {
     fn encrypt(&mut self, plaintext: [u8; N]) -> Result<[u8; N], HaceError> {
         const { assert!(N % AES_BLOCK == 0, "AesSkin<N>: N must be a multiple of 16") };
         let mut ct = [0u8; N];

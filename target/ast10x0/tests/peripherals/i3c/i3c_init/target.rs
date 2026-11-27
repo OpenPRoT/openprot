@@ -18,6 +18,8 @@
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i3c::{Ast1060I3c, I3cConfig, I3cController};
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -26,7 +28,7 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
+type I3cHw<'s> = Ast1060I3c<'s, fn(u32)>;
 /// Bus index under test (PAC `I3c`, the first instance).
 const I3C_BUS: u8 = 0;
 
@@ -48,12 +50,13 @@ const I2C_SCL_HZ: u32 = 400_000;
 fn run_i3c_init_smoke_test() -> Result<(), &'static str> {
     pw_log::info!("=== AST10x0 I3C init smoke test ===");
 
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I3C0],
         i2c_buses: &[],
     });
     // SAFETY: Test target runs once at boot with exclusive access to the board.
-    unsafe { board.init() }.expect("board init failed");
+    unsafe { board.init(&scu) }.expect("board init failed");
     pw_log::info!("Board-level pinctrl applied for I3C1");
 
     let mut config = I3cConfig::new()
@@ -69,7 +72,7 @@ fn run_i3c_init_smoke_test() -> Result<(), &'static str> {
 
     // SAFETY: the test owns I3C bus 0 for its lifetime and uses the matching
     // PAC register blocks; the busy-spin hook is the bare-metal wait policy.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_spin) }.ok_or("invalid I3C bus index")?;
+    let hw = unsafe { I3cHw::new(I3C_BUS, &scu, yield_spin) }.ok_or("invalid I3C bus index")?;
     let ctrl = I3cController::new(hw, &mut config);
     pw_log::info!("Controller constructed");
 

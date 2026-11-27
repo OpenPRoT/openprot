@@ -28,6 +28,8 @@ use ast10x0_peripherals::i3c::{
     IbiWork,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -38,7 +40,7 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
+type I3cHw<'s> = Ast1060I3c<'s, fn(u32)>;
 
 /// Bus index under test (PAC `I3c2`, HV pads).
 const I3C_BUS: u8 = 2;
@@ -214,18 +216,19 @@ fn build_config() -> Result<I3cConfig, &'static str> {
 fn run_target() -> Result<(), &'static str> {
     pw_log::info!("####### I3C target test #######");
 
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
     // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.expect("board init failed");
+    unsafe { board.init(&scu) }.expect("board init failed");
 
     // Build the config in a separate (never-inlined) frame, keep the single
     // live copy here, and lend it to the controller — see `build_config`.
     let mut config = build_config()?;
     // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = unsafe { I3cHw::new(I3C_BUS, &scu, yield_delay) }.ok_or("invalid I3C bus index")?;
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

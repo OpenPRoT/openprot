@@ -12,7 +12,7 @@
 )]
 
 use ast10x0_peripherals::scu::{ClockRegisterHalf, ScuRegisterHalf};
-use ast10x0_peripherals::scu::{PinctrlPin, ScuRegisters};
+use ast10x0_peripherals::scu::{PinctrlPin, Scu};
 
 pub mod spi_monitor;
 pub mod spim_wiring;
@@ -41,7 +41,7 @@ pub struct I2cBusCfg {
 #[derive(Clone, Debug)]
 pub struct Ast10x0BoardDescriptor {
     /// Pin control groups to apply during board init.
-    /// Applied in order via `ScuRegisters::apply_pinctrl_group()`.
+    /// Applied in order via `Scu::apply_pinctrl_group()`.
     pub pinctrl_groups: &'static [&'static [PinctrlPin]],
     /// I2C controllers this board wires, with their per-bus config. The board
     /// brings every one up eagerly during [`Ast10x0Board::init`]. Empty for
@@ -80,10 +80,8 @@ impl Ast10x0Board {
     /// # Safety
     /// - Must be called only once during board initialization.
     /// - Not thread-safe; caller must ensure no concurrent SCU or I2C accesses.
-    pub unsafe fn init(&self) -> Result<(), I2cError> {
+    pub unsafe fn init(&self, scu: &Scu) -> Result<(), I2cError> {
         // Unlock SCU once before the sequence of writes (aspeed-rust pattern)
-        let scu = unsafe { ScuRegisters::new_global() };
-
         scu.unlock_and_lock_after(|scu| {
             // Apply pinctrl groups
             for group in self.descriptor.pinctrl_groups {
