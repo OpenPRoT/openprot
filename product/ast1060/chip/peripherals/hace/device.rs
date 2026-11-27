@@ -8,8 +8,7 @@
 
 use super::constants::DEFAULT_POLL_BUDGET;
 use super::context::{acquire_crypto_ctx, acquire_shared_ctx, CryptoContext, HashContext};
-use crate::scu::cache::dcache_invd_all as scu_dcache_invd_all;
-use crate::scu::{ClockRegisterHalf, ScuRegisterHalf, ScuRegisters};
+use crate::scu::{ClockRegisterHalf, Scu, ScuRegisterHalf};
 use crate::tokens::Hace as HaceToken;
 use core::marker::PhantomData;
 
@@ -51,7 +50,7 @@ fn spin_yield(_ns: u32) {
 /// free accessor handing it out elsewhere (Checklist box 2). The live
 /// `&mut HashContext` exists *only* transiently inside an operation, reborrowed
 /// through the `&mut Hace`.
-pub struct Hace<Y: FnMut(u32) = fn(u32)> {
+pub struct Hace<'s, Y: FnMut(u32) = fn(u32)> {
     /// The HACE register block, through the PAC peripheral the token owned.
     regs: ast1060_pac::Hace,
     // MMIO handles must not cross threads or be shared by reference.
@@ -68,19 +67,18 @@ pub struct Hace<Y: FnMut(u32) = fn(u32)> {
     /// Argument is a suggested wait window in nanoseconds.
     pub(crate) yield_fn: Y,
     pub(crate) poll_budget: u32,
-    /// Cache flush hook called after HACE DMA writes to invalidate stale CPU
-    /// cache lines. Injected at construction so operation modules (digest,
-    /// aes) have no direct SCU dependency.
-    pub(crate) cache_flush: fn(),
+    /// The SCU, lent by the caller. Used for bring-up and to invalidate stale CPU cache lines
+    /// after HACE DMA writes ([`Hace::flush_cache`]).
+    scu: &'s Scu,
 }
 
-impl Hace {
+impl<'s> Hace<'s> {
     /// Take ownership of the HACE engine, proven by the `hace` token.
     ///
     /// Brings the engine out of reset. The SCU is shared, so it is borrowed, not owned: the
-    /// caller keeps its [`ScuRegisters`] for the other drivers. The yield hook starts as a spin;
+    /// caller keeps its [`Scu`] for the other drivers. The yield hook starts as a spin;
     /// replace it with [`Hace::with_yield`].
-    pub fn new(hace: HaceToken, scu: &ScuRegisters) -> Self {
+    pub fn new(hace: HaceToken, scu: &'s Scu) -> Self {
         // SAFETY: the consumed `Hace` token makes this the sole owner of the engine, hence of the
         // section-placed contexts that belong to it.
         unsafe { Self::init(hace.into_pac(), scu) }
@@ -91,7 +89,7 @@ impl Hace {
     /// # Safety
     /// The caller must own the HACE engine, so this value is the sole holder of the engine's
     /// contexts (the single-instance contract).
-    unsafe fn init(regs: ast1060_pac::Hace, scu: &ScuRegisters) -> Self {
+    unsafe fn init(regs: ast1060_pac::Hace, scu: &'s Scu) -> Self {
         // SCU080 bit 13 = StopYCLKForHACE. Write bit 13 to SCU084 to clear the
         // clock-stop bit and enable the HACE YCLK before touching any HACE registers.
         scu.unlock_and_lock_after(|scu| {
@@ -112,7 +110,7 @@ impl Hace {
             crypto_ctx: unsafe { acquire_crypto_ctx() },
             yield_fn: spin_yield as fn(u32),
             poll_budget: DEFAULT_POLL_BUDGET,
-            cache_flush: scu_dcache_invd_all,
+            scu,
         };
 
         // Drain any in-progress hash operation left by the bootloader.
@@ -138,11 +136,11 @@ impl Hace {
     }
 }
 
-impl<Y: FnMut(u32)> Hace<Y> {
+impl<'s, Y: FnMut(u32)> Hace<'s, Y> {
     /// Replace the cooperative yield hook, called between completion polls with a suggested wait
     /// window in nanoseconds. It may capture state.
     #[must_use]
-    pub fn with_yield<F: FnMut(u32)>(self, yield_fn: F) -> Hace<F> {
+    pub fn with_yield<F: FnMut(u32)>(self, yield_fn: F) -> Hace<'s, F> {
         Hace {
             regs: self.regs,
             _not_send_sync: PhantomData,
@@ -150,7 +148,7 @@ impl<Y: FnMut(u32)> Hace<Y> {
             crypto_ctx: self.crypto_ctx,
             yield_fn,
             poll_budget: self.poll_budget,
-            cache_flush: self.cache_flush,
+            scu: self.scu,
         }
     }
 
@@ -159,6 +157,12 @@ impl<Y: FnMut(u32)> Hace<Y> {
     pub const fn with_timeout_polls(mut self, timeout_polls: u32) -> Self {
         self.poll_budget = timeout_polls;
         self
+    }
+
+    /// Invalidate stale CPU cache lines over memory the engine just wrote by DMA.
+    #[inline]
+    pub(crate) fn flush_cache(&self) {
+        self.scu.dcache_invd_all();
     }
 
     #[inline]

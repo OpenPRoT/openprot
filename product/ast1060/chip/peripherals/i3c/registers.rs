@@ -18,7 +18,7 @@
 use core::marker::PhantomData;
 
 use super::constants::MAX_BUSES;
-use crate::scu::ScuRegisters;
+use crate::scu::Scu;
 
 // -----------------------------------------------------------------------------
 // Per-bus register dispatch (private)
@@ -78,7 +78,6 @@ macro_rules! dat_reg {
 pub struct I3cRegisters {
     i3c: *const ast1060_pac::i3c::RegisterBlock,
     i3cg: *const ast1060_pac::i3cglobal::RegisterBlock,
-    scu: *const ast1060_pac::scu::RegisterBlock,
     bus: u8,
     // `*const ()` marker keeps the handle `!Send` and `!Sync`. An
     // `I3cRegisters` represents exclusive ownership of one bus's register
@@ -125,7 +124,6 @@ impl I3cRegisters {
         Some(Self {
             i3c,
             i3cg: ast1060_pac::I3cglobal::ptr(),
-            scu: ast1060_pac::Scu::ptr(),
             bus,
             _not_send_sync: PhantomData,
         })
@@ -154,7 +152,6 @@ impl I3cRegisters {
         Self {
             i3c: self.i3c,
             i3cg: self.i3cg,
-            scu: self.scu,
             bus: self.bus,
             _not_send_sync: PhantomData,
         }
@@ -183,78 +180,77 @@ impl I3cRegisters {
         unsafe { &*self.i3cg }
     }
 
-    /// The only repeated interior `unsafe` for the SCU block. See
-    /// [`i3c`](Self::i3c).
-    #[inline]
-    fn scu(&self) -> &'static ast1060_pac::scu::RegisterBlock {
-        // SAFETY: see `i3c`.
-        unsafe { &*self.scu }
-    }
-
     // -------------------------------------------------------------------------
     // SCU: per-bus reset and clock
     // -------------------------------------------------------------------------
 
-    /// Run `f` on the SCU register block with write protection lifted.
-    ///
-    /// SCU reset and clock registers are write-protected. The lock is taken
-    /// only around `f` (see [`ScuRegisters::unlock_and_lock_after`]), so writes
-    /// made outside it are silently dropped.
-    #[inline]
-    fn with_scu_unlocked<R>(&self, f: impl FnOnce(&ast1060_pac::scu::RegisterBlock) -> R) -> R {
-        // SAFETY: the SCU is the global singleton; this façade's contract
-        // already serializes SCU access with the owning thread.
-        let scu = unsafe { ScuRegisters::new_global() };
-        scu.unlock_and_lock_after(|scu| f(scu.regs()))
-    }
-
     /// SCU050: assert this bus's controller reset.
-    pub(crate) fn core_reset_assert(&self) {
-        self.with_scu_unlocked(|scu| match self.bus {
-            0 => scu.scu050().modify(|_, w| w.rst_i3c0ctrl().set_bit()),
-            1 => scu.scu050().modify(|_, w| w.rst_i3c1ctrl().set_bit()),
-            2 => scu.scu050().modify(|_, w| w.rst_i3c2ctrl().set_bit()),
-            _ => scu.scu050().modify(|_, w| w.rst_i3c3ctrl().set_bit()),
+    ///
+    /// SCU reset and clock registers are write-protected; the lock is lifted only for the
+    /// duration of each call (see [`Scu::unlock_and_lock_after`]).
+    pub(crate) fn core_reset_assert(&self, scu: &Scu) {
+        scu.unlock_and_lock_after(|scu| match self.bus {
+            0 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c0ctrl().set_bit()),
+            1 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c1ctrl().set_bit()),
+            2 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c2ctrl().set_bit()),
+            _ => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c3ctrl().set_bit()),
         });
     }
 
     /// SCU054: deassert this bus's controller reset (write-1-to-clear).
-    pub(crate) fn core_reset_deassert(&self) {
+    pub(crate) fn core_reset_deassert(&self, scu: &Scu) {
         let mask = 1u32 << (8 + u32::from(self.bus));
-        self.with_scu_unlocked(|scu| {
-            scu.scu054()
+        scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu054()
                 .modify(|_, w| unsafe { w.scu050sys_rst_ctrl_clear_reg2().bits(mask) });
         });
     }
 
     /// SCU050: assert the shared I3C register/DMA reset.
     #[allow(dead_code)]
-    pub(crate) fn global_reset_assert(&self) {
-        self.with_scu_unlocked(|scu| {
-            scu.scu050().modify(|_, w| w.rst_i3cregdmactrl().set_bit());
+    pub(crate) fn global_reset_assert(&self, scu: &Scu) {
+        scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3cregdmactrl().set_bit());
         });
     }
 
     /// SCU054: deassert the shared I3C register/DMA reset (write-1-to-clear).
-    pub(crate) fn global_reset_deassert(&self, mask: u32) {
-        self.with_scu_unlocked(|scu| {
-            scu.scu054()
+    pub(crate) fn global_reset_deassert(&self, scu: &Scu, mask: u32) {
+        scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu054()
                 .modify(|_, w| unsafe { w.scu050sys_rst_ctrl_clear_reg2().bits(mask) });
         });
     }
 
     /// SCU094: ungate this bus's clock (write-1-to-clear stop bit).
-    pub(crate) fn clock_on(&self) {
+    pub(crate) fn clock_on(&self, scu: &Scu) {
         let mask = 1u32 << (8 + u32::from(self.bus));
-        self.with_scu_unlocked(|scu| {
-            scu.scu094()
+        scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu094()
                 .modify(|_, w| unsafe { w.scu090clk_stop_ctrl_clear_reg_set2().bits(mask) });
         });
     }
 
     /// SCU004: hardware revision ID.
-    pub(crate) fn hw_rev_id(&self) -> u32 {
-        self.scu().scu004().read().hw_rev_id().bits().into()
+    pub(crate) fn hw_rev_id(&self, scu: &Scu) -> u32 {
+        scu.regs().scu004().read().hw_rev_id().bits().into()
     }
 
     // -------------------------------------------------------------------------
