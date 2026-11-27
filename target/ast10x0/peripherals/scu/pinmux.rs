@@ -6,12 +6,12 @@
 //! `route` is not gated by a `Region` or recorded as a claim: `ScuBlock`/`ScuMmio` are a
 //! silicon-fixed singleton (see `ScuMmio`'s `RegisterAccess` impl), not something a process is
 //! granted through `system.json5`. It is meant to run once, from privileged boot code, same as
-//! `ScuRegisters::new_global_unlocked`. Closing that gap — so two processes racing to mux the SCU
+//! `Scu::new_global_unlocked`. Closing that gap — so two processes racing to mux the SCU
 //! is as visible as two processes racing to drive the same GPIO pin — is tracked as follow-up
 //! work, not done here.
 
+use super::device::{lock_scu_writes, unlock_scu_writes};
 use super::pins::{ScuBlock, ScuMmio};
-use super::registers::{lock_scu_writes, unlock_scu_writes};
 use crate::hal::field_mux::MuxRoutes;
 
 /// Route the whole board in one call: hand *every* pin handle as a single tuple so all routes fold to one RMW per register at compile time — call this exactly once per board.

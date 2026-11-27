@@ -15,8 +15,9 @@
 use core::ptr::addr_of_mut;
 
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::ChipSelect;
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use flash_backend::{FmcController, NoWaitBlocking};
 use hal_flash::{BlockingFlash, Flash, FlashAddress};
@@ -222,7 +223,7 @@ fn run_with_backup(
 fn run_flash_test() -> Result<(), &'static str> {
     // SAFETY: kernel main() runs once, single-threaded, with exclusive
     // hardware ownership.
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     scu.apply_pinctrl_group(PINCTRL_FMC_QUAD);
 
     // SAFETY: this image has no other user of the FMC, and this runs once.

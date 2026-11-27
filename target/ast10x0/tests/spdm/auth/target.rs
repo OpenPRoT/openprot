@@ -8,6 +8,8 @@ use arch_arm_cortex_m::Arch;
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
 use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -33,13 +35,14 @@ impl TargetInterface for Target {
     const NAME: &'static str = "AST10x0 SPDM Auth Stress Test";
 
     fn main() -> ! {
+        let scu = Scu::new(Peripherals::take().unwrap_or_else(|| Self::shutdown(1)).scu);
         // SAFETY: kernel main() runs once with exclusive hardware ownership.
         if unsafe {
             Ast10x0Board::new(Ast10x0BoardDescriptor {
                 pinctrl_groups: &PINCTRL_GROUPS,
                 i2c_buses: &I2C_BUSES,
             })
-            .init()
+            .init(&scu)
         }
         .is_err()
         {

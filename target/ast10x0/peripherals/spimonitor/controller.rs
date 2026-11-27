@@ -5,8 +5,8 @@
 
 use core::marker::PhantomData;
 
-use crate::scu::registers::ScuRegisters;
 use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
+use crate::scu::Scu;
 use crate::spimonitor::commands::{fixed_slot, table_value, LOCKED as COMMAND_LOCKED};
 use crate::spimonitor::policy::{SpiMonitorPolicy, MAX_REGION_SLOTS};
 use crate::spimonitor::registers::{SpiMonitorController, SpiMonitorRegisters};
@@ -23,34 +23,36 @@ pub struct Configured;
 pub struct Locked;
 
 /// Generic SPI monitor instance with typestate-enforced lifecycle.
-pub struct SpiMonitor<Mode> {
+pub struct SpiMonitor<'s, Mode> {
     regs: SpiMonitorRegisters,
     controller: SpiMonitorController,
-    scu: ScuRegisters,
+    /// The SCU, lent by the caller, for the external-mux routing.
+    scu: &'s Scu,
     _mode: PhantomData<fn() -> Mode>,
 }
 
 /// Ergonomic alias for an uninitialized SPI monitor handle.
-pub type UninitSpiMonitor = SpiMonitor<Uninitialized>;
+pub type UninitSpiMonitor<'s> = SpiMonitor<'s, Uninitialized>;
 /// Ergonomic alias for a configured-but-unlocked SPI monitor handle.
-pub type ConfiguredSpiMonitor = SpiMonitor<Configured>;
+pub type ConfiguredSpiMonitor<'s> = SpiMonitor<'s, Configured>;
 /// Ergonomic alias for a locked SPI monitor handle.
-pub type LockedSpiMonitor = SpiMonitor<Locked>;
+pub type LockedSpiMonitor<'s> = SpiMonitor<'s, Locked>;
 
 // ---------------------------------------------------------------------------
 // Uninitialized state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Uninitialized> {
+impl<'s> SpiMonitor<'s, Uninitialized> {
     /// Construct a new controller facade for a specific monitor instance.
     ///
     /// # Safety
-    /// Caller must guarantee exclusive ownership of the target SPIPF block and SCU.
-    pub const unsafe fn new(controller: SpiMonitorController) -> Self {
+    /// Caller must guarantee exclusive ownership of the target SPIPF block. The SCU is lent for
+    /// the monitor's lifetime.
+    pub const unsafe fn new(controller: SpiMonitorController, scu: &'s Scu) -> Self {
         Self {
             regs: unsafe { SpiMonitorRegisters::new_for_controller(controller) },
             controller,
-            scu: unsafe { ScuRegisters::new_global() },
+            scu,
             _mode: PhantomData,
         }
     }
@@ -61,7 +63,7 @@ impl SpiMonitor<Uninitialized> {
     /// Returns `Err(InvalidSlot)` if `allow_command_count` exceeds the command
     /// table length. Returns `Err(InvalidRegion)` if `region_count` exceeds
     /// `MAX_REGION_SLOTS`.
-    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<Configured>> {
+    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<'s, Configured>> {
         if policy.allow_command_count > policy.allow_commands.len() {
             return Err(SpiMonitorError::InvalidSlot);
         }
@@ -175,7 +177,7 @@ impl SpiMonitor<Uninitialized> {
 // Configured state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Configured> {
+impl<'s> SpiMonitor<'s, Configured> {
     /// Reset the SPIPF transaction parser while preserving programmed policy.
     ///
     /// Zephyr pulses this reset immediately before handing flash ownership
@@ -435,7 +437,7 @@ impl SpiMonitor<Configured> {
     /// - Write-disable SPIPFWA/SPIPFRA (address filter tables)
     /// - Lock all command table entries
     /// - Write-disable SPIPF000, SPIPF004, SPIPF010, SPIPF014
-    pub fn lock(self) -> Result<SpiMonitor<Locked>> {
+    pub fn lock(self) -> Result<SpiMonitor<'s, Locked>> {
         for slot in 0..COMMAND_TABLE_SLOTS {
             let value = self.regs.read_allow_cmd_slot(slot);
             self.regs.write_allow_cmd_slot(slot, value | COMMAND_LOCKED);
@@ -480,7 +482,7 @@ impl SpiMonitor<Configured> {
 // Locked state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Locked> {
+impl<'s> SpiMonitor<'s, Locked> {
     /// Select the external SPI mux routing in locked state.
     ///
     /// Available post-lock for mux ownership transitions at runtime (e.g., BMC boot-hold/release).
@@ -536,7 +538,7 @@ impl SpiMonitor<Locked> {
 // State-independent accessors
 // ---------------------------------------------------------------------------
 
-impl<Mode> SpiMonitor<Mode> {
+impl<Mode> SpiMonitor<'_, Mode> {
     #[must_use]
     pub fn regs(&self) -> &SpiMonitorRegisters {
         &self.regs

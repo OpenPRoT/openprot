@@ -68,6 +68,7 @@ use super::types::{
 };
 
 use super::registers::I3cRegisters;
+use crate::scu::Scu;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // =============================================================================
@@ -784,8 +785,10 @@ pub fn i3c3_irq_handler() {
 ///
 /// Not `Copy`/`Clone`: this value owns the (also non-`Copy`) registers
 /// wrapper, so bus exclusivity follows from ownership.
-pub struct Ast1060I3c<Y: FnMut(u32)> {
+pub struct Ast1060I3c<'s, Y: FnMut(u32)> {
     regs: I3cRegisters,
+    /// The SCU, lent by the caller, for this bus's reset and clock bring-up.
+    scu: &'s Scu,
     /// Cooperative yield hook invoked between status polls. Argument is the
     /// suggested wait window in nanoseconds (advisory). Private so external
     /// code cannot swap the wait policy out from under an active driver.
@@ -794,9 +797,9 @@ pub struct Ast1060I3c<Y: FnMut(u32)> {
     xfer_faulted: AtomicBool,
 }
 
-impl<Y: FnMut(u32)> Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
     /// Create the I3C hardware driver for `bus` (0..=3). Returns `None` if
-    /// `bus` is out of range.
+    /// `bus` is out of range. The SCU is lent for the driver's lifetime.
     ///
     /// # Safety
     ///
@@ -807,11 +810,12 @@ impl<Y: FnMut(u32)> Ast1060I3c<Y> {
     /// - access to the returned instance is serialized by the caller (the
     ///   device is `!Sync`); only one `Ast1060I3c` per physical bus may be
     ///   active at a time.
-    pub unsafe fn new(bus: u8, yield_fn: Y) -> Option<Self> {
+    pub unsafe fn new(bus: u8, scu: &'s Scu, yield_fn: Y) -> Option<Self> {
         // SAFETY: forwarded — see this function's contract above.
         let regs = unsafe { I3cRegisters::new(bus) }?;
         Some(Self {
             regs,
+            scu,
             yield_fn,
             xfer_faulted: AtomicBool::new(false),
         })
@@ -871,7 +875,7 @@ where
     Err(PollError::Timeout)
 }
 
-impl<Y: FnMut(u32)> Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
     #[inline]
     fn ensure_xfer_ready(&self) -> Result<(), I3cDrvError> {
         if self.xfer_faulted.load(Ordering::Acquire) {
@@ -1017,7 +1021,7 @@ impl<Y: FnMut(u32)> Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareCore for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
     fn init(&mut self, config: &mut I3cConfig) -> Result<(), I3cError> {
         i3c_debug!(self.logger, "i3c init");
 
@@ -1025,7 +1029,7 @@ impl<Y: FnMut(u32)> HardwareCore for Ast1060I3c<Y> {
         self.xfer_faulted.store(true, Ordering::Release);
 
         self.regs
-            .global_reset_deassert(I3C_GLOBAL_RESET_DEASSERT_MASK);
+            .global_reset_deassert(self.scu, I3C_GLOBAL_RESET_DEASSERT_MASK);
 
         self.regs.i3cg_program_reg1(I3C_DEFAULT_STATIC_ADDR);
         let reg = self.regs.i3cg_read_reg1();
@@ -1035,9 +1039,9 @@ impl<Y: FnMut(u32)> HardwareCore for Ast1060I3c<Y> {
         let reg = self.regs.i3cg_read_reg0();
         i3c_debug!(self.logger, "i3cg_reg0: {:#x}", reg);
 
-        self.regs.core_reset_assert();
-        self.regs.clock_on();
-        self.regs.core_reset_deassert();
+        self.regs.core_reset_assert(self.scu);
+        self.regs.clock_on(self.scu);
+        self.regs.core_reset_deassert(self.scu);
         self.i3c_disable(config.is_secondary);
 
         // Drop pre-reset ISR and work-queue state while IRQs are disabled.
@@ -1186,7 +1190,7 @@ impl<Y: FnMut(u32)> HardwareCore for Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareClock for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
     fn init_clock(&mut self, config: &mut I3cConfig) {
         // `unwrap_or` + `.max(1)` (not `.expect()` / raw divides) keep this
         // panic-free for the `no_panics` analysis: a missing/zero core clock
@@ -1293,7 +1297,7 @@ impl<Y: FnMut(u32)> HardwareClock for Ast1060I3c<Y> {
         let bus = self.bus();
         self.regs.set_pid_mfg_id(I3C_AST10X0_MIPI_MANUF_ID);
 
-        let rev_id: u32 = self.regs.hw_rev_id();
+        let rev_id: u32 = self.regs.hw_rev_id(self.scu);
         let mut reg: u32 = rev_id << 16 | u32::from(bus) << 12;
         reg |= 0xa000_0000;
         self.regs.write_slv_pid_value(reg);
@@ -1304,7 +1308,7 @@ impl<Y: FnMut(u32)> HardwareClock for Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareFifo for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareFifo for Ast1060I3c<'s, Y> {
     fn wr_tx_fifo(&mut self, bytes: &[u8]) {
         self.regs.tx_fifo_write(bytes);
     }
@@ -1318,7 +1322,7 @@ impl<Y: FnMut(u32)> HardwareFifo for Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareRecovery for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareRecovery for Ast1060I3c<'s, Y> {
     fn enter_sw_mode(&mut self) {
         self.enter_sw_mode();
     }
@@ -1348,7 +1352,7 @@ impl<Y: FnMut(u32)> HardwareRecovery for Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
     fn set_ibi_mdb(&mut self, mdb: u8) {
         self.regs.set_ibi_mdb(mdb);
     }
@@ -2257,7 +2261,7 @@ impl<Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<Y> {
     }
 }
 
-impl<Y: FnMut(u32)> HardwareTarget for Ast1060I3c<Y> {
+impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
     fn target_tx_write(&mut self, config: &I3cConfig, buf: &[u8]) -> Result<(), I3cDrvError> {
         self.ensure_xfer_ready()?;
         if !config.is_secondary {

@@ -15,6 +15,8 @@ use ast10x0_peripherals::i2c::{
     Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cSpeed, I2cXferMode,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -37,12 +39,13 @@ fn i2c2_config() -> I2cConfig {
 }
 
 fn run_master() -> Result<(), &'static str> {
+    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
     // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    unsafe { board.init(&scu) }.map_err(|_| "board init failed")?;
 
     // SAFETY: I2C2 registers accessed only through `master` for this test.
     let mmio =

@@ -9,8 +9,8 @@
 //! This layer ensures no duplication: mux control delegates to SCU routing, and SPIPF
 //! operations delegate to SPI monitor registers.
 
-use ast10x0_peripherals::scu::registers::ScuRegisters;
 use ast10x0_peripherals::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
 use ast10x0_peripherals::spimonitor::traits::SpiMonitorControl;
 use ast10x0_peripherals::spimonitor::types::{
@@ -34,7 +34,7 @@ use ast10x0_peripherals::spimonitor::types::{
 /// monitor.lock_policy(SpiMonitorId::Spim0)?;
 /// ```
 pub struct Ast1060SpiMonitor<'a> {
-    scu: &'a mut ScuRegisters,
+    scu: &'a Scu,
     spipf: &'a mut [SpiMonitorRegisters; 4],
     read_blocked_region_count: u8,
     #[allow(dead_code)]
@@ -44,7 +44,7 @@ pub struct Ast1060SpiMonitor<'a> {
 impl<'a> Ast1060SpiMonitor<'a> {
     /// Create a new board-level Monitor with access to both SCU and SPIPF.
     pub fn new(
-        scu: &'a mut ScuRegisters,
+        scu: &'a Scu,
         spipf: &'a mut [SpiMonitorRegisters; 4],
         read_blocked_region_count: u8,
         write_blocked_region_count: u8,

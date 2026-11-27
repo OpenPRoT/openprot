@@ -12,13 +12,14 @@
 #![no_std]
 #![no_main]
 
-#[allow(unused_imports)]
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::{
     FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
     SpiNorFlash, SpiNorFlashDevice,
 };
+#[allow(unused_imports)]
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};
@@ -51,7 +52,7 @@ impl SmcInstance for FmcInstance {
 pub struct Target {}
 
 fn run_smc_fmc_cs1_sfdp_test() -> Result<(), SmcError> {
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
     scu.unlock_and_lock_after(|scu| {
         scu.apply_pinctrl_group(PINCTRL_FMC_QUAD);
     });

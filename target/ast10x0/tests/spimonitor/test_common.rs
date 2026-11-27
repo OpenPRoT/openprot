@@ -9,13 +9,13 @@ use core::cell::UnsafeCell;
 
 use ast10x0_board::{apply_spim_external_mux, apply_spim_pinctrl, spim_external_mux_state};
 use ast10x0_peripherals::scu::{
-    ScuError, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough,
-    SpiMonitorSource,
+    Scu, ScuError, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
 };
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, SpiMonitor,
     SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorState, Uninitialized,
 };
+use ast10x0_peripherals::Peripherals;
 
 pub const PROTECTED_LENGTH: u32 = 0x0010_0000;
 const LOG_RAM_BYTES: usize = 0x200;
@@ -70,7 +70,7 @@ fn log_buffer() -> &'static mut [u32] {
     unsafe { &mut *LOG_RAM.0.get() }
 }
 
-pub fn configure_wiring<C: TestConfig>(scu: &ScuRegisters) -> Result<(), TestError> {
+pub fn configure_wiring<C: TestConfig>(scu: &Scu) -> Result<(), TestError> {
     pw_log::info!("START: external monitor pinctrl, routing, and mux");
     apply_spim_pinctrl(scu, C::INSTANCE);
     scu.disable_spim_cs_internal_pull_down(C::INSTANCE);
@@ -90,7 +90,7 @@ pub fn configure_wiring<C: TestConfig>(scu: &ScuRegisters) -> Result<(), TestErr
     // This board provides ext-mux-sel-gpios. Match the Zephyr driver by
     // driving those GPIOs only; SCU0F0[15:12] is used only when no external
     // mux GPIOs are described.
-    apply_spim_external_mux(C::INSTANCE, ScuExtMuxSelect::Mux1);
+    apply_spim_external_mux(scu, C::INSTANCE, ScuExtMuxSelect::Mux1);
     test_check!(
         spim_external_mux_state(C::INSTANCE) == Some(ScuExtMuxSelect::Mux1),
         "FAIL: external mux 1 GPIO readback"
@@ -118,18 +118,20 @@ pub fn build_policy() -> SpiMonitorPolicy {
     policy
 }
 
-pub fn initialize_monitor<C: TestConfig>(
+pub fn initialize_monitor<'s, C: TestConfig>(
+    scu: &'s Scu,
     buffer: &'static mut [u32],
-) -> Result<ConfiguredSpiMonitor, TestError> {
-    initialize_monitor_with_policy::<C>(buffer, &build_policy())
+) -> Result<ConfiguredSpiMonitor<'s>, TestError> {
+    initialize_monitor_with_policy::<C>(scu, buffer, &build_policy())
 }
 
-pub fn initialize_monitor_with_policy<C: TestConfig>(
+pub fn initialize_monitor_with_policy<'s, C: TestConfig>(
+    scu: &'s Scu,
     buffer: &'static mut [u32],
     policy: &SpiMonitorPolicy,
-) -> Result<ConfiguredSpiMonitor, TestError> {
+) -> Result<ConfiguredSpiMonitor<'s>, TestError> {
     pw_log::info!("START: monitor reset, policy, and log RAM");
-    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(C::CONTROLLER) };
+    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(C::CONTROLLER, scu) };
     monitor.software_reset();
     test_check!(
         monitor.regs().read_ctrl() & (1 << 15) == 0,
@@ -312,10 +314,10 @@ fn test_policy_locking(configured: ConfiguredSpiMonitor) -> Result<(), TestError
 pub fn run<C: TestConfig>() -> Result<(), TestError> {
     pw_log::info!("=== AST10x0 external SPI monitor configuration test ===");
 
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(Peripherals::take().ok_or(TestError::Scu)?.scu);
 
     scu.unlock_and_lock_after(|scu| configure_wiring::<C>(scu))?;
-    let configured = initialize_monitor::<C>(log_buffer())?;
+    let configured = initialize_monitor::<C>(&scu, log_buffer())?;
     test_passthrough_control(&configured)?;
     test_command_policy(&configured)?;
     test_address_policy(&configured)?;

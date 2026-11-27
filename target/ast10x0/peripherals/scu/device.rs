@@ -1,13 +1,15 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! AST10x0 SCU low-level register access.
+//! AST10x0 SCU owner: register access and the write-protection lock.
+//!
+//! [`Scu`] holds the PAC peripheral it got from its ownership token and reaches the register
+//! block through the PAC's safe `Deref`. No raw pointer to the register block is created here.
 
 use super::pins::ScuMmio;
 use crate::hal::field_mux::RegisterAccess;
-use crate::tokens::Scu;
+use crate::tokens::Scu as ScuToken;
 use ast1060_pac as device;
-use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const SCU_UNLOCK_KEY: u32 = 0x1688_A8A8;
@@ -26,59 +28,32 @@ pub(crate) fn lock_scu_writes(mmio: &ScuMmio) {
     mmio.write_at::<0x000>(0);
 }
 
-/// Nesting depth of [`ScuRegisters::unlock_and_lock_after`]; the SCU is
+/// Nesting depth of [`Scu::unlock_and_lock_after`]; the SCU is
 /// unlocked while this is non-zero.
 static UNLOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 
-/// Safe wrapper around the AST10x0 SCU register block.
-pub struct ScuRegisters {
-    base: *const device::scu::RegisterBlock,
-    /// Prevent `Send` and `Sync`.
-    ///
-    /// MMIO register blocks must not be transferred across threads or
-    /// shared by reference due to potential side effects and lack of
-    /// synchronization guarantees.
-    _not_send_sync: PhantomData<*const ()>,
+/// The AST10x0 SCU, owned.
+///
+/// Build it with [`Scu::new`], which consumes the SCU token from
+/// [`Peripherals`](crate::Peripherals). The SCU (pinmux, clocks, resets, write-protect unlock)
+/// is shared by many drivers, so lend it as `&Scu` rather than building more than one (#757).
+pub struct Scu {
+    /// The SCU register block, through the PAC peripheral the token owned.
+    regs: device::Scu,
 }
 
-impl ScuRegisters {
-    /// Create a register accessor from a raw SCU register block pointer.
-    ///
-    /// # Safety
-    /// Caller must ensure:
-    /// - `base` points to a valid SCU register block.
-    /// - access to the SCU instance is serialized appropriately.
-    const unsafe fn from_ptr(base: *const device::scu::RegisterBlock) -> Self {
-        Self {
-            base,
-            _not_send_sync: PhantomData,
-        }
-    }
-
-    /// Create a register accessor for the global SCU instance.
-    ///
-    /// # Safety
-    /// Caller must ensure access to the singleton SCU is coordinated.
-    pub const unsafe fn new_global() -> Self {
-        // SAFETY: Caller upholds the singleton access contract.
-        unsafe { Self::from_ptr(device::Scu::ptr()) }
-    }
-
-    /// Create a register accessor from the SCU ownership token.
-    ///
-    /// The token proves the caller owns the peripheral, so this is safe. The SCU is shared by
-    /// many drivers: build one accessor and lend it as `&ScuRegisters` (#757).
+impl Scu {
+    /// Take ownership of the SCU, proven by the `scu` token.
     #[must_use]
-    pub fn new(_scu: Scu) -> Self {
-        // SAFETY: the consumed token is the only owner of the SCU block, whose PAC pointer is
-        // valid for the life of the program.
-        unsafe { Self::from_ptr(device::Scu::ptr()) }
+    pub fn new(scu: ScuToken) -> Self {
+        Self {
+            regs: scu.into_pac(),
+        }
     }
 
     #[inline]
     pub fn regs(&self) -> &device::scu::RegisterBlock {
-        // SAFETY: Constructor guarantees a valid SCU register block pointer.
-        unsafe { &*self.base }
+        &self.regs
     }
 
     /// Unlock SCU write-protected registers for subsequent write operations.
@@ -106,19 +81,19 @@ impl ScuRegisters {
     ///
     /// # Example
     /// ```rust,no_run
-    /// # use ast10x0_peripherals::scu::ScuRegisters;
-    /// // SAFETY: example only; the caller owns the singleton SCU.
-    /// let scu = unsafe { ScuRegisters::new_global() };
+    /// # use ast10x0_peripherals::scu::Scu;
+    /// # fn example(scu: Scu) {
     /// scu.unlock_and_lock_after(|scu| {
     ///     let mut bits = scu.regs().scu0f0().read().bits();
     ///     bits &= !0xF;
     ///     scu.regs().scu0f0().write(|w| unsafe { w.bits(bits) });
     /// });
+    /// # }
     /// ```
     #[inline]
     pub fn unlock_and_lock_after<F, R>(&self, f: F) -> R
     where
-        F: FnOnce(&ScuRegisters) -> R,
+        F: FnOnce(&Scu) -> R,
     {
         if UNLOCK_DEPTH.fetch_add(1, Ordering::AcqRel) == 0 {
             self.unlock_write_protection();

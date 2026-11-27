@@ -22,7 +22,11 @@ impl TargetInterface for Target {
         // global resource and must not be mapped or touched by userspace.
         // SAFETY: kernel main() runs once with exclusive hardware ownership.
         unsafe {
-            let scu = ast10x0_peripherals::scu::ScuRegisters::new_global();
+            let scu = ast10x0_peripherals::scu::Scu::new(
+                ast10x0_peripherals::Peripherals::take()
+                    .unwrap_or_else(|| Self::shutdown(1))
+                    .scu,
+            );
             scu.unlock_and_lock_after(|scu| {
                 scu.ungate_clock_mask(ast10x0_peripherals::scu::ClockRegisterHalf::Lower, 1 << 2);
                 scu.assert_reset_mask(ast10x0_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
