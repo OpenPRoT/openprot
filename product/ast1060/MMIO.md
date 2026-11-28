@@ -62,7 +62,8 @@ provides it: `Peripherals::take()` returns one zero-sized token per `ast1060_pac
 peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. Each token
 wraps the PAC peripheral and hands it over only inside the crate (`into_pac()`), so
 a driver's `new(token, ..)` consumes the token and keeps the PAC peripheral. Only
-HACE (`Hace::new`) and the SCU wrapper (`Scu::new`) take a token so far
+HACE (`Hace::new`), the SCU (`Scu::new`) and the kernel side of I2C (`I2c::new`, `I2cBuses`
+and `init_i2c_global`) take a token so far
 (#756); the other HALs still use the legacy constructors. Until a peripheral has a
 token:
 
@@ -75,6 +76,16 @@ token:
   is the only place a pointer can be created. It must not be `pub`, and no raw
   pointer or PAC type may appear in a public signature.
 - When a token exists for the peripheral, use it instead of the constructor.
+
+I2C is split between the kernel and userspace. In the kernel, `I2c<C, B, Y>` (`i2c/device.rs`)
+owns one bus's controller and buffer blocks, built from their tokens:
+`I2c::new(p.i2c2, p.i2cbuff2, &config, yield)`. The board's descriptor picks buses by number at
+runtime, but every bus has its own token types, so `take_i2c_buses!` gathers all 14 into
+`I2cBuses`, which brings one up by number. The userspace server re-wraps the same buses
+through `i2c_backend::open_bus*`, which is still the legacy `unsafe` path: userspace cannot
+receive a kernel token and needs the `Region` grant model, as GPIO does. It reaches the
+blocks through the backend's own `Mmio<T>` raw-pointer type, which derefs to the block so it
+plugs into the same `I2c`.
 
 The SCU (pinmux, clocks, resets, write-protect unlock) is shared by many
 drivers. There is one `Scu`, built from the token with `Scu::new`, and drivers

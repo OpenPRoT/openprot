@@ -3,9 +3,13 @@
 
 //! Bus recovery implementation
 
-use super::{constants, controller::Ast1060I2c, error::I2cError};
+use super::{
+    constants,
+    device::{Buffer, Controller, I2c},
+    error::I2cError,
+};
 
-impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
+impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Recover the I2C bus from stuck condition
     pub fn recover_bus(&mut self) -> Result<(), I2cError> {
         // Disable master and slave functionality

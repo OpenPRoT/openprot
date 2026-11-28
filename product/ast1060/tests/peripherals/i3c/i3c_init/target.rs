@@ -55,8 +55,7 @@ fn run_i3c_init_smoke_test() -> Result<(), &'static str> {
         pinctrl_groups: &[pinctrl::PINCTRL_I3C0],
         i2c_buses: &[],
     });
-    // SAFETY: Test target runs once at boot with exclusive access to the board.
-    unsafe { board.init(&scu) }.expect("board init failed");
+    board.init(&scu);
     pw_log::info!("Board-level pinctrl applied for I3C1");
 
     let mut config = I3cConfig::new()

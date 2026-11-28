@@ -30,10 +30,10 @@
 //! # Slave Mode API
 //!
 //! Slave functionality is provided through hardware-specific methods:
-//! - [`configure_slave()`](super::controller::Ast1060I2c::configure_slave) - Configure slave address and mode
-//! - [`slave_read()`](super::controller::Ast1060I2c::slave_read) - Read data received from master
-//! - [`slave_write()`](super::controller::Ast1060I2c::slave_write) - Write response data for master
-//! - [`handle_slave_interrupt()`](super::controller::Ast1060I2c::handle_slave_interrupt) - Process slave events
+//! - [`configure_slave()`](super::device::I2c::configure_slave) - Configure slave address and mode
+//! - [`slave_read()`](super::device::I2c::slave_read) - Read data received from master
+//! - [`slave_write()`](super::device::I2c::slave_write) - Write response data for master
+//! - [`handle_slave_interrupt()`](super::device::I2c::handle_slave_interrupt) - Process slave events
 //!
 //! These methods are more ergonomic and hardware-aware than generic HAL traits,
 //! exposing AST1060-specific features like packet mode and structured interrupt events.
@@ -63,10 +63,10 @@
 //! # Ok::<(), aspeed_ddk::i2c_core::error::I2cError>(())
 //! ```
 
-use super::controller::Ast1060I2c;
+use super::device::{Buffer, Controller, I2c};
 use super::error::I2cError;
 use embedded_hal::i2c::{
-    Error, ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation, SevenBitAddress,
+    Error, ErrorKind, ErrorType, I2c as I2cTrait, NoAcknowledgeSource, Operation, SevenBitAddress,
 };
 
 // ============================================================================
@@ -102,8 +102,8 @@ impl Error for I2cError {
     }
 }
 
-/// Associates the `I2cError` type with `Ast1060I2c` for embedded-hal trait implementations.
-impl<Y: FnMut(u32)> ErrorType for Ast1060I2c<'_, Y> {
+/// Associates the `I2cError` type with `I2c` for embedded-hal trait implementations.
+impl<C: Controller, B: Buffer, Y: FnMut(u32)> ErrorType for I2c<'_, C, B, Y> {
     type Error = I2cError;
 }
 
@@ -111,7 +111,7 @@ impl<Y: FnMut(u32)> ErrorType for Ast1060I2c<'_, Y> {
 // embedded-hal I2c Trait Implementation (Master Mode)
 // ============================================================================
 
-/// Implements the embedded-hal I2c trait for `Ast1060I2c`.
+/// Implements the embedded-hal I2c trait for `I2c`.
 ///
 /// Provides standard I2C master mode operations compatible with the embedded-hal ecosystem.
 /// This implementation uses the AST1060's buffer mode with a 32-byte FIFO for efficient
@@ -148,7 +148,7 @@ impl<Y: FnMut(u32)> ErrorType for Ast1060I2c<'_, Y> {
 /// i2c.write_read(0x52, &[0xA0], &mut buffer)?;
 /// # Ok::<(), aspeed_ddk::i2c_core::error::I2cError>(())
 /// ```
-impl<Y: FnMut(u32)> I2c<SevenBitAddress> for Ast1060I2c<'_, Y> {
+impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cTrait<SevenBitAddress> for I2c<'_, C, B, Y> {
     /// Writes data to an I2C slave device.
     ///
     /// # Arguments
@@ -164,7 +164,7 @@ impl<Y: FnMut(u32)> I2c<SevenBitAddress> for Ast1060I2c<'_, Y> {
     /// - A bus error occurs (`Bus`)
     /// - The operation times out (`Timeout`)
     fn write(&mut self, address: SevenBitAddress, bytes: &[u8]) -> Result<(), Self::Error> {
-        Ast1060I2c::write(self, address, bytes)
+        I2c::write(self, address, bytes)
     }
 
     /// Reads data from an I2C slave device.
@@ -182,7 +182,7 @@ impl<Y: FnMut(u32)> I2c<SevenBitAddress> for Ast1060I2c<'_, Y> {
     /// - A bus error occurs (`Bus`)
     /// - The operation times out (`Timeout`)
     fn read(&mut self, address: SevenBitAddress, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        Ast1060I2c::read(self, address, buffer)
+        I2c::read(self, address, buffer)
     }
 
     /// Performs a combined write-read transaction without releasing the bus.
@@ -221,7 +221,7 @@ impl<Y: FnMut(u32)> I2c<SevenBitAddress> for Ast1060I2c<'_, Y> {
         bytes: &[u8],
         buffer: &mut [u8],
     ) -> Result<(), Self::Error> {
-        Ast1060I2c::write_read(self, address, bytes, buffer)
+        I2c::write_read(self, address, bytes, buffer)
     }
 
     /// Executes a sequence of I2C operations as a single transaction.
