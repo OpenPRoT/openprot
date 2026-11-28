@@ -11,9 +11,7 @@
 #![no_main]
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i2c::{
-    Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cSpeed, I2cXferMode,
-};
+use ast10x0_peripherals::i2c::{ClockConfig, I2c, I2cConfig, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::Peripherals;
@@ -39,19 +37,19 @@ fn i2c2_config() -> I2cConfig {
 }
 
 fn run_master() -> Result<(), &'static str> {
-    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init(&scu) }.map_err(|_| "board init failed")?;
+    board.init(&scu);
+    ast10x0_peripherals::i2c::init_i2c_global(p.i2cglobal);
 
-    // SAFETY: I2C2 registers accessed only through `master` for this test.
-    let mmio =
-        unsafe { Ast1060I2cRegisters::new(ast1060_pac::I2c2::ptr(), ast1060_pac::I2cbuff2::ptr()) };
-    let mut master = Ast1060I2c::new(mmio, &i2c2_config(), |_| core::hint::spin_loop())
-        .map_err(|_| "I2C2 master init failed")?;
+    let mut master = I2c::new(p.i2c2, p.i2cbuff2, &i2c2_config(), |_| {
+        core::hint::spin_loop()
+    })
+    .map_err(|_| "I2C2 master init failed")?;
 
     master
         .write(SLAVE_ADDR, EXPECTED_PAYLOAD)

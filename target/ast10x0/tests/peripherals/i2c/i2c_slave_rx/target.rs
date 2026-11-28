@@ -8,6 +8,7 @@ use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
 use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::take_i2c_buses;
 use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
@@ -54,7 +55,9 @@ fn run_slave_rx_test() -> Result<(), &'static str> {
     pw_log::info!("=== AST10x0 I2C slave RX test (Bus 2, addr 0x42) ===");
 
     // Phase A — board init: SCU clock/reset + pin-mux + init_bus(2).
-    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let mut i2c = take_i2c_buses!(p);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[I2cBusCfg {
@@ -62,8 +65,10 @@ fn run_slave_rx_test() -> Result<(), &'static str> {
             config: SLAVE_CFG,
         }],
     });
-    // SAFETY: Test target runs once at boot with exclusive access to the board.
-    unsafe { board.init(&scu) }.map_err(|_| "board init failed")?;
+    board.init(&scu);
+    board
+        .init_i2c(p.i2cglobal, &mut i2c)
+        .map_err(|_| "i2c init failed")?;
     pw_log::info!("Board init complete");
 
     // Phase B — open the already-initialised bus and configure slave mode.

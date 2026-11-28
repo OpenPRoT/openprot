@@ -20,9 +20,7 @@
 #![no_main]
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i2c::{
-    Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cSpeed, I2cXferMode,
-};
+use ast10x0_peripherals::i2c::{ClockConfig, I2c, I2cConfig, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::Peripherals;
@@ -51,19 +49,18 @@ fn run_master() -> Result<(), &'static str> {
     pw_log::info!("=== I2C slave IRQ test: MASTER (device A) ===");
     pw_log::info!("J15 must be connected. Load slave image on device B first.");
 
-    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init(&scu) }.expect("board init failed");
+    board.init(&scu);
+    ast10x0_peripherals::i2c::init_i2c_global(p.i2cglobal);
 
-    // SAFETY: single MMIO-pointer perimeter — the test owns I2C2 for the process lifetime.
-    let mut master = unsafe {
-        let mmio = Ast1060I2cRegisters::new(ast1060_pac::I2c2::ptr(), ast1060_pac::I2cbuff2::ptr());
-        Ast1060I2c::new(mmio, &i2c2_config(), |_| core::hint::spin_loop())
-    }
+    let mut master = I2c::new(p.i2c2, p.i2cbuff2, &i2c2_config(), |_| {
+        core::hint::spin_loop()
+    })
     .map_err(|_| "master I2C2 init failed")?;
 
     // ------------------------------------------------------------------

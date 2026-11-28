@@ -11,8 +11,10 @@
     clippy::unimplemented
 )]
 
+use ast10x0_peripherals::i2c::{init_i2c_global, I2cBuses};
 use ast10x0_peripherals::scu::{ClockRegisterHalf, ScuRegisterHalf};
 use ast10x0_peripherals::scu::{PinctrlPin, Scu};
+use ast10x0_peripherals::tokens::I2cglobal;
 
 pub mod spi_monitor;
 pub mod spim_wiring;
@@ -61,26 +63,21 @@ impl Ast10x0Board {
         Self { descriptor }
     }
 
-    /// Initialize board: apply pinctrl groups and initialize I2C subsystem.
+    /// Initialize board: apply pinctrl groups and bring up the I2C clock and reset.
     ///
-    /// This performs the complete platform-level initialization:
     /// 1. Apply pinctrl groups
     /// 2. Enable I2C clock via SCU
     /// 3. Assert I2C/SMBus controller reset
     /// 4. Delay for reset to settle
     /// 5. Deassert reset
     /// 6. Delay for recovery
-    /// 7. Configure I2C global registers (clock dividers, etc.)
-    /// 8. Per-controller bring-up (`init_bus`) for every wired bus in
-    ///    `descriptor.i2c_buses`.
     ///
-    /// # Errors
-    /// Returns the first per-controller init failure. Steps 1-7 are infallible.
+    /// The I2C global registers and the per-controller bring-up follow in
+    /// [`init_i2c`](Self::init_i2c).
     ///
-    /// # Safety
-    /// - Must be called only once during board initialization.
-    /// - Not thread-safe; caller must ensure no concurrent SCU or I2C accesses.
-    pub unsafe fn init(&self, scu: &Scu) -> Result<(), I2cError> {
+    /// Safe: it only uses the SCU lent by the caller, so the borrow provides the exclusivity.
+    /// Call it once during board initialization; the sequence resets the I2C controller.
+    pub fn init(&self, scu: &Scu) {
         // Unlock SCU once before the sequence of writes (aspeed-rust pattern)
         scu.unlock_and_lock_after(|scu| {
             // Apply pinctrl groups
@@ -99,16 +96,24 @@ impl Ast10x0Board {
             scu.deassert_reset_mask(ScuRegisterHalf::Upper, 1 << 2);
             delay_us(1000);
         });
+    }
 
-        // Configure I2C global registers (clock dividers, etc.)
-        unsafe { ast10x0_peripherals::i2c::init_i2c_global() };
+    /// Bring up the I2C subsystem: the global registers (clock dividers, etc.), then each
+    /// controller wired in `descriptor.i2c_buses`.
+    ///
+    /// Call after [`init`](Self::init). The global block's token and each wired bus are
+    /// consumed, so each is brought up at most once; the tokens prove the caller owns them.
+    /// Userspace later re-wraps these buses with no re-init via `open_bus` / `open_bus_dma`.
+    ///
+    /// # Errors
+    /// Returns the first per-controller init failure, or `Invalid` if a wired bus was
+    /// already brought up or does not exist.
+    pub fn init_i2c(&self, global: I2cglobal, buses: &mut I2cBuses) -> Result<(), I2cError> {
+        init_i2c_global(global);
 
-        // Eagerly bring up every wired controller. The server later re-wraps
-        // these with no re-init via `open_bus` / `open_bus_dma`.
+        // Eagerly bring up every wired controller.
         for b in self.descriptor.i2c_buses {
-            // SAFETY: subsystem init (clock/reset/global/pin-mux) is complete;
-            // board init is single-threaded and owns every controller here.
-            unsafe { i2c_backend::init_bus(b.bus, &b.config)? };
+            buses.init_bus(b.bus, &b.config)?;
         }
 
         Ok(())

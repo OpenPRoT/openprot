@@ -221,8 +221,7 @@ fn run_target() -> Result<(), &'static str> {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init(&scu) }.expect("board init failed");
+    board.init(&scu);
 
     // Build the config in a separate (never-inlined) frame, keep the single
     // live copy here, and lend it to the controller — see `build_config`.

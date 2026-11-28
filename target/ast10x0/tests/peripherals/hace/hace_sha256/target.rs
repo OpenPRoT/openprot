@@ -77,10 +77,7 @@ fn run_hace_sha2_kats() -> Result<(), &'static str> {
         pinctrl_groups: &[],
         i2c_buses: &[],
     });
-    // SAFETY: test runs once at boot with exclusive access to the board.
-    unsafe {
-        let _ = board.init(&scu);
-    };
+    board.init(&scu);
 
     let mut device = Hace::new(peripherals.hace, &scu);
 
