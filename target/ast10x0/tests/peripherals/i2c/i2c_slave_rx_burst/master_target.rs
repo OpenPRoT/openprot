@@ -19,13 +19,9 @@ impl TargetInterface for Target {
         // Platform init: SCU clock/reset, global I2C registers, pin-mux.
         // Must run in the kernel before any app process starts — SCU is a
         // global resource and must not be mapped or touched by userspace.
-        // SAFETY: kernel main() runs once with exclusive hardware ownership.
-        unsafe {
-            let scu = ast10x0_peripherals::scu::Scu::new(
-                ast10x0_peripherals::Peripherals::take()
-                    .unwrap_or_else(|| Self::shutdown(1))
-                    .scu,
-            );
+        {
+            let p = ast10x0_peripherals::Peripherals::take().unwrap_or_else(|| Self::shutdown(1));
+            let scu = ast10x0_peripherals::scu::Scu::new(p.scu);
             scu.unlock_and_lock_after(|scu| {
                 scu.ungate_clock_mask(ast10x0_peripherals::scu::ClockRegisterHalf::Lower, 1 << 2);
                 scu.assert_reset_mask(ast10x0_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
@@ -38,7 +34,7 @@ impl TargetInterface for Target {
                     core::hint::spin_loop();
                 }
                 scu.apply_pinctrl_group(pinctrl::PINCTRL_I2C2);
-                i2c::init_i2c_global();
+                i2c::init_i2c_global(p.i2cglobal);
             })
         }
 

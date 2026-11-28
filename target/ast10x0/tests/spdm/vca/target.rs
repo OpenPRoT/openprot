@@ -9,6 +9,7 @@ use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
 use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::take_i2c_buses;
 use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -35,17 +36,15 @@ impl TargetInterface for Target {
     const NAME: &'static str = "AST10x0 SPDM VCA Stress Test";
 
     fn main() -> ! {
-        let scu = Scu::new(Peripherals::take().unwrap_or_else(|| Self::shutdown(1)).scu);
-        // SAFETY: kernel main() runs once with exclusive hardware ownership.
-        if unsafe {
-            Ast10x0Board::new(Ast10x0BoardDescriptor {
-                pinctrl_groups: &PINCTRL_GROUPS,
-                i2c_buses: &I2C_BUSES,
-            })
-            .init(&scu)
-        }
-        .is_err()
-        {
+        let p = Peripherals::take().unwrap_or_else(|| Self::shutdown(1));
+        let scu = Scu::new(p.scu);
+        let mut i2c = take_i2c_buses!(p);
+        let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
+            pinctrl_groups: &PINCTRL_GROUPS,
+            i2c_buses: &I2C_BUSES,
+        });
+        board.init(&scu);
+        if board.init_i2c(p.i2cglobal, &mut i2c).is_err() {
             loop {}
         }
 

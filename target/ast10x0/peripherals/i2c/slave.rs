@@ -8,7 +8,11 @@
 
 use super::I2cXferMode;
 
-use super::{constants, controller::Ast1060I2c, error::I2cError};
+use super::{
+    constants,
+    device::{Buffer, Controller, I2c},
+    error::I2cError,
+};
 
 /// Hardware buffer size (32 bytes / 8 DWORDs)
 const BUFFER_SIZE: usize = 32;
@@ -129,7 +133,7 @@ impl SlaveBuffer {
     }
 }
 
-impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
+impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     #[inline]
     fn slave_rx_len(&self) -> usize {
         if self.xfer_mode == I2cXferMode::DmaMode {
