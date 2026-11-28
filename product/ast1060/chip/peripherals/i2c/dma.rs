@@ -17,10 +17,10 @@
 //! flag. Every error path that returns before commit therefore drops a live
 //! guard and tears the engine down; there is no state in which the teardown can
 //! be skipped by mistake. All DMA-lifecycle `unsafe` is confined to this module,
-//! holding its own `Copy` of the [`Ast1060I2cRegisters`] façade.
+//! holding a pointer to the controller block.
 
 use super::constants;
-use super::registers::Ast1060I2cRegisters;
+use ast1060_pac::i2c::RegisterBlock;
 
 /// Guard for one armed master DMA transaction.
 ///
@@ -32,38 +32,50 @@ use super::registers::Ast1060I2cRegisters;
 /// no longer existing.
 #[must_use = "drop tears down the DMA engine; bind it for the transfer's lifetime"]
 pub(crate) struct ArmedDma {
-    mmio: Ast1060I2cRegisters,
+    regs: *const RegisterBlock,
 }
 
 impl ArmedDma {
+    /// The controller block.
+    #[inline]
+    fn regs(&self) -> &RegisterBlock {
+        // SAFETY: the pointer targets this controller's MMIO block, taken from the `I2c` that
+        // owns it. The guard is created under that driver's `&mut` borrow and dropped inside
+        // the same operation, so it never outlives the block, and access stays serialized by
+        // the driver's single owner.
+        unsafe { &*self.regs }
+    }
+
     /// Arm a TX DMA transaction: program i2cm1c (len-1) + i2cm30 (base addr).
-    pub(crate) fn arm_tx(mmio: Ast1060I2cRegisters, phy_addr: u32, len: usize) -> Self {
+    pub(crate) fn arm_tx(regs: *const RegisterBlock, phy_addr: u32, len: usize) -> Self {
+        let this = Self { regs };
         #[allow(clippy::cast_possible_truncation)]
-        mmio.i2c().i2cm1c().write(|w| unsafe {
+        this.regs().i2cm1c().write(|w| unsafe {
             w.dmatx_buf_len_byte()
                 .bits((len - 1) as u16)
                 .dmatx_buf_len_wr_enbl_for_cur_write_cmd()
                 .set_bit()
         });
-        mmio.i2c()
+        this.regs()
             .i2cm30()
             .write(|w| unsafe { w.sdramdmabuffer_base_addr().bits(phy_addr) });
-        Self { mmio }
+        this
     }
 
     /// Arm an RX DMA transaction: program i2cm1c (len-1) + i2cm34 (base addr).
-    pub(crate) fn arm_rx(mmio: Ast1060I2cRegisters, phy_addr: u32, len: usize) -> Self {
+    pub(crate) fn arm_rx(regs: *const RegisterBlock, phy_addr: u32, len: usize) -> Self {
+        let this = Self { regs };
         #[allow(clippy::cast_possible_truncation)]
-        mmio.i2c().i2cm1c().modify(|_, w| unsafe {
+        this.regs().i2cm1c().modify(|_, w| unsafe {
             w.dmarx_buf_len_byte()
                 .bits((len - 1) as u16)
                 .dmarx_buf_len_wr_enbl_for_cur_write_cmd()
                 .set_bit()
         });
-        mmio.i2c()
+        this.regs()
             .i2cm34()
             .modify(|_, w| unsafe { w.sdramdmabuffer_base_addr1().bits(phy_addr) });
-        Self { mmio }
+        this
     }
 
     /// Transfer completed cleanly (STOP issued); no teardown needed.
@@ -86,21 +98,21 @@ impl Drop for ArmedDma {
         // This disables the slave function for the reset window, which is safe
         // here: the i2c-server-runtime backend is master-only and never arms a
         // concurrent slave on this controller.
-        let fun_ctrl = self.mmio.i2c().i2cc00().read().bits();
+        let fun_ctrl = self.regs().i2cc00().read().bits();
         unsafe {
-            self.mmio.i2c().i2cc00().write(|w| w.bits(0));
-            self.mmio.i2c().i2cc00().write(|w| w.bits(fun_ctrl));
+            self.regs().i2cc00().write(|w| w.bits(0));
+            self.regs().i2cc00().write(|w| w.bits(fun_ctrl));
         }
 
         let mut timeout = constants::ABORT_TIMEOUT_US;
-        while timeout > 0 && self.mmio.i2c().i2cc08().read().bus_busy_status().bit() {
+        while timeout > 0 && self.regs().i2cc08().read().bus_busy_status().bit() {
             timeout = timeout.saturating_sub(1);
             core::hint::spin_loop();
         }
 
         // Clear any latched interrupts from the aborted transaction.
         unsafe {
-            self.mmio.i2c().i2cm14().write(|w| w.bits(0xffff_ffff));
+            self.regs().i2cm14().write(|w| w.bits(0xffff_ffff));
         }
     }
 }

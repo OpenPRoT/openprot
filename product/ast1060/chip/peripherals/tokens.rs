@@ -17,6 +17,22 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
+/// Lets a driver that is generic over the instance (the 14 I2C controllers) reach the PAC
+/// peripheral a token owns. The trait cannot be named outside this crate, so its method cannot
+/// be called from outside it either.
+mod owned {
+    /// A token that owns a PAC peripheral.
+    #[cfg_attr(test, allow(dead_code, reason = "only the i2c driver uses it"))]
+    pub trait Owned {
+        /// The PAC peripheral this token owns.
+        type Pac;
+        /// Give up the token for the PAC peripheral.
+        fn release(self) -> Self::Pac;
+    }
+}
+#[cfg_attr(test, allow(unused_imports, reason = "only the i2c driver uses it"))]
+pub(crate) use owned::Owned;
+
 macro_rules! peripherals {
     ($($field:ident: $Token:ident),* $(,)?) => {
         $(
@@ -40,6 +56,14 @@ macro_rules! peripherals {
                 /// Give up the token for the PAC peripheral it owns. Crate-private: only a
                 /// driver that has consumed the token may reach the registers.
                 pub(crate) fn into_pac(self) -> ast1060_pac::$Token {
+                    self.0
+                }
+            }
+
+            impl owned::Owned for $Token {
+                type Pac = ast1060_pac::$Token;
+
+                fn release(self) -> Self::Pac {
                     self.0
                 }
             }

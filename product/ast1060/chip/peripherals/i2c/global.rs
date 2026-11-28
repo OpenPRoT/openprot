@@ -18,13 +18,13 @@
 //!
 //! Example in board crate:
 //! ```ignore
-//! let scu = unsafe { Scu::new_global() };
+//! let scu = Scu::new(p.scu);
 //! scu.ungate_clock_mask(ClockRegisterHalf::Lower, 1 << 2);
 //! scu.assert_reset_mask(ScuRegisterHalf::Upper, 1 << 2);
 //! delay_us(1000);
 //! scu.deassert_reset_mask(ScuRegisterHalf::Upper, 1 << 2);
 //! delay_us(1000);
-//! unsafe { i2c::init_i2c_global() };
+//! i2c::init_i2c_global(p.i2cglobal);
 //! ```
 //!
 //! # Register Details
@@ -49,16 +49,17 @@
 //! 0x22 : 99.21kHz  : 2.77MHz                     : 5.76us (Standard-mode)
 //! ```
 
-use ast1060_pac;
+use crate::tokens::I2cglobal;
 
 /// Configure I2C global registers (one-time init, after SCU setup).
 ///
-/// # Safety
-/// - Must be called only once, after SCU has enabled I2C clock and deasserted reset.
-/// - Not thread-safe; caller must ensure single invocation.
-/// - Assumes I2C controller clock is already enabled by the board layer.
-pub unsafe fn init_i2c_global() {
-    let i2cg = unsafe { &*ast1060_pac::I2cglobal::ptr() };
+/// Takes the global block's token, so it can run at most once per `Peripherals`.
+///
+/// # Precondition
+/// - The SCU has enabled the I2C clock and deasserted reset.
+/// - The I2C controller clock is already enabled by the board layer.
+pub fn init_i2c_global(i2cg: I2cglobal) {
+    let i2cg = i2cg.into_pac();
 
     // Configure global settings
     i2cg.i2cg0c().write(|w| {
@@ -76,5 +77,7 @@ pub unsafe fn init_i2c_global() {
     // I2CG10[23:16] = 0x22: base clk3 for Standard-mode (100kHz) min tBuf 4.7us
     // I2CG10[15:8]  = 0x08: base clk2 for Fast-mode (400kHz) min tBuf 1.3us
     // I2CG10[7:0]   = 0x03: base clk1 for Fast-mode Plus (1MHz) min tBuf 0.5us
-    unsafe { i2cg.i2cg10().write(|w| w.bits(0x6222_0803)) };
+    // SAFETY: the value is the documented divider table above; every bit pattern is a valid
+    // I2CG10 write.
+    i2cg.i2cg10().write(|w| unsafe { w.bits(0x6222_0803) });
 }
