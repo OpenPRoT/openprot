@@ -4,6 +4,27 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
+    name = "axi_cdma",
+    srcs = [
+        "axi_cdma.rs",
+        "axi_cdma_fpga.rs",
+    ],
+    crate_name = "veer_axi_cdma",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mailbox",
+        "//target/veer/registers",
+    ],
+)
+
+# Host tests of the driver against a model of the CDMA.
+rust_test(
+    name = "axi_cdma_test",
+    crate = ":axi_cdma",
+)
+
+rust_library(
     name = "dpe",
     srcs = ["dpe.rs"],
     crate_name = "veer_dpe",
