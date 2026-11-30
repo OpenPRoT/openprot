@@ -6,6 +6,9 @@ on:
     - cron: '0 15 * * *'
   workflow_dispatch: # Allows you to trigger it manually from the Actions tab
 
+permissions:
+  contents: read
+
 jobs:
   create-pull-request:
     runs-on: ubuntu-latest
