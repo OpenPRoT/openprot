@@ -28,7 +28,7 @@
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, IbiWork, Ready,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cGlobal, IbiWork, Ready,
 };
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
@@ -42,12 +42,9 @@ use target_common::{declare_target, TargetInterface};
 
 pub struct Target {}
 
-/// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw<'s> = Ast1060I3c<'s, fn(u32)>;
+/// The driver for this test's bus; the bus comes from its controller token.
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
 type I3c2Controller<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
-
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
 
 /// PID of the peer target (matches the `:slave` image / the reference).
 const KNOWN_PID: u64 = 0x07ec_a003_2000;
@@ -191,7 +188,9 @@ fn master_write_to_target(
 fn run_controller() -> Result<(), &'static str> {
     pw_log::info!("####### I3C master test #######");
 
-    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let global = I3cGlobal::new(p.i3cglobal);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
@@ -202,7 +201,7 @@ fn run_controller() -> Result<(), &'static str> {
     // live copy here, and lend it to the controller — see `build_config`.
     let mut config = build_config()?;
     // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, &scu, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config).start().map_err(|e| {
         use ast10x0_peripherals::i3c::I3cError;
         // 1=InvalidParam (validate_clock), 2=Timeout (reset-poll in init),
@@ -222,7 +221,7 @@ fn run_controller() -> Result<(), &'static str> {
 
     // The kernel vector (system.json5 IRQ 104 -> `i3c2_irq`) is in place and
     // the handler is registered; this integration layer owns the NVIC line
-    // for the bus it selected (`I3C_BUS` = 2 -> `Interrupt::i3c2`), so unmask
+    // for the bus it selected (bus 2 -> `Interrupt::i3c2`), so unmask
     // it now.
     // SAFETY: handler registered and hardware initialized (Ready state);
     // unmasking cannot deliver an IRQ into partially-initialized state.

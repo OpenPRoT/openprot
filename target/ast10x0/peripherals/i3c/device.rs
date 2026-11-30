@@ -67,8 +67,11 @@ use super::types::{
     Completion, DevKind, I2cOp, I3cCmd, I3cIbi, I3cMsg, I3cXfer, SpeedI2c, SpeedI3c, Tid,
 };
 
-use super::registers::I3cRegisters;
+use super::global::I3cGlobal;
 use crate::scu::Scu;
+use crate::tokens::{self, Owned};
+use ast1060_pac::i3c::RegisterBlock;
+use core::ops::Deref;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // =============================================================================
@@ -77,7 +80,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 //
 // The ISR fabricates NO `&mut` over any thread-owned object. It works only
 // with:
-//   - its own `I3cRegisters` handle (all methods take `&self`), stored in the
+//   - its own `IsrRegs` handle (all methods take `&self`), stored in the
 //     per-bus registry below;
 //   - the per-bus `ISR_EVENTS` atomics;
 //   - the global IBI work rings (`ibi.rs`).
@@ -86,14 +89,14 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 // so there is no ISR/thread `&mut` aliasing and no transfer-pointer handoff.
 
 /// Everything the ISR needs for one bus. Built by
-/// [`Ast1060I3c::isr_ctx`] and parked in the per-bus registry at
+/// [`I3c::isr_ctx`] and parked in the per-bus registry at
 /// [`I3cController::start`](super::controller::I3cController::start).
 pub struct IsrCtx {
-    /// ISR-side register handle. A second `I3cRegisters` for the same bus as
+    /// ISR-side register handle. A second handle for the same bus as
     /// the driver's own — sound for MMIO (no Rust memory is aliased), and
     /// device-access serialization holds because the single-core ISR runs
     /// atomically with respect to the thread.
-    regs: I3cRegisters,
+    regs: IsrRegs,
     /// Role selected at `start()` (the ISR must not read the thread-owned
     /// config).
     is_secondary: bool,
@@ -218,7 +221,7 @@ pub(crate) fn isr_events(bus: usize) -> &'static IsrEvents {
 /// Register the ISR context for an I3C bus.
 ///
 /// Single-shot per bus: the first registration claims the slot, mirroring the
-/// one-controller-per-physical-bus contract of [`Ast1060I3c::new`]. Returns
+/// one-controller-per-physical-bus contract of [`I3c::new`]. Returns
 /// `false` (and leaves the existing context in place) if `bus` is out of range
 /// or the slot is already claimed.
 ///
@@ -366,7 +369,7 @@ fn isr_service(ctx: &IsrCtx) {
 /// Target mode: service the response queue from the ISR (master writes and
 /// SIR/read completions arrive whether or not a thread is waiting, and the
 /// hardware queues are shallow — this is the IBI plane that cannot defer).
-fn isr_target_responses(regs: &I3cRegisters, events: &IsrEvents, bus: usize) {
+fn isr_target_responses(regs: &IsrRegs, events: &IsrEvents, bus: usize) {
     let nresp = regs.resp_buf_level();
 
     for _ in 0..nresp {
@@ -439,7 +442,7 @@ fn isr_target_responses(regs: &I3cRegisters, events: &IsrEvents, bus: usize) {
 /// Porting delta: the reference validated the SIR address against the
 /// attached-device table here; that table is thread-owned, so the check moves
 /// to the consumer (`acknowledge_ibi` already validates before acting).
-fn isr_master_ibis(regs: &I3cRegisters, bus: usize) {
+fn isr_master_ibis(regs: &IsrRegs, bus: usize) {
     let nibis = regs.ibi_status_count();
     if nibis == 0 {
         return;
@@ -773,22 +776,55 @@ pub fn i3c3_irq_handler() {
 // kernel ISR and an `unexpected_cfgs` lint, with no observable difference in
 // the deployed (feature-off) build.
 
-/// Concrete AST1060 I3C hardware implementation: the per-bus
-/// [`I3cRegisters`] façade (Delta D3 — all MMIO `unsafe` confined there)
-/// plus a Cooperative-Yield wait policy (Delta D2).
+/// A controller register block: `ast1060_pac::I3c`..`I3c3`, or any type that derefs to it.
+pub trait I3cBlock: Deref<Target = RegisterBlock> {}
+impl<T: Deref<Target = RegisterBlock>> I3cBlock for T {}
+
+/// A bus's controller token. It knows which of the four buses it is.
+pub trait BusToken: Owned {
+    /// Bus index (0..=3).
+    const BUS: u8;
+}
+
+impl BusToken for tokens::I3c {
+    const BUS: u8 = 0;
+}
+impl BusToken for tokens::I3c1 {
+    const BUS: u8 = 1;
+}
+impl BusToken for tokens::I3c2 {
+    const BUS: u8 = 2;
+}
+impl BusToken for tokens::I3c3 {
+    const BUS: u8 = 3;
+}
+
+/// Cooperative yield used until [`I3c::with_yield`] replaces it: spin.
+fn spin_yield(_ns: u32) {
+    core::hint::spin_loop();
+}
+
+/// Concrete AST1060 I3C hardware implementation: one bus's controller block, owned through
+/// its token (Delta D3 — the register methods live on this type), plus a Cooperative-Yield
+/// wait policy (Delta D2).
 ///
-/// One driver type manages any of the bus instances — the bus is selected at
-/// **runtime** in [`new`](Self::new), so several controllers (one per bus)
-/// share this single type. `Y` is the caller-injected yield closure invoked
-/// between completion polls (see [`super::types::Completion::wait_for_us`]);
-/// pass `|_| core::hint::spin_loop()` for a bare-metal busy-wait.
+/// `C` is the bus's controller block, for example `ast1060_pac::I3c2`. Build it from the
+/// matching token, lending the SCU and the I3C global block that all buses share:
+/// `I3c::new(p.i3c2, &scu, &global)`. The yield hook starts as a spin; set another with
+/// [`with_yield`](Self::with_yield). `Y` is that hook, invoked between completion polls (see
+/// [`super::types::Completion::wait_for_us`]) with a suggested wait window in nanoseconds.
 ///
-/// Not `Copy`/`Clone`: this value owns the (also non-`Copy`) registers
-/// wrapper, so bus exclusivity follows from ownership.
-pub struct Ast1060I3c<'s, Y: FnMut(u32)> {
-    regs: I3cRegisters,
+/// Not `Copy`/`Clone`: this value owns the bus's controller block, so bus exclusivity follows
+/// from ownership.
+pub struct I3c<'s, C, Y: FnMut(u32) = fn(u32)> {
+    /// This bus's controller register block.
+    ctrl: C,
+    /// Bus index (0..=3), from the controller token.
+    bus: u8,
     /// The SCU, lent by the caller, for this bus's reset and clock bring-up.
     scu: &'s Scu,
+    /// The I3C global block, lent by the caller; holds this bus's reg0/reg1 pair.
+    global: &'s I3cGlobal,
     /// Cooperative yield hook invoked between status polls. Argument is the
     /// suggested wait window in nanoseconds (advisory). Private so external
     /// code cannot swap the wait policy out from under an active driver.
@@ -797,34 +833,46 @@ pub struct Ast1060I3c<'s, Y: FnMut(u32)> {
     xfer_faulted: AtomicBool,
 }
 
-impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
-    /// Create the I3C hardware driver for `bus` (0..=3). Returns `None` if
-    /// `bus` is out of range. The SCU is lent for the driver's lifetime.
+impl<'s, C: I3cBlock> I3c<'s, C> {
+    /// Take ownership of one bus, proven by its controller token.
     ///
-    /// # Safety
-    ///
-    /// Delegates the [`I3cRegisters::new`] contract — the entire MMIO
-    /// `unsafe` perimeter:
-    /// - the AST1060 PAC singleton pointers are valid for the program's
-    ///   lifetime (they are on AST1060 hardware);
-    /// - access to the returned instance is serialized by the caller (the
-    ///   device is `!Sync`); only one `Ast1060I3c` per physical bus may be
-    ///   active at a time.
-    pub unsafe fn new(bus: u8, scu: &'s Scu, yield_fn: Y) -> Option<Self> {
-        // SAFETY: forwarded — see this function's contract above.
-        let regs = unsafe { I3cRegisters::new(bus) }?;
-        Some(Self {
-            regs,
+    /// The SCU and the I3C global block are lent for the driver's lifetime. The bus number
+    /// comes from the token, so there is no invalid bus. The yield hook starts as a spin;
+    /// replace it with [`with_yield`](Self::with_yield).
+    pub fn new<T>(ctrl: T, scu: &'s Scu, global: &'s I3cGlobal) -> Self
+    where
+        T: BusToken + Owned<Pac = C>,
+    {
+        Self {
+            ctrl: ctrl.release(),
+            bus: T::BUS,
             scu,
-            yield_fn,
+            global,
+            yield_fn: spin_yield as fn(u32),
             xfer_faulted: AtomicBool::new(false),
-        })
+        }
+    }
+}
+
+impl<'s, C: I3cBlock, Y: FnMut(u32)> I3c<'s, C, Y> {
+    /// Replace the cooperative yield hook, called between completion polls with a suggested
+    /// wait window in nanoseconds. It may capture state.
+    #[must_use]
+    pub fn with_yield<F: FnMut(u32)>(self, yield_fn: F) -> I3c<'s, C, F> {
+        I3c {
+            ctrl: self.ctrl,
+            bus: self.bus,
+            scu: self.scu,
+            global: self.global,
+            yield_fn,
+            xfer_faulted: self.xfer_faulted,
+        }
     }
 
     /// Bus index this driver was constructed for.
     #[inline]
     fn bus(&self) -> u8 {
-        self.regs.bus()
+        self.bus
     }
 }
 
@@ -875,7 +923,7 @@ where
     Err(PollError::Timeout)
 }
 
-impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> I3c<'s, C, Y> {
     #[inline]
     fn ensure_xfer_ready(&self) -> Result<(), I3cDrvError> {
         if self.xfer_faulted.load(Ordering::Acquire) {
@@ -896,40 +944,40 @@ impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
             // Recovery failure is sticky until init.
             self.xfer_faulted.store(true, Ordering::Release);
         }
-        self.regs.clear_intr_status(
+        self.isr().clear_intr_status(
             INTR_RESP_READY_STAT | INTR_TRANSFER_ERR_STAT | INTR_TRANSFER_ABORT_STAT,
         );
         isr_events(self.bus() as usize).clear_pending();
-        self.regs.unmask_master_xfer_irqs();
+        self.unmask_master_xfer_irqs();
     }
 
     fn toggle_scl_in(&mut self, count: u32) {
         for _ in 0..count {
-            self.regs.i3cg_reg1_clear_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
-            self.regs.i3cg_reg1_set_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
+            self.i3cg_reg1_clear_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
+            self.i3cg_reg1_set_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
         }
     }
 
     fn gen_internal_stop(&mut self) {
-        self.regs.i3cg_reg1_clear_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
-        self.regs.i3cg_reg1_clear_bits(I3CG_REG1_SDA_IN_SW_MODE_VAL);
-        self.regs.i3cg_reg1_set_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
-        self.regs.i3cg_reg1_set_bits(I3CG_REG1_SDA_IN_SW_MODE_VAL);
+        self.i3cg_reg1_clear_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
+        self.i3cg_reg1_clear_bits(I3CG_REG1_SDA_IN_SW_MODE_VAL);
+        self.i3cg_reg1_set_bits(I3CG_REG1_SCL_IN_SW_MODE_VAL);
+        self.i3cg_reg1_set_bits(I3CG_REG1_SDA_IN_SW_MODE_VAL);
     }
 
     fn enter_sw_mode(&mut self) {
         i3c_debug!(self.logger, "enter sw mode");
-        let mut reg = self.regs.i3cg_read_reg1();
+        let mut reg = self.i3cg_read_reg1();
         reg |= I3CG_REG1_SCL_IN_SW_MODE_VAL | I3CG_REG1_SDA_IN_SW_MODE_VAL;
-        self.regs.i3cg_reg1_overwrite(reg);
+        self.i3cg_reg1_overwrite(reg);
         reg |= I3CG_REG1_SCL_IN_SW_MODE_EN | I3CG_REG1_SDA_IN_SW_MODE_EN;
-        self.regs.i3cg_reg1_overwrite(reg);
+        self.i3cg_reg1_overwrite(reg);
     }
 
     fn exit_sw_mode(&mut self) {
-        let mut reg = self.regs.i3cg_read_reg1();
+        let mut reg = self.i3cg_read_reg1();
         reg &= !(I3CG_REG1_SCL_IN_SW_MODE_EN | I3CG_REG1_SDA_IN_SW_MODE_EN);
-        self.regs.i3cg_reg1_overwrite(reg);
+        self.i3cg_reg1_overwrite(reg);
     }
 
     /// Thread-side response drain — the old ISR `end_xfer`, minus the
@@ -937,11 +985,11 @@ impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
     /// [`isr_service`]), so this runs with the thread's own `&mut xfer` and
     /// no `unsafe`.
     fn process_responses(&mut self, config: &mut I3cConfig, xfer: &mut I3cXfer) {
-        let nresp = self.regs.resp_buf_level();
+        let nresp = self.isr().resp_buf_level();
         let mut ret = 0;
 
         for _ in 0..nresp {
-            let resp = self.regs.pop_response();
+            let resp = self.isr().pop_response();
 
             let tid = field_get(resp, RESPONSE_PORT_TID_MASK, RESPONSE_PORT_TID_SHIFT) as usize;
             let rx_len = field_get(
@@ -964,7 +1012,7 @@ impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
             );
             if tid >= xfer.cmds.len() {
                 if rx_len > 0 {
-                    self.regs.rx_fifo_drain(rx_len);
+                    self.isr().rx_fifo_drain(rx_len);
                 }
                 // Reject an out-of-sync response TID.
                 ret = -1;
@@ -992,16 +1040,16 @@ impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
                 // would otherwise panic on `rx_buf[..rx_len]`; on mismatch the
                 // bytes are drained instead.
                 if let Some(dst) = cmd.rx.as_deref_mut().and_then(|b| b.get_mut(..rx_len)) {
-                    self.regs.rx_fifo_read(dst);
+                    self.isr().rx_fifo_read(dst);
                 } else {
-                    self.regs.rx_fifo_drain(rx_len);
+                    self.isr().rx_fifo_drain(rx_len);
                     // Reject responses larger than the caller's buffer.
                     cmd.ret = -1;
                     cmd.rx_len = 0;
                     ret = -1;
                 }
             } else if rx_len > 0 {
-                self.regs.rx_fifo_drain(rx_len);
+                self.isr().rx_fifo_drain(rx_len);
             }
         }
 
@@ -1021,27 +1069,26 @@ impl<'s, Y: FnMut(u32)> Ast1060I3c<'s, Y> {
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareCore for I3c<'s, C, Y> {
     fn init(&mut self, config: &mut I3cConfig) -> Result<(), I3cError> {
         i3c_debug!(self.logger, "i3c init");
 
         // Block transfers while hardware is partially initialized.
         self.xfer_faulted.store(true, Ordering::Release);
 
-        self.regs
-            .global_reset_deassert(self.scu, I3C_GLOBAL_RESET_DEASSERT_MASK);
+        self.global_reset_deassert(I3C_GLOBAL_RESET_DEASSERT_MASK);
 
-        self.regs.i3cg_program_reg1(I3C_DEFAULT_STATIC_ADDR);
-        let reg = self.regs.i3cg_read_reg1();
+        self.i3cg_program_reg1(I3C_DEFAULT_STATIC_ADDR);
+        let reg = self.i3cg_read_reg1();
         i3c_debug!(self.logger, "i3cg_reg1: {:#x}", reg);
 
-        self.regs.i3cg_write_reg0(0x0);
-        let reg = self.regs.i3cg_read_reg0();
+        self.i3cg_write_reg0(0x0);
+        let reg = self.i3cg_read_reg0();
         i3c_debug!(self.logger, "i3cg_reg0: {:#x}", reg);
 
-        self.regs.core_reset_assert(self.scu);
-        self.regs.clock_on(self.scu);
-        self.regs.core_reset_deassert(self.scu);
+        self.core_reset_assert();
+        self.clock_on();
+        self.core_reset_deassert();
         self.i3c_disable(config.is_secondary);
 
         // Drop pre-reset ISR and work-queue state while IRQs are disabled.
@@ -1060,13 +1107,11 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
             config.is_secondary
         );
 
-        self.regs.assert_all_queue_resets();
+        self.assert_all_queue_resets();
 
-        let regs = &self.regs;
-        poll_with_timeout(
-            || regs.read_reset_ctrl(),
+        self.poll(
+            |hw| hw.read_reset_ctrl(),
             |val| val == 0,
-            &mut self.yield_fn,
             I3C_INIT_POLL_DELAY_NS,
             I3C_POLL_MAX_ITERS,
         )
@@ -1075,22 +1120,22 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
         self.set_role(config.is_secondary);
         self.init_clock(config);
 
-        self.regs.clear_intr_status(I3C_INTR_STATUS_ALL_BITS);
+        self.isr().clear_intr_status(I3C_INTR_STATUS_ALL_BITS);
         if config.is_secondary {
-            self.regs.enable_target_irqs();
+            self.enable_target_irqs();
         } else {
-            self.regs.enable_master_irqs();
+            self.enable_master_irqs();
         }
 
         config.sir_allowed_by_sw = false;
 
-        self.regs.set_ibi_data_threshold(I3C_IBI_DATA_THRESHOLD_MAX);
-        self.regs.set_rx_buf_threshold(0);
+        self.set_ibi_data_threshold(I3C_IBI_DATA_THRESHOLD_MAX);
+        self.set_rx_buf_threshold(0);
 
         self.init_pid(config);
 
         // Clamp hardware depth to the software DAT capacity.
-        config.maxdevs = self.regs.dat_depth().min(MAX_DEVICES_PER_BUS as u16);
+        config.maxdevs = self.dat_depth().min(MAX_DEVICES_PER_BUS as u16);
         config.free_pos = if config.maxdevs == 32 {
             u32::MAX
         } else {
@@ -1099,12 +1144,12 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
         config.need_da = 0;
 
         for i in 0..(config.maxdevs) {
-            self.regs.dat_set_reject(i.into());
+            self.dat_set_reject(i.into());
         }
 
-        self.regs.write_mr_reject(I3C_INTR_STATUS_ALL_BITS);
-        self.regs.write_sir_reject(I3C_INTR_STATUS_ALL_BITS);
-        self.regs.set_hot_join_nack(true);
+        self.write_mr_reject(I3C_INTR_STATUS_ALL_BITS);
+        self.write_sir_reject(I3C_INTR_STATUS_ALL_BITS);
+        self.set_hot_join_nack(true);
 
         if config.is_secondary {
             // Apply the configured target static address.
@@ -1113,18 +1158,18 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
                 .as_ref()
                 .and_then(|t| t.static_addr)
                 .unwrap_or(9);
-            self.regs.program_secondary_static_addr(static_addr);
+            self.program_secondary_static_addr(static_addr);
         } else {
-            self.regs.program_primary_dynamic_addr(8);
+            self.program_primary_dynamic_addr(8);
         }
 
         self.i3c_enable(config);
 
         i3c_debug!(self.logger, "i3c enabled");
         if !config.is_secondary {
-            self.regs.enable_ibi_thld_irq();
+            self.enable_ibi_thld_irq();
         }
-        self.regs.set_hot_join_nack(false);
+        self.set_hot_join_nack(false);
         i3c_debug!(self.logger, "i3c init done");
 
         // Initialization completed; transfers are safe again.
@@ -1141,14 +1186,14 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
 
     fn i3c_disable(&mut self, is_secondary: bool) {
         i3c_debug!(self.logger, "i3c disable");
-        if !self.regs.controller_enabled() {
+        if !self.controller_enabled() {
             return;
         }
 
         if is_secondary {
             self.enter_sw_mode();
         }
-        self.regs.disable_controller();
+        self.disable_controller();
 
         if is_secondary {
             self.toggle_scl_in(8);
@@ -1161,36 +1206,38 @@ impl<'s, Y: FnMut(u32)> HardwareCore for Ast1060I3c<'s, Y> {
         i3c_debug!(self.logger, "i3c enable");
         if config.is_secondary {
             i3c_debug!(self.logger, "i3c enable as secondary");
-            self.regs.write_slv_event_ctrl(0);
+            self.isr().write_slv_event_ctrl(0);
             self.enter_sw_mode();
-            self.regs.enable_controller_secondary();
-            let wait_cnt = self.regs.ibi_free_cycles();
+            self.enable_controller_secondary();
+            let wait_cnt = self.ibi_free_cycles();
             let wait_ns = wait_cnt * config.core_period;
             (self.yield_fn)(wait_ns * 100_u32);
             self.toggle_scl_in(8);
-            if self.regs.controller_enabled() {
+            if self.controller_enabled() {
                 self.gen_internal_stop();
             }
             self.exit_sw_mode();
         } else {
-            self.regs.enable_controller_primary();
+            self.enable_controller_primary();
         }
     }
 
     fn set_role(&mut self, is_secondary: bool) {
-        self.regs.set_dev_op_mode(u8::from(is_secondary));
+        self.set_dev_op_mode(u8::from(is_secondary));
     }
 
     fn isr_ctx(&self, is_secondary: bool) -> IsrCtx {
-        // SAFETY: the ISR runs atomically with respect to the thread on this
-        // single-core target, so device access through the alias stays
-        // serialized (see `I3cRegisters::isr_alias`).
-        let regs = unsafe { self.regs.isr_alias() };
-        IsrCtx { regs, is_secondary }
+        // The ISR runs atomically with respect to the thread on this single-core
+        // target, so device access through the `IsrRegs` handle stays serialized
+        // (see `IsrRegs`).
+        IsrCtx {
+            regs: self.isr(),
+            is_secondary,
+        }
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareClock for I3c<'s, C, Y> {
     fn init_clock(&mut self, config: &mut I3cConfig) {
         // `unwrap_or` + `.max(1)` (not `.expect()` / raw divides) keep this
         // panic-free for the `no_panics` analysis: a missing/zero core clock
@@ -1208,8 +1255,7 @@ impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
 
         // I2C FM
         let (fm_hi_ns, fm_lo_ns) = self.calc_i2c_clk(config.i2c_scl_hz);
-        self.regs
-            .set_i2c_fm_timing(ns_to_cnt_u16(fm_hi_ns), ns_to_cnt_u16(fm_lo_ns));
+        self.set_i2c_fm_timing(ns_to_cnt_u16(fm_hi_ns), ns_to_cnt_u16(fm_lo_ns));
 
         // Program FMP at the requested rate above 400 kHz.
         let fmp_target_hz = if config.i2c_scl_hz > 400_000 {
@@ -1218,8 +1264,7 @@ impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
             1_000_000
         };
         let (i2c_fmp_hi_ns, i2c_fmp_lo_ns) = self.calc_i2c_clk(fmp_target_hz);
-        self.regs
-            .set_i2c_fmp_timing(ns_to_cnt_u8(i2c_fmp_hi_ns), ns_to_cnt_u16(i2c_fmp_lo_ns));
+        self.set_i2c_fmp_timing(ns_to_cnt_u8(i2c_fmp_hi_ns), ns_to_cnt_u16(i2c_fmp_lo_ns));
 
         // I3C OD
         let (od_hi_ns, od_lo_ns) =
@@ -1231,8 +1276,7 @@ impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
             } else {
                 (i2c_fmp_hi_ns, i2c_fmp_lo_ns)
             };
-        self.regs
-            .set_od_timing(ns_to_cnt_u8(od_hi_ns), ns_to_cnt_u8(od_lo_ns));
+        self.set_od_timing(ns_to_cnt_u8(od_hi_ns), ns_to_cnt_u8(od_lo_ns));
 
         // I3C PP
         let (i3c_pp_hi_ns, i3c_pp_lo_ns) =
@@ -1247,19 +1291,18 @@ impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
                 let lo_ns = total_ns.saturating_sub(hi_ns).max(1);
                 (hi_ns, lo_ns)
             };
-        self.regs
-            .set_pp_timing(ns_to_cnt_u8(i3c_pp_hi_ns), ns_to_cnt_u8(i3c_pp_lo_ns));
+        self.set_pp_timing(ns_to_cnt_u8(i3c_pp_hi_ns), ns_to_cnt_u8(i3c_pp_lo_ns));
 
         // SDA TX hold time (`period` is the clamped, provably-non-zero divisor)
         let hold_steps = (config.sda_tx_hold_ns)
             .div_ceil(period)
             .clamp(SDA_TX_HOLD_MIN, SDA_TX_HOLD_MAX);
-        let mut reg = self.regs.read_sda_hold();
+        let mut reg = self.read_sda_hold();
         reg = (reg & !SDA_TX_HOLD_MASK) | ((hold_steps & 0x7) << 16);
-        self.regs.write_sda_hold(reg);
+        self.write_sda_hold(reg);
 
         // BUS_FREE_TIMING
-        self.regs.write_bus_free_timing(I3C_BUS_FREE_TIMING_RESET);
+        self.write_bus_free_timing(I3C_BUS_FREE_TIMING_RESET);
     }
 
     fn calc_i2c_clk(&mut self, fscl_hz: u32) -> (u32, u32) {
@@ -1295,34 +1338,34 @@ impl<'s, Y: FnMut(u32)> HardwareClock for Ast1060I3c<'s, Y> {
 
     fn init_pid(&mut self, config: &mut I3cConfig) {
         let bus = self.bus();
-        self.regs.set_pid_mfg_id(I3C_AST10X0_MIPI_MANUF_ID);
+        self.set_pid_mfg_id(I3C_AST10X0_MIPI_MANUF_ID);
 
-        let rev_id: u32 = self.regs.hw_rev_id(self.scu);
+        let rev_id: u32 = self.hw_rev_id();
         let mut reg: u32 = rev_id << 16 | u32::from(bus) << 12;
         reg |= 0xa000_0000;
-        self.regs.write_slv_pid_value(reg);
-        let mut reg: u32 = self.regs.read_slv_char_ctrl();
+        self.write_slv_pid_value(reg);
+        let mut reg: u32 = self.read_slv_char_ctrl();
         reg &= !SLV_DCR_MASK;
         reg |= (config.dcr << 8) | 0x66;
-        self.regs.write_slv_char_ctrl(reg);
+        self.write_slv_char_ctrl(reg);
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareFifo for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareFifo for I3c<'s, C, Y> {
     fn wr_tx_fifo(&mut self, bytes: &[u8]) {
-        self.regs.tx_fifo_write(bytes);
+        self.tx_fifo_write(bytes);
     }
 
     fn rd_rx_fifo(&mut self, out: &mut [u8]) {
-        self.regs.rx_fifo_read(out);
+        self.isr().rx_fifo_read(out);
     }
 
     fn rd_ibi_fifo(&mut self, out: &mut [u8]) {
-        self.regs.ibi_fifo_read(out);
+        self.isr().ibi_fifo_read(out);
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareRecovery for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareRecovery for I3c<'s, C, Y> {
     fn enter_sw_mode(&mut self) {
         self.enter_sw_mode();
     }
@@ -1352,13 +1395,13 @@ impl<'s, Y: FnMut(u32)> HardwareRecovery for Ast1060I3c<'s, Y> {
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareTransfer for I3c<'s, C, Y> {
     fn set_ibi_mdb(&mut self, mdb: u8) {
-        self.regs.set_ibi_mdb(mdb);
+        self.write_ibi_mdb(mdb);
     }
 
     fn exit_halt(&mut self, config: &mut I3cConfig) -> Result<(), I3cError> {
-        let state = self.regs.xfer_status();
+        let state = self.isr().xfer_status();
         let expected = if config.is_secondary {
             CM_TFR_STS_TARGET_HALT
         } else {
@@ -1369,13 +1412,11 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
             return Ok(());
         }
 
-        self.regs.resume();
+        self.resume();
 
-        let regs = &self.regs;
-        let rc = poll_with_timeout(
-            || u32::from(regs.xfer_status()),
+        let rc = self.poll(
+            |hw| u32::from(hw.isr().xfer_status()),
             |val| val != u32::from(expected),
-            &mut self.yield_fn,
             I3C_CTRL_POLL_DELAY_NS,
             I3C_POLL_MAX_ITERS,
         );
@@ -1395,14 +1436,12 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
         };
 
         if by_sw {
-            self.regs.abort();
+            self.abort();
         }
 
-        let regs = &self.regs;
-        let rc = poll_with_timeout(
-            || u32::from(regs.xfer_status()),
+        let rc = self.poll(
+            |hw| u32::from(hw.isr().xfer_status()),
             |val| val == u32::from(expected),
-            &mut self.yield_fn,
             I3C_CTRL_POLL_DELAY_NS,
             I3C_POLL_MAX_ITERS,
         );
@@ -1421,12 +1460,10 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
             return Ok(());
         }
 
-        self.regs.write_reset_ctrl(reg);
-        let regs = &self.regs;
-        let rc = poll_with_timeout(
-            || regs.read_reset_ctrl(),
+        self.write_reset_ctrl(reg);
+        let rc = self.poll(
+            |hw| hw.read_reset_ctrl(),
             |val| val == 0,
-            &mut self.yield_fn,
             I3C_CTRL_POLL_DELAY_NS,
             I3C_POLL_MAX_ITERS,
         );
@@ -1471,28 +1508,28 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
         let dyn_addr = dev.dyn_addr;
 
         // Accept locally before sending ENEC.
-        let orig_reg = self.regs.dat_read(pos.into());
+        let orig_reg = self.dat_read(pos.into());
         let mut reg = orig_reg;
         reg &= !DEV_ADDR_TABLE_SIR_REJECT;
         if tgt_bcr & I3C_BCR_IBI_PAYLOAD_HAS_DATA_BYTE != 0 {
             reg |= DEV_ADDR_TABLE_IBI_MDB | DEV_ADDR_TABLE_IBI_PEC;
         }
 
-        self.regs.dat_write_raw(pos.into(), reg);
+        self.dat_write_raw(pos.into(), reg);
 
-        let orig_sir_reject = self.regs.read_sir_reject();
+        let orig_sir_reject = self.read_sir_reject();
         let mut sir_reject = orig_sir_reject;
         sir_reject &= !bit(pos.into());
-        self.regs.write_sir_reject(sir_reject);
+        self.write_sir_reject(sir_reject);
 
-        self.regs.enable_ibi_thld_irq();
+        self.enable_ibi_thld_irq();
 
         let events = I3C_CCC_EVT_INTR;
         if let Err(e) = ccc_events_set(self, config, dyn_addr, true, events) {
             // Preserve local acceptance after an ambiguous ENEC result.
             if !matches!(e, I3cDrvError::Timeout | I3cDrvError::RespError) {
-                self.regs.dat_write_raw(pos.into(), orig_reg);
-                self.regs.write_sir_reject(orig_sir_reject);
+                self.dat_write_raw(pos.into(), orig_reg);
+                self.write_sir_reject(orig_sir_reject);
             }
             return Err(e);
         }
@@ -1501,18 +1538,18 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
         i3c_debug!(
             self.logger,
             "i3cd040 (IBI thld) = {:#x}",
-            self.regs.read_intr_status_en()
+            self.read_intr_status_en()
         );
         i3c_debug!(
             self.logger,
             "i3cd044 (IBI thld sig) = {:#x}",
-            self.regs.read_intr_signal_en()
+            self.read_intr_signal_en()
         );
         i3c_debug!(
             self.logger,
             "i3cd280 dat_addr[{}] = {:#x}",
             pos,
-            self.regs.dat_read(pos.into())
+            self.dat_read(pos.into())
         );
         i3c_debug!(self.logger, "ibi_enable done");
         Ok(())
@@ -1549,14 +1586,14 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
         let disec_result = ccc_events_set(self, config, dyn_addr, false, I3C_CCC_EVT_INTR);
 
         // Reject locally even if DISEC fails.
-        let mut reg = self.regs.dat_read(pos.into());
+        let mut reg = self.dat_read(pos.into());
         reg |= DEV_ADDR_TABLE_SIR_REJECT;
         reg &= !(DEV_ADDR_TABLE_IBI_MDB | DEV_ADDR_TABLE_IBI_PEC);
-        self.regs.dat_write_raw(pos.into(), reg);
+        self.dat_write_raw(pos.into(), reg);
 
-        let mut sir_reject = self.regs.read_sir_reject();
+        let mut sir_reject = self.read_sir_reject();
         sir_reject |= bit(pos.into());
-        self.regs.write_sir_reject(sir_reject);
+        self.write_sir_reject(sir_reject);
 
         disec_result
     }
@@ -1568,9 +1605,9 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
         if isr_events(self.bus() as usize).take_pending() != 0 {
             i3c_debug!(self.logger, "cleared stale transfer completion");
         }
-        let nresp = self.regs.resp_buf_level();
+        let nresp = self.isr().resp_buf_level();
         for _ in 0..nresp {
-            let resp = self.regs.pop_response();
+            let resp = self.isr().pop_response();
             // Drain stale response data with its descriptor.
             let rx_len = field_get(
                 resp,
@@ -1578,11 +1615,11 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
                 RESPONSE_PORT_DATA_LEN_SHIFT,
             ) as usize;
             if rx_len > 0 {
-                self.regs.rx_fifo_drain(rx_len);
+                self.isr().rx_fifo_drain(rx_len);
             }
         }
         // Re-arm IRQs masked by a late response.
-        self.regs.unmask_master_xfer_irqs();
+        self.unmask_master_xfer_irqs();
 
         for cmd in xfer.cmds.iter() {
             if let Some(tx) = cmd.tx {
@@ -1593,8 +1630,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
                 }
             }
         }
-        self.regs
-            .set_resp_buf_threshold(u8::try_from(xfer.cmds.len().saturating_sub(1)).unwrap_or(0));
+        self.set_resp_buf_threshold(u8::try_from(xfer.cmds.len().saturating_sub(1)).unwrap_or(0));
 
         for cmd in xfer.cmds.iter() {
             i3c_debug!(
@@ -1603,8 +1639,8 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
                 cmd.cmd_hi,
                 cmd.cmd_lo
             );
-            self.regs.push_cmd(cmd.cmd_hi);
-            self.regs.push_cmd(cmd.cmd_lo);
+            self.push_cmd(cmd.cmd_hi);
+            self.push_cmd(cmd.cmd_lo);
         }
     }
 
@@ -1642,7 +1678,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
                         self.xfer_faulted.store(true, Ordering::Release);
                     }
                 }
-                self.regs.unmask_master_xfer_irqs();
+                self.unmask_master_xfer_irqs();
                 return true;
             }
             if left == 0 {
@@ -1658,7 +1694,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
     }
 
     fn detach_i3c_dev(&mut self, pos: usize) {
-        self.regs.dat_set_reject(pos);
+        self.dat_set_reject(pos);
     }
 
     fn attach_i3c_dev(&mut self, pos: usize, addr: u8) -> Result<(), I3cDrvError> {
@@ -1667,7 +1703,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
             da_with_parity |= 1 << 7;
         }
 
-        self.regs.dat_program_addr(pos, da_with_parity);
+        self.dat_program_addr(pos, da_with_parity);
 
         Ok(())
     }
@@ -1680,7 +1716,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
             | DEV_ADDR_TABLE_SIR_REJECT
             | DEV_ADDR_TABLE_MR_REJECT
             | field_prep(DEV_ADDR_TABLE_STATIC_ADDR, u32::from(static_addr));
-        self.regs.dat_write_raw(pos, raw);
+        self.dat_write_raw(pos, raw);
         Ok(())
     }
 
@@ -2261,7 +2297,7 @@ impl<'s, Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<'s, Y> {
     }
 }
 
-impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
+impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareTarget for I3c<'s, C, Y> {
     fn target_tx_write(&mut self, config: &I3cConfig, buf: &[u8]) -> Result<(), I3cDrvError> {
         self.ensure_xfer_ready()?;
         if !config.is_secondary {
@@ -2279,7 +2315,7 @@ impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
             )
             | field_prep(COMMAND_PORT_TID, Tid::TargetRdData as u32);
 
-        self.regs.push_cmd(cmd);
+        self.push_cmd(cmd);
         Ok(())
     }
 
@@ -2288,15 +2324,15 @@ impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
         if !config.is_secondary {
             return Err(I3cDrvError::Invalid);
         }
-        if !self.regs.hj_capable() {
+        if !self.hj_capable() {
             return Err(I3cDrvError::Invalid);
         }
 
-        if self.regs.dynamic_addr_valid() {
+        if self.dynamic_addr_valid() {
             return Err(I3cDrvError::Access);
         }
 
-        self.regs.raise_hot_join_request();
+        self.raise_hot_join_request();
 
         Ok(())
     }
@@ -2329,7 +2365,7 @@ impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
             }
         }
 
-        let reg = self.regs.read_slv_event_ctrl();
+        let reg = self.isr().read_slv_event_ctrl();
         if !(config.sir_allowed_by_sw && (reg & SLV_EVENT_CTRL_SIR_EN != 0)) {
             return Err(I3cDrvError::Access);
         }
@@ -2360,14 +2396,14 @@ impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
             | field_prep(COMMAND_PORT_ARG_DATA_LEN, payload_len)
             | field_prep(COMMAND_PORT_TID, Tid::TargetIbi as u32);
         events.target_ibi_done.reset();
-        self.regs.push_cmd(cmd);
+        self.push_cmd(cmd);
 
-        self.regs.set_resp_buf_threshold(0);
+        self.set_resp_buf_threshold(0);
 
         events.target_data_done.reset();
         self.target_tx_write(config, buf)?;
 
-        self.regs.raise_sir();
+        self.raise_sir();
 
         if !events
             .target_ibi_done
@@ -2404,5 +2440,772 @@ impl<'s, Y: FnMut(u32)> HardwareTarget for Ast1060I3c<'s, Y> {
         }
 
         Ok(())
+    }
+}
+
+// =============================================================================
+// Register access
+// =============================================================================
+//
+// The I3C-global block packs one reg0/reg1 pair per bus, and the DAT is eight
+// identically-shaped registers; the PAC gives each its own accessor, so these
+// macros do the bus/position match once, here. The `_` arms are unreachable:
+// `bus` comes from the controller token, and DAT positions are bounded by
+// `dat_depth()` — kept panic-free regardless.
+
+macro_rules! i3cg_reg0 {
+    ($self:expr, $($ops:tt)*) => {{
+        match $self.bus {
+            0 => $self.i3cg().i3c010().$($ops)*,
+            1 => $self.i3cg().i3c020().$($ops)*,
+            2 => $self.i3cg().i3c030().$($ops)*,
+            _ => $self.i3cg().i3c040().$($ops)*,
+        }
+    }};
+}
+
+macro_rules! i3cg_reg1 {
+    ($self:expr, $($ops:tt)*) => {{
+        match $self.bus {
+            0 => $self.i3cg().i3c014().$($ops)*,
+            1 => $self.i3cg().i3c024().$($ops)*,
+            2 => $self.i3cg().i3c034().$($ops)*,
+            _ => $self.i3cg().i3c044().$($ops)*,
+        }
+    }};
+}
+
+macro_rules! dat_reg {
+    ($self:expr, $pos:expr, $($ops:tt)*) => {{
+        match $pos {
+            0 => $self.i3c().i3cd280().$($ops)*,
+            1 => $self.i3c().i3cd284().$($ops)*,
+            2 => $self.i3c().i3cd288().$($ops)*,
+            3 => $self.i3c().i3cd28c().$($ops)*,
+            4 => $self.i3c().i3cd290().$($ops)*,
+            5 => $self.i3c().i3cd294().$($ops)*,
+            6 => $self.i3c().i3cd298().$($ops)*,
+            _ => $self.i3c().i3cd29c().$($ops)*,
+        }
+    }};
+}
+
+/// The register methods the interrupt handler also needs, on a handle it can keep.
+///
+/// The handler runs from a `static` registry, so it cannot borrow the thread-owned [`I3c`]
+/// and cannot hold a second owned block. This handle points at the same bus's controller
+/// block instead. It is taken from the owned block by [`I3c::isr`], so it exists only for a
+/// bus whose token was consumed. The pointer targets MMIO, not a Rust object, so no Rust
+/// memory is aliased, and access stays serialized because the single-core handler runs
+/// atomically with respect to the thread.
+#[derive(Clone, Copy)]
+pub struct IsrRegs {
+    ctrl: *const RegisterBlock,
+    bus: u8,
+}
+
+impl IsrRegs {
+    /// Bus index (0..=3).
+    #[inline]
+    #[must_use]
+    pub fn bus(&self) -> u8 {
+        self.bus
+    }
+
+    /// The controller block.
+    #[inline]
+    fn i3c(&self) -> &'static RegisterBlock {
+        // SAFETY: `I3c::isr` took the pointer from the owned controller block, which is valid
+        // MMIO for the program's lifetime; access is serialized as described on the type.
+        unsafe { &*self.ctrl }
+    }
+
+    /// I3CD004: currently assigned dynamic address.
+    pub(crate) fn dynamic_addr(&self) -> u8 {
+        self.i3c().i3cd004().read().dev_dynamic_addr().bits()
+    }
+
+    /// I3CD010: pop one word from the response queue.
+    pub(crate) fn pop_response(&self) -> u32 {
+        self.i3c().i3cd010().read().bits()
+    }
+
+    /// I3CD014: read `out.len()` bytes from the RX FIFO (LE words).
+    pub(crate) fn rx_fifo_read(&self, out: &mut [u8]) {
+        Self::fifo_read(|| self.i3c().i3cd014().read().rx_data_port().bits(), out);
+    }
+
+    /// I3CD014: discard `len` bytes from the RX FIFO.
+    pub(crate) fn rx_fifo_drain(&self, len: usize) {
+        Self::fifo_drain(|| self.i3c().i3cd014().read().rx_data_port().bits(), len);
+    }
+
+    /// I3CD018: pop one word from the IBI queue.
+    pub(crate) fn ibi_fifo_pop(&self) -> u32 {
+        self.i3c().i3cd018().read().bits()
+    }
+
+    /// I3CD018: read `out.len()` bytes from the IBI queue (LE words).
+    pub(crate) fn ibi_fifo_read(&self, out: &mut [u8]) {
+        Self::fifo_read(|| self.i3c().i3cd018().read().bits(), out);
+    }
+
+    /// I3CD018: discard `len` bytes from the IBI queue.
+    pub(crate) fn ibi_fifo_drain(&self, len: usize) {
+        Self::fifo_drain(|| self.i3c().i3cd018().read().bits(), len);
+    }
+
+    /// Word-at-a-time FIFO scatter helper (shared by RX/IBI reads).
+    fn fifo_read<F: FnMut() -> u32>(mut read_word: F, out: &mut [u8]) {
+        let mut chunks = out.chunks_exact_mut(4);
+        for chunk in &mut chunks {
+            let val = read_word();
+            chunk.copy_from_slice(&val.to_le_bytes());
+        }
+
+        let rem = chunks.into_remainder();
+        if !rem.is_empty() {
+            let val = read_word();
+            let bytes = val.to_le_bytes();
+            rem.copy_from_slice(&bytes[..rem.len()]);
+        }
+    }
+
+    /// Word-at-a-time FIFO discard helper (shared by RX/IBI drains).
+    fn fifo_drain<F: FnMut() -> u32>(mut read_word: F, len: usize) {
+        let nwords = (len + 3) >> 2;
+        for _ in 0..nwords {
+            read_word();
+        }
+    }
+
+    /// I3CD038: raw read.
+    pub(crate) fn read_slv_event_ctrl(&self) -> u32 {
+        self.i3c().i3cd038().read().bits()
+    }
+
+    /// I3CD038: raw write.
+    pub(crate) fn write_slv_event_ctrl(&self, val: u32) {
+        self.i3c().i3cd038().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD03C: read the interrupt status.
+    pub(crate) fn read_intr_status(&self) -> u32 {
+        self.i3c().i3cd03c().read().bits()
+    }
+
+    /// I3CD03C: clear the given interrupt-status bits (write-1-to-clear).
+    pub(crate) fn clear_intr_status(&self, mask: u32) {
+        self.i3c().i3cd03c().write(|w| unsafe { w.bits(mask) });
+    }
+
+    /// I3CD040/I3CD044: mask the master transfer-completion interrupt sources
+    /// (response ready + transfer error), status and signal.
+    ///
+    /// Called by the ISR (flag-and-defer): the response queue stays non-empty
+    /// until the polling thread drains it, so the level-style status would
+    /// refire the line forever if left enabled. The thread re-enables via
+    /// [`unmask_master_xfer_irqs`](Self::unmask_master_xfer_irqs) after
+    /// draining. `modify` (not `write`) so the IBI-threshold enables are
+    /// untouched.
+    pub(crate) fn mask_master_xfer_irqs(&self) {
+        self.i3c().i3cd040().modify(|_, w| {
+            w.transfererrstaten()
+                .clear_bit()
+                .respreadystatintren()
+                .clear_bit()
+        });
+        self.i3c().i3cd044().modify(|_, w| {
+            w.transfererrsignalen()
+                .clear_bit()
+                .respreadysignalintren()
+                .clear_bit()
+        });
+    }
+
+    /// I3CD04C: number of entries in the response buffer.
+    pub(crate) fn resp_buf_level(&self) -> usize {
+        self.i3c().i3cd04c().read().respbufblr().bits() as usize
+    }
+
+    /// I3CD04C: number of pending IBI status entries.
+    pub(crate) fn ibi_status_count(&self) -> u8 {
+        self.i3c().i3cd04c().read().ibistatuscnt().bits()
+    }
+
+    /// I3CD054: current transfer state machine status.
+    pub(crate) fn xfer_status(&self) -> u8 {
+        self.i3c().i3cd054().read().cmtfrstatus().bits()
+    }
+
+    /// I3CD07C: read the max write/read length register (MRL in bits 31:16,
+    /// MWL in bits 15:0; updated by the bus master via SETMRL/SETMWL).
+    pub(crate) fn read_slv_max_len(&self) -> u32 {
+        self.i3c().i3cd07c().read().bits()
+    }
+}
+
+impl<C: I3cBlock, Y: FnMut(u32)> I3c<'_, C, Y> {
+    /// The handle the interrupt handler keeps for this bus.
+    #[inline]
+    pub(crate) fn isr(&self) -> IsrRegs {
+        IsrRegs {
+            ctrl: core::ptr::from_ref::<RegisterBlock>(&self.ctrl),
+            bus: self.bus,
+        }
+    }
+
+    /// The controller block.
+    #[inline]
+    fn i3c(&self) -> &RegisterBlock {
+        &self.ctrl
+    }
+
+    /// The I3C global block.
+    #[inline]
+    fn i3cg(&self) -> &ast1060_pac::i3cglobal::RegisterBlock {
+        self.global.regs()
+    }
+
+    /// Bounded poll loop over one of this bus's registers, yielding between polls.
+    ///
+    /// Like [`poll_with_timeout`], but it reads through `self` instead of a borrowed closure,
+    /// so the yield hook and the register access do not need separate borrows.
+    fn poll(
+        &mut self,
+        read: impl Fn(&Self) -> u32,
+        condition: impl Fn(u32) -> bool,
+        delay_ns: u32,
+        max_iters: u32,
+    ) -> Result<u32, PollError> {
+        for _ in 0..max_iters {
+            let val = read(self);
+            if condition(val) {
+                return Ok(val);
+            }
+            (self.yield_fn)(delay_ns);
+        }
+        Err(PollError::Timeout)
+    }
+
+    /// SCU050: assert this bus's controller reset.
+    ///
+    /// SCU reset and clock registers are write-protected; the lock is lifted only for the
+    /// duration of each call (see [`Scu::unlock_and_lock_after`]).
+    pub(crate) fn core_reset_assert(&self) {
+        self.scu.unlock_and_lock_after(|scu| match self.bus {
+            0 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c0ctrl().set_bit()),
+            1 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c1ctrl().set_bit()),
+            2 => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c2ctrl().set_bit()),
+            _ => scu
+                .regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3c3ctrl().set_bit()),
+        });
+    }
+
+    /// SCU054: deassert this bus's controller reset (write-1-to-clear).
+    pub(crate) fn core_reset_deassert(&self) {
+        let mask = 1u32 << (8 + u32::from(self.bus));
+        self.scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu054()
+                .modify(|_, w| unsafe { w.scu050sys_rst_ctrl_clear_reg2().bits(mask) });
+        });
+    }
+
+    /// SCU050: assert the shared I3C register/DMA reset.
+    #[allow(dead_code)]
+    pub(crate) fn global_reset_assert(&self) {
+        self.scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu050()
+                .modify(|_, w| w.rst_i3cregdmactrl().set_bit());
+        });
+    }
+
+    /// SCU054: deassert the shared I3C register/DMA reset (write-1-to-clear).
+    pub(crate) fn global_reset_deassert(&self, mask: u32) {
+        self.scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu054()
+                .modify(|_, w| unsafe { w.scu050sys_rst_ctrl_clear_reg2().bits(mask) });
+        });
+    }
+
+    /// SCU094: ungate this bus's clock (write-1-to-clear stop bit).
+    pub(crate) fn clock_on(&self) {
+        let mask = 1u32 << (8 + u32::from(self.bus));
+        self.scu.unlock_and_lock_after(|scu| {
+            scu.regs()
+                .scu094()
+                .modify(|_, w| unsafe { w.scu090clk_stop_ctrl_clear_reg_set2().bits(mask) });
+        });
+    }
+
+    /// SCU004: hardware revision ID.
+    pub(crate) fn hw_rev_id(&self) -> u32 {
+        self.scu.regs().scu004().read().hw_rev_id().bits().into()
+    }
+
+    /// I3CG reg0: raw read.
+    pub(crate) fn i3cg_read_reg0(&self) -> u32 {
+        i3cg_reg0!(self, read().bits())
+    }
+
+    /// I3CG reg0: raw write.
+    pub(crate) fn i3cg_write_reg0(&self, val: u32) {
+        i3cg_reg0!(self, write(|w| unsafe { w.bits(val) }));
+    }
+
+    /// I3CG reg1: raw read.
+    pub(crate) fn i3cg_read_reg1(&self) -> u32 {
+        i3cg_reg1!(self, read().bits())
+    }
+
+    /// I3CG reg1: program act-mode 1, instance id = bus, and the bring-up
+    /// static address.
+    pub(crate) fn i3cg_program_reg1(&self, static_addr: u8) {
+        let bus = self.bus;
+        i3cg_reg1!(
+            self,
+            write(|w| unsafe {
+                w.actmode()
+                    .bits(1)
+                    .instid()
+                    .bits(bus)
+                    .staticaddr()
+                    .bits(static_addr)
+            })
+        );
+    }
+
+    /// I3CG reg1: read-modify-write setting `mask` bits.
+    pub(crate) fn i3cg_reg1_set_bits(&self, mask: u32) {
+        i3cg_reg1!(self, modify(|r, w| unsafe { w.bits(r.bits() | mask) }));
+    }
+
+    /// I3CG reg1: read-modify-write clearing `mask` bits.
+    pub(crate) fn i3cg_reg1_clear_bits(&self, mask: u32) {
+        i3cg_reg1!(self, modify(|r, w| unsafe { w.bits(r.bits() & !mask) }));
+    }
+
+    /// I3CG reg1: absolute write via read-modify-write (preserves the
+    /// reference's RMW bus access pattern).
+    pub(crate) fn i3cg_reg1_overwrite(&self, val: u32) {
+        i3cg_reg1!(self, modify(|_r, w| unsafe { w.bits(val) }));
+    }
+
+    /// I3CD000: set/clear automatic hot-join NACK.
+    pub(crate) fn set_hot_join_nack(&self, on: bool) {
+        self.i3c().i3cd000().modify(|_, w| {
+            if on {
+                w.hot_join_ack_nack_ctrl().set_bit()
+            } else {
+                w.hot_join_ack_nack_ctrl().clear_bit()
+            }
+        });
+    }
+
+    /// I3CD000: is the controller enable bit set?
+    pub(crate) fn controller_enabled(&self) -> bool {
+        self.i3c().i3cd000().read().enbl_i3cctrl().bit_is_set()
+    }
+
+    /// I3CD000: clear the controller enable bit.
+    pub(crate) fn disable_controller(&self) {
+        self.i3c()
+            .i3cd000()
+            .modify(|_, w| w.enbl_i3cctrl().clear_bit());
+    }
+
+    /// I3CD000: enable in primary (master) role — include broadcast address.
+    pub(crate) fn enable_controller_primary(&self) {
+        self.i3c().i3cd000().modify(|_, w| {
+            w.i3cbroadcast_addr_include()
+                .set_bit()
+                .enbl_i3cctrl()
+                .set_bit()
+        });
+    }
+
+    /// I3CD000: enable in secondary (target) role — IBI payload on, I2C/I3C
+    /// mode adaption off.
+    pub(crate) fn enable_controller_secondary(&self) {
+        self.i3c().i3cd000().modify(|_, w| {
+            w.enbl_adaption_of_i2ci3cmode()
+                .clear_bit()
+                .ibipayloaden()
+                .set_bit()
+                .enbl_i3cctrl()
+                .set_bit()
+        });
+    }
+
+    /// I3CD000: resume from a halted transfer state.
+    pub(crate) fn resume(&self) {
+        self.i3c().i3cd000().modify(|_, w| w.i3cresume().set_bit());
+    }
+
+    /// I3CD000: abort the current transfer (software halt request).
+    pub(crate) fn abort(&self) {
+        self.i3c().i3cd000().modify(|_, w| w.i3cabort().set_bit());
+    }
+
+    /// I3CD000: program the IBI mandatory data byte.
+    pub(crate) fn write_ibi_mdb(&self, mdb: u8) {
+        self.i3c()
+            .i3cd000()
+            .modify(|_, w| unsafe { w.mdb().bits(mdb) });
+    }
+
+    /// I3CD004: program the secondary-role static address (and mark valid).
+    pub(crate) fn program_secondary_static_addr(&self, addr: u8) {
+        self.i3c()
+            .i3cd004()
+            .write(|w| unsafe { w.dev_static_addr().bits(addr).static_addr_valid().set_bit() });
+    }
+
+    /// I3CD004: program the primary-role dynamic address (and mark valid).
+    pub(crate) fn program_primary_dynamic_addr(&self, addr: u8) {
+        self.i3c().i3cd004().write(|w| unsafe {
+            w.dev_dynamic_addr()
+                .bits(addr)
+                .dynamic_addr_valid()
+                .set_bit()
+        });
+    }
+
+    /// I3CD004: is the dynamic address valid?
+    pub(crate) fn dynamic_addr_valid(&self) -> bool {
+        self.i3c().i3cd004().read().dynamic_addr_valid().bit()
+    }
+
+    /// I3CD008: does the device advertise hot-join capability?
+    pub(crate) fn hj_capable(&self) -> bool {
+        self.i3c().i3cd008().read().slvhjcap().bit()
+    }
+
+    /// I3CD00C: push one word into the command queue.
+    pub(crate) fn push_cmd(&self, val: u32) {
+        self.i3c().i3cd00c().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD014: write `bytes` into the TX FIFO (LE words; tail zero-padded).
+    pub(crate) fn tx_fifo_write(&self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(4);
+        for chunk in &mut chunks {
+            let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            self.i3c()
+                .i3cd014()
+                .write(|w| unsafe { w.tx_data_port().bits(word) });
+        }
+
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tmp = [0u8; 4];
+            tmp[..rem.len()].copy_from_slice(rem);
+            let word = u32::from_le_bytes(tmp);
+            self.i3c()
+                .i3cd014()
+                .write(|w| unsafe { w.tx_data_port().bits(word) });
+        }
+    }
+
+    /// I3CD01C: program the IBI data threshold.
+    pub(crate) fn set_ibi_data_threshold(&self, val: u8) {
+        self.i3c()
+            .i3cd01c()
+            .write(|w| unsafe { w.ibidata_threshold_value().bits(val) });
+    }
+
+    /// I3CD01C: program the response-buffer threshold.
+    pub(crate) fn set_resp_buf_threshold(&self, val: u8) {
+        self.i3c()
+            .i3cd01c()
+            .modify(|_, w| unsafe { w.response_buffer_threshold_value().bits(val) });
+    }
+
+    /// I3CD020: program the RX-buffer threshold.
+    pub(crate) fn set_rx_buf_threshold(&self, val: u8) {
+        self.i3c()
+            .i3cd020()
+            .modify(|_, w| unsafe { w.rx_buffer_threshold_value().bits(val) });
+    }
+
+    /// I3CD02C: write the master-request reject mask.
+    pub(crate) fn write_mr_reject(&self, val: u32) {
+        self.i3c().i3cd02c().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD030: read the SIR reject mask.
+    pub(crate) fn read_sir_reject(&self) -> u32 {
+        self.i3c().i3cd030().read().bits()
+    }
+
+    /// I3CD030: write the SIR reject mask.
+    pub(crate) fn write_sir_reject(&self, val: u32) {
+        self.i3c().i3cd030().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD034: assert every queue/buffer/core software reset at once.
+    pub(crate) fn assert_all_queue_resets(&self) {
+        self.i3c().i3cd034().write(|w| {
+            w.ibiqueue_sw_rst()
+                .set_bit()
+                .rx_buffer_sw_rst()
+                .set_bit()
+                .tx_buffer_sw_rst()
+                .set_bit()
+                .response_queue_sw_rst()
+                .set_bit()
+                .cmd_queue_sw_rst()
+                .set_bit()
+                .core_sw_rst()
+                .set_bit()
+        });
+    }
+
+    /// I3CD034: raw write (selected reset bits).
+    pub(crate) fn write_reset_ctrl(&self, val: u32) {
+        self.i3c().i3cd034().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD034: raw read (0 once all resets have self-cleared).
+    pub(crate) fn read_reset_ctrl(&self) -> u32 {
+        self.i3c().i3cd034().read().bits()
+    }
+
+    /// I3CD038: request a hot-join (secondary role, no dynamic address yet).
+    pub(crate) fn raise_hot_join_request(&self) {
+        self.isr()
+            .write_slv_event_ctrl(super::constants::SLV_EVENT_CTRL_HJ_REQ);
+    }
+
+    /// I3CD040/I3CD044: enable the primary-role interrupt set
+    /// (transfer error + response ready), status and signal.
+    pub(crate) fn enable_master_irqs(&self) {
+        self.i3c().i3cd040().write(|w| {
+            w.transfererrstaten()
+                .set_bit()
+                .respreadystatintren()
+                .set_bit()
+        });
+
+        self.i3c().i3cd044().write(|w| {
+            w.transfererrsignalen()
+                .set_bit()
+                .respreadysignalintren()
+                .set_bit()
+        });
+    }
+
+    /// I3CD040/I3CD044: enable the secondary-role interrupt set
+    /// (transfer error, response ready, CCC update, DA assignment, IBI
+    /// update, read request), status and signal.
+    pub(crate) fn enable_target_irqs(&self) {
+        self.i3c().i3cd040().write(|w| {
+            w.transfererrstaten()
+                .set_bit()
+                .respreadystatintren()
+                .set_bit()
+                .cccupdatedstaten()
+                .set_bit()
+                .dynaddrassgnstaten()
+                .set_bit()
+                .ibiupdatedstaten()
+                .set_bit()
+                .readreqrecvstaten()
+                .set_bit()
+        });
+
+        self.i3c().i3cd044().write(|w| {
+            w.transfererrsignalen()
+                .set_bit()
+                .respreadysignalintren()
+                .set_bit()
+                .cccupdatedsignalen()
+                .set_bit()
+                .dynaddrassgnsignalen()
+                .set_bit()
+                .ibiupdatedsignalen()
+                .set_bit()
+                .readreqrecvsignalen()
+                .set_bit()
+        });
+    }
+
+    /// I3CD040/I3CD044: additionally enable the IBI threshold interrupt,
+    /// status and signal.
+    pub(crate) fn enable_ibi_thld_irq(&self) {
+        self.i3c()
+            .i3cd040()
+            .modify(|_, w| w.ibithldstaten().set_bit());
+        self.i3c()
+            .i3cd044()
+            .modify(|_, w| w.ibithldsignalen().set_bit());
+    }
+
+    /// I3CD040/I3CD044: re-enable the master transfer-completion interrupt
+    /// sources after the thread has drained the response queue. Counterpart
+    /// of [`mask_master_xfer_irqs`](Self::mask_master_xfer_irqs).
+    pub(crate) fn unmask_master_xfer_irqs(&self) {
+        self.i3c().i3cd040().modify(|_, w| {
+            w.transfererrstaten()
+                .set_bit()
+                .respreadystatintren()
+                .set_bit()
+        });
+        self.i3c().i3cd044().modify(|_, w| {
+            w.transfererrsignalen()
+                .set_bit()
+                .respreadysignalintren()
+                .set_bit()
+        });
+    }
+
+    /// I3CD040: read the interrupt status-enable mask (debug).
+    #[allow(dead_code)]
+    pub(crate) fn read_intr_status_en(&self) -> u32 {
+        self.i3c().i3cd040().read().bits()
+    }
+
+    /// I3CD044: read the interrupt signal-enable mask (debug).
+    #[allow(dead_code)]
+    pub(crate) fn read_intr_signal_en(&self) -> u32 {
+        self.i3c().i3cd044().read().bits()
+    }
+
+    /// I3CD05C: device address table depth.
+    pub(crate) fn dat_depth(&self) -> u16 {
+        self.i3c().i3cd05c().read().devaddrtabledepth().bits()
+    }
+
+    /// I3CD070: program the MIPI manufacturer ID (and select PID[31:0] as
+    /// the instance value, not DCR).
+    pub(crate) fn set_pid_mfg_id(&self, id: u16) {
+        self.i3c()
+            .i3cd070()
+            .write(|w| unsafe { w.slvmipimfgid().bits(id).slvpiddcr().clear_bit() });
+    }
+
+    /// I3CD074: program the PID instance value word.
+    pub(crate) fn write_slv_pid_value(&self, val: u32) {
+        self.i3c().i3cd074().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD078: read the slave characteristics register.
+    pub(crate) fn read_slv_char_ctrl(&self) -> u32 {
+        self.i3c().i3cd078().read().bits()
+    }
+
+    /// I3CD078: write the slave characteristics register.
+    pub(crate) fn write_slv_char_ctrl(&self, val: u32) {
+        self.i3c().i3cd078().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD08C: raise a slave interrupt request (SIR).
+    pub(crate) fn raise_sir(&self) {
+        self.i3c().i3cd08c().write(|w| w.sir().set_bit());
+    }
+
+    /// I3CD0B0: program the device operation mode (0 = master, 1 = slave).
+    pub(crate) fn set_dev_op_mode(&self, mode: u8) {
+        self.i3c()
+            .i3cd0b0()
+            .modify(|_, w| unsafe { w.dev_op_mode().bits(mode) });
+    }
+
+    /// I3CD0BC: program the I2C Fast-mode SCL high/low counts.
+    pub(crate) fn set_i2c_fm_timing(&self, hi: u16, lo: u16) {
+        self.i3c()
+            .i3cd0bc()
+            .write(|w| unsafe { w.i2cfmhcnt().bits(hi).i2cfmlcnt().bits(lo) });
+    }
+
+    /// I3CD0C0: program the I2C Fast-mode-Plus SCL high/low counts.
+    pub(crate) fn set_i2c_fmp_timing(&self, hi: u8, lo: u16) {
+        self.i3c()
+            .i3cd0c0()
+            .write(|w| unsafe { w.i2cfmphcnt().bits(hi).i2cfmplcnt().bits(lo) });
+    }
+
+    /// I3CD0B4: program the I3C open-drain SCL high/low counts.
+    pub(crate) fn set_od_timing(&self, hi: u8, lo: u8) {
+        self.i3c()
+            .i3cd0b4()
+            .write(|w| unsafe { w.i3codhcnt().bits(hi).i3codlcnt().bits(lo) });
+    }
+
+    /// I3CD0B8: program the I3C push-pull SCL high/low counts.
+    pub(crate) fn set_pp_timing(&self, hi: u8, lo: u8) {
+        self.i3c()
+            .i3cd0b8()
+            .write(|w| unsafe { w.i3cpphcnt().bits(hi).i3cpplcnt().bits(lo) });
+    }
+
+    /// I3CD0D0: read the SDA hold/debounce register.
+    pub(crate) fn read_sda_hold(&self) -> u32 {
+        self.i3c().i3cd0d0().read().bits()
+    }
+
+    /// I3CD0D0: write the SDA hold/debounce register.
+    pub(crate) fn write_sda_hold(&self, val: u32) {
+        self.i3c().i3cd0d0().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD0D4: program the bus-free timing register.
+    pub(crate) fn write_bus_free_timing(&self, val: u32) {
+        self.i3c().i3cd0d4().write(|w| unsafe { w.bits(val) });
+    }
+
+    /// I3CD0D4: IBI-free wait window in core-clock cycles.
+    pub(crate) fn ibi_free_cycles(&self) -> u32 {
+        self.i3c().i3cd0d4().read().i3cibifree().bits().into()
+    }
+
+    /// DAT[pos]: raw read.
+    pub(crate) fn dat_read(&self, pos: usize) -> u32 {
+        dat_reg!(self, pos, read().bits())
+    }
+
+    /// DAT[pos]: raw write.
+    pub(crate) fn dat_write_raw(&self, pos: usize, val: u32) {
+        dat_reg!(self, pos, write(|w| unsafe { w.bits(val) }));
+    }
+
+    /// DAT[pos]: reject SIR and master requests (detached/idle slot).
+    pub(crate) fn dat_set_reject(&self, pos: usize) {
+        dat_reg!(
+            self,
+            pos,
+            write(|w| w.sirreject().set_bit().mrreject().set_bit())
+        );
+    }
+
+    /// DAT[pos]: program a device's dynamic address (with parity bit) while
+    /// keeping SIR/MR rejected until IBIs are explicitly enabled.
+    pub(crate) fn dat_program_addr(&self, pos: usize, addr_with_parity: u8) {
+        dat_reg!(
+            self,
+            pos,
+            write(|w| unsafe {
+                w.sirreject()
+                    .set_bit()
+                    .mrreject()
+                    .set_bit()
+                    .devdynamicaddr()
+                    .bits(addr_with_parity)
+            })
+        );
     }
 }
