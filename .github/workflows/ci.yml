@@ -18,7 +18,7 @@ env:
 jobs:
   presubmit:
     name: Presubmit Checks
-    runs-on: openprot-ci-runner
+    runs-on: openprot-ci-runner-staging
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -38,7 +38,7 @@ jobs:
   test:
     name: Test
     needs: presubmit
-    runs-on: openprot-ci-runner
+    runs-on: openprot-ci-runner-staging
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -56,7 +56,7 @@ jobs:
   build:
     name: Build Targets
     needs: test
-    runs-on: openprot-ci-runner
+    runs-on: openprot-ci-runner-staging
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
