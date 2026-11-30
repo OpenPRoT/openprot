@@ -10,7 +10,7 @@
 //! behavioral-parity port of `aspeed-rust/src/i3c/` @ ce3b567 into the openprot
 //! AST10x0 peripheral HAL. See `plans/goal.md` for the parity standard and the
 //! deltas ledger (notably: confined-`unsafe` façade + injected yield closure on
-//! [`hardware::Ast1060I3c`], and `proposed_traits` replaced by inherent methods
+//! [`device::I3c`], and `proposed_traits` replaced by inherent methods
 //! on [`controller::I3cController`]).
 //!
 //! # Architecture
@@ -20,7 +20,7 @@
 //! - [`types`]: Core data types (commands, messages, transfers)
 //! - [`error`]: Error types
 //! - [`constants`]: Hardware register definitions
-//! - [`hardware`]: Hardware interface (traits + AST1060 implementation)
+//! - [`device`]: Hardware interface (traits + AST1060 implementation)
 //! - [`ccc`]: Common Command Code operations
 //! - [`ibi`]: In-Band Interrupt work queue
 //!
@@ -37,10 +37,10 @@ pub mod ccc;
 pub mod config;
 pub mod constants;
 pub mod controller;
+pub mod device;
 pub mod error;
-pub mod hardware;
+pub mod global;
 pub mod ibi;
-pub mod registers;
 pub mod types;
 
 // =============================================================================
@@ -67,13 +67,14 @@ pub use types::{
 };
 
 // Hardware interface
-pub use hardware::{
-    dispatch_i3c_irq, register_i3c_irq_handler, Ast1060I3c, HardwareClock, HardwareCore,
-    HardwareFifo, HardwareInterface, HardwareRecovery, HardwareTarget, HardwareTransfer, IsrCtx,
+pub use device::{
+    dispatch_i3c_irq, register_i3c_irq_handler, BusToken, HardwareClock, HardwareCore,
+    HardwareFifo, HardwareInterface, HardwareRecovery, HardwareTarget, HardwareTransfer, I3c,
+    I3cBlock, IsrCtx, IsrRegs,
 };
 
-// Confined-unsafe MMIO façade (runtime bus selection)
-pub use registers::I3cRegisters;
+// The I3C global block shared by the buses
+pub use global::I3cGlobal;
 
 // CCC operations
 pub use ccc::{
