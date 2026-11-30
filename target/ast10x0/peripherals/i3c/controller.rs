@@ -23,7 +23,7 @@
 //!
 //! The ISR shares **no** `&mut` state with this controller: at `start()` the
 //! driver parks an ISR-owned register handle plus the role flag in the
-//! per-bus registry (`hardware::register_i3c_irq_handler`), and the ISR
+//! per-bus registry (`device::register_i3c_irq_handler`), and the ISR
 //! communicates back exclusively through per-bus atomics and the global IBI
 //! work rings (the SMC flag-and-defer model). The controller is therefore a
 //! plain owned value — no pinning, no `'static` storage, no raw context
@@ -37,7 +37,7 @@
 //! scu.enable_i3c_clock(bus);
 //! scu.deassert_i3c_reset(bus);
 //!
-//! let hw = unsafe { Ast1060I3c::new(bus, yield_fn) }.ok_or(...)?;
+//! let hw = I3c::new(p.i3c2, &scu, &global).with_yield(yield_fn);
 //! let mut ctrl = I3cController::new(hw, &mut config)
 //!     .start()?;            // register ISR ctx (single-shot) + program hardware
 //!
@@ -52,8 +52,8 @@ use core::marker::PhantomData;
 use super::ccc;
 use super::config::{DaState, DeviceEntry, I3cConfig, I3cTargetConfig, IbiState};
 use super::constants::{I3C_BROADCAST_ADDR, MAX_PRIV_XFER_CMDS, MAX_XFER_DATA_LEN};
+use super::device::HardwareInterface;
 use super::error::I3cError;
-use super::hardware::HardwareInterface;
 use super::types::{DevKind, I2cOp, I3cIbi, I3cIbiType, I3cMsg};
 use embedded_hal::i2c::SevenBitAddress;
 
@@ -118,7 +118,7 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Uninitialized> {
     /// (single-shot per bus) and program the hardware.
     ///
     /// The target/kernel owns the top-level interrupt vector; its ISR calls
-    /// [`dispatch_i3c_irq`](super::hardware::dispatch_i3c_irq), which services
+    /// [`dispatch_i3c_irq`](super::device::dispatch_i3c_irq), which services
     /// the bus through the registered context. On return the device may
     /// assert its IRQ line; nothing is delivered until the integration layer
     /// unmasks the NVIC line it owns.
@@ -141,14 +141,14 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Uninitialized> {
 
         let bus = self.hw.bus_num() as usize;
         let ctx = self.hw.isr_ctx(self.config.is_secondary);
-        if !super::hardware::register_i3c_irq_handler(bus, ctx) {
+        if !super::device::register_i3c_irq_handler(bus, ctx) {
             return Err(I3cError::Busy);
         }
 
         if let Err(e) = self.hw.init(self.config) {
             // Release the just-claimed slot, or every retry of `start()`
             // would fail with `Busy` against a controller that never came up.
-            super::hardware::unregister_i3c_irq_handler(bus);
+            super::device::unregister_i3c_irq_handler(bus);
             return Err(e);
         }
         // Memory barrier so init writes are visible before the integration
@@ -555,7 +555,7 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
     #[inline]
     #[must_use]
     pub fn target_dynamic_address(&self) -> Option<u8> {
-        let addr = super::hardware::isr_events(self.hw.bus_num() as usize)
+        let addr = super::device::isr_events(self.hw.bus_num() as usize)
             .dyn_addr()
             .or_else(|| self.config.target_config.as_ref().and_then(|t| t.addr))?;
         // Filter stale or reserved values.
@@ -567,7 +567,7 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
     #[inline]
     #[must_use]
     pub fn target_max_lengths(&self) -> Option<(u16, u16)> {
-        super::hardware::isr_events(self.hw.bus_num() as usize).max_len()
+        super::device::isr_events(self.hw.bus_num() as usize).max_len()
     }
 
     /// Set the device's IBI mandatory data byte and enable IBI delivery for `addr`.
@@ -1112,7 +1112,7 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
     /// item before calling this if the bus master is slow to settle.
     pub fn target_on_dynamic_address_assigned(&mut self) {
         // Require an ISR-confirmed dynamic address.
-        let Some(da) = super::hardware::isr_events(self.hw.bus_num() as usize).dyn_addr() else {
+        let Some(da) = super::device::isr_events(self.hw.bus_num() as usize).dyn_addr() else {
             return;
         };
         if let Some(tc) = self.config.target_config.as_mut() {

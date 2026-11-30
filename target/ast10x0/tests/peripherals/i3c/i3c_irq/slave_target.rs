@@ -24,7 +24,7 @@
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, IbiConsumer,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cGlobal, I3cTargetConfig, IbiConsumer,
     IbiWork,
 };
 use ast10x0_peripherals::scu::pinctrl;
@@ -39,11 +39,8 @@ use target_common::{declare_target, TargetInterface};
 
 pub struct Target {}
 
-/// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw<'s> = Ast1060I3c<'s, fn(u32)>;
-
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
+/// The driver for this test's bus; the bus comes from its controller token.
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
 
 /// Number of IBIs the target raises once it has a dynamic address.
 const MAX_IBIS: u32 = 10;
@@ -216,7 +213,9 @@ fn build_config() -> Result<I3cConfig, &'static str> {
 fn run_target() -> Result<(), &'static str> {
     pw_log::info!("####### I3C target test #######");
 
-    let scu = Scu::new(Peripherals::take().ok_or("peripherals already taken")?.scu);
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let global = I3cGlobal::new(p.i3cglobal);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
@@ -227,7 +226,7 @@ fn run_target() -> Result<(), &'static str> {
     // live copy here, and lend it to the controller — see `build_config`.
     let mut config = build_config()?;
     // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, &scu, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;
@@ -237,7 +236,7 @@ fn run_target() -> Result<(), &'static str> {
 
     // Kernel vector is in place and the handler is registered; this
     // integration layer owns the NVIC line for the bus it selected
-    // (`I3C_BUS` = 2 -> `Interrupt::i3c2`), so unmask it now.
+    // (bus 2 -> `Interrupt::i3c2`), so unmask it now.
     // SAFETY: handler registered and hardware initialized (Ready state);
     // unmasking cannot deliver an IRQ into partially-initialized state.
     unsafe { NVIC::unmask(ast1060_pac::Interrupt::i3c2) };
