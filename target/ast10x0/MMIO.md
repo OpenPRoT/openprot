@@ -63,7 +63,7 @@ peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. Each to
 wraps the PAC peripheral and hands it over only inside the crate (`into_pac()`), so
 a driver's `new(token, ..)` consumes the token and keeps the PAC peripheral. Only
 HACE (`Hace::new`), the SCU (`Scu::new`) and the kernel side of I2C (`I2c::new`, `I2cBuses`
-and `init_i2c_global`) and I3C (`I3c::new`) take a token so far
+and `init_i2c_global`) I3C (`I3c::new`) and the kernel side of the SMC (`FmcUninit::new`, `SpiUninit::new`) take a token so far
 (#756); the other HALs still use the legacy constructors. Until a peripheral has a
 token:
 
@@ -92,6 +92,16 @@ I3C is the same shape: `I3c<'s, C, Y>` owns one bus's controller block from its 
 holds `&'s Scu` and the shared `&'s I3cGlobal`. The interrupt handler cannot hold either
 borrow or a second owned block, so it keeps an `IsrRegs` handle: a pointer to the same
 controller block, taken from the owned block, with only the registers the handler needs.
+
+The SMC covers three controllers, FMC, SPI1 and SPI2. The PAC gives them two block types
+(`fmc::RegisterBlock` and `spi::RegisterBlock`) with one layout, so `SmcRegs`
+(`smc/block.rs`) is implemented for both, and an `SmcInstance` names its controller's block:
+`type Block = FmcBlock` (or `Spi1Block`, `Spi2Block`). `Smc::new(p.fmc)` consumes the
+matching token, and a token for the wrong controller is a build error. The flash windows
+(`0x8000_0000` and the other apertures) are not registers and have no PAC peripheral, so
+they are still read and written through raw pointers. The userspace flash server owns the
+FMC by memory-map grant, so it builds the controller with `from_block` over its own
+raw-pointer `Mmio<T>` type.
 
 The SCU (pinmux, clocks, resets, write-protect unlock) is shared by many
 drivers. There is one `Scu`, built from the token with `Scu::new`, and drivers
@@ -122,7 +132,7 @@ no `unsafe` constructor left. Elsewhere ownership is a
 | # | Pattern | Example | Verdict |
 |---|---------|---------|---------|
 | 1 | Register wrapper: `!Send + !Sync` struct over `*const RegisterBlock`, `unsafe fn new_global()`, safe `regs()` | `gpio/registers.rs` | Boundary form. Keep. The `unsafe` constructor is legacy. |
-| 1a | Token-owned driver: holds the PAC peripheral from its token, safe `Deref` to the register block, `new(token, ..)` | `hace/device.rs`, `scu/device.rs`, `i2c/device.rs`, `i3c/device.rs` | Target form. |
+| 1a | Token-owned driver: holds the PAC peripheral from its token, safe `Deref` to the register block, `new(token, ..)` | `hace/device.rs`, `scu/device.rs`, `i2c/device.rs`, `i3c/device.rs`, `smc/controller.rs` | Target form. |
 | 2 | Inline `unsafe { &*Pac::ptr() }` in driver code | `gpio/mod.rs` (about 14 times), `i2c/types.rs`, `i2c/global.rs`, `scu/routing.rs`, `board/src/spim_wiring.rs` | Violation. |
 | 3 | `Pac::steal()` | `entry.rs` (`jtag_init`) | Allowed only as the early-boot exception above. |
 | 4 | Const pointer such as `&*Secure::PTR` | `otp/mod.rs` | Violation. |

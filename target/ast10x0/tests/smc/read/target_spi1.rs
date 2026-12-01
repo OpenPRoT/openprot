@@ -15,8 +15,8 @@ use ast10x0_peripherals::scu::{
     SpiMonitorSource,
 };
 use ast10x0_peripherals::smc::{
-    FlashConfig, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology, SpiNorFlash,
-    SpiNorFlashDevice, SpiTransaction, SpiUninit,
+    FlashConfig, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology, Spi1Block,
+    SpiNorFlash, SpiNorFlashDevice, SpiTransaction, SpiUninit,
 };
 use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
@@ -33,6 +33,7 @@ struct Spi1Instance;
 
 impl SmcInstance for Spi1Instance {
     const CONTROLLER: SmcController = SmcController::Spi1;
+    type Block = Spi1Block;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(FlashConfig { spi_clock_mhz: 50 }),
         cs1: None,
@@ -71,11 +72,12 @@ fn config_spi1_master_controller(scu: &Scu) -> Result<(), SmcError> {
 }
 
 fn run_spi1_read_test() -> Result<(), SmcError> {
-    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
+    let p = Peripherals::take().ok_or(SmcError::HardwareError)?;
+    let scu = Scu::new(p.scu);
     config_spi1_master_controller(&scu)?;
 
     pw_log::info!("=== AST10x0 SMC SPI1 read test ===");
-    let mut spi = unsafe { SpiUninit::<Spi1Instance>::new()? }.init()?;
+    let mut spi = SpiUninit::<Spi1Instance>::new(p.spi).init()?;
 
     if !spi.is_ready() {
         return Err(SmcError::HardwareError);

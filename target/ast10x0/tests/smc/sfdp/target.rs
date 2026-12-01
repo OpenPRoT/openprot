@@ -15,7 +15,7 @@
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
 use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::{
-    FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
+    FlashConfig, FmcBlock, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
     SpiNorFlash, SpiNorFlashDevice,
 };
 #[allow(unused_imports)]
@@ -36,6 +36,7 @@ struct FmcInstance;
 
 impl SmcInstance for FmcInstance {
     const CONTROLLER: SmcController = SmcController::Fmc;
+    type Block = FmcBlock;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(FlashConfig {
             spi_clock_mhz: SPI_CLOCK_MHZ,
@@ -52,14 +53,15 @@ impl SmcInstance for FmcInstance {
 pub struct Target {}
 
 fn run_smc_fmc_cs1_sfdp_test() -> Result<(), SmcError> {
-    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
+    let p = Peripherals::take().ok_or(SmcError::HardwareError)?;
+    let scu = Scu::new(p.scu);
     scu.unlock_and_lock_after(|scu| {
         scu.apply_pinctrl_group(PINCTRL_FMC_QUAD);
     });
 
     pw_log::info!("=== AST10x0 SMC FMC CS1 SFDP config test ===");
     // Both CS are driven on the EVB; capacity for each is an OUTPUT of init().
-    let mut fmc = unsafe { FmcUninit::<FmcInstance>::new()? }.init()?;
+    let mut fmc = FmcUninit::<FmcInstance>::new(p.fmc).init()?;
 
     if !fmc.is_ready() {
         return Err(SmcError::HardwareError);

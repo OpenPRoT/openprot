@@ -25,8 +25,8 @@ use arch_arm_cortex_m::Arch;
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
 use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::{
-    Cs, FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcInterrupt,
-    SmcTopology,
+    Cs, FlashConfig, FmcBlock, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance,
+    SmcInterrupt, SmcTopology,
 };
 use ast10x0_peripherals::Peripherals;
 use codegen as _;
@@ -49,6 +49,7 @@ struct FmcInstance;
 
 impl SmcInstance for FmcInstance {
     const CONTROLLER: SmcController = SmcController::Fmc;
+    type Block = FmcBlock;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(FlashConfig { spi_clock_mhz: 50 }),
         cs1: None,
@@ -112,10 +113,11 @@ fn poll_dma_irq_completion(cs: &mut Cs<'_>) -> Poll<Result<(), SmcError>> {
 }
 
 fn run_dma_read_irq_test() -> Result<(), SmcError> {
-    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
+    let p = Peripherals::take().ok_or(SmcError::HardwareError)?;
+    let scu = Scu::new(p.scu);
     scu.unlock_and_lock_after(|scu| scu.apply_pinctrl_group(PINCTRL_FMC_QUAD));
 
-    let mut controller = unsafe { FmcUninit::<FmcInstance>::new()? }.init()?;
+    let mut controller = FmcUninit::<FmcInstance>::new(p.fmc).init()?;
 
     if !controller.is_ready() || controller.controller_id() != SmcController::Fmc {
         return Err(SmcError::HardwareError);
