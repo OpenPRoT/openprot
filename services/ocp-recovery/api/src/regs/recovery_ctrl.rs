@@ -20,36 +20,17 @@
 
 use core::mem::offset_of;
 
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
+use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
-use super::{decode_field, sized_write, struct_matches_command_table};
+use super::{
+    decode_field, sized_write, struct_matches_command_table, ComponentMemorySpace, FieldAt,
+};
 use crate::command::{Access, RecoveryCommand};
 use crate::error::WireError;
 
 // ============================================================================
 // Field types of RECOVERY_CTRL
 // ============================================================================
-
-/// The component memory space (CMS) index, which the CMS field of
-/// `RECOVERY_CTRL`, `INDIRECT_CTRL` and `INDIRECT_FIFO_CTRL` holds. `Default`
-/// gives the default index the spec names for `RECOVERY_CTRL`.
-#[repr(transparent)]
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, FromBytes, IntoBytes, Immutable, KnownLayout,
-)]
-pub struct ComponentMemorySpace(u8);
-
-impl ComponentMemorySpace {
-    /// Takes any `u8`, because the spec allows every value of the byte.
-    pub const fn new(index: u8) -> Self {
-        Self(index)
-    }
-
-    /// The index as the CMS byte stores it.
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
 
 /// How the Recovery Agent points the device at an image, in the
 /// `RECOVERY_CTRL` image selection byte.
@@ -139,7 +120,7 @@ impl RecoveryCtrl {
     pub fn apply_agent_write(&mut self, bytes: &[u8; Self::SIZE]) -> Result<(), WireError> {
         let command = RecoveryCommand::RecoveryCtrl;
         *self = Self {
-            cms: ComponentMemorySpace::new(bytes[offset_of!(Self, cms)]),
+            cms: FieldAt::<{ offset_of!(Self, cms) }>::read(bytes),
             image_selection: decode_field(command, bytes, offset_of!(Self, image_selection))?,
             activation: decode_field(command, bytes, offset_of!(Self, activation))?,
         };
@@ -191,7 +172,10 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::regs::{assert_write_refused, ProtocolError};
+    use crate::regs::{
+        assert_from_wire_accepts_only_the_exact_length, assert_write_refused, ProtocolError,
+        IMAGE_CMS, OTHER_CMS,
+    };
 
     /// The lowest bit of [`RecoveryImageActivation::Activate`], which the
     /// spec does not define for the activation byte. See
@@ -202,13 +186,6 @@ mod tests {
     /// The value above [`ImageSelection::FromDevice`], which the spec marks
     /// "reserved" for the image selection byte.
     const RESERVED_IMAGE_SELECTION: u8 = ImageSelection::FromDevice as u8 + 1;
-
-    /// An index other than the default, so a test can tell a stored CMS byte
-    /// from the default.
-    const IMAGE_CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
-
-    /// A second index, different from both the default and [`IMAGE_CMS`].
-    const OTHER_CMS: ComponentMemorySpace = ComponentMemorySpace::new(3);
 
     #[test]
     fn agent_write_puts_each_field_in_its_byte() {
@@ -227,18 +204,11 @@ mod tests {
     }
 
     #[test]
-    fn from_wire_accepts_a_full_write_and_refuses_a_short_one() {
-        let wire = RecoveryCtrl::agent_write(
-            ComponentMemorySpace::default(),
-            ImageSelection::FromCms,
-            RecoveryImageActivation::DoNotActivate,
+    fn from_wire_accepts_only_the_exact_length() {
+        assert_from_wire_accepts_only_the_exact_length(
+            RecoveryCtrl::from_wire,
+            RecoveryCommand::RecoveryCtrl,
         );
-        let sized = RecoveryCtrl::from_wire(&wire).unwrap();
-        assert_eq!(sized, &wire);
-
-        let short = &wire[..RecoveryCtrl::SIZE - 1];
-        let err = RecoveryCtrl::from_wire(short).unwrap_err();
-        assert_eq!(ProtocolError::from(err), ProtocolError::LengthWriteError);
     }
 
     #[test]

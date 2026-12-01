@@ -46,7 +46,9 @@ use core::mem::offset_of;
 use zerocopy::little_endian::{U16, U32};
 use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
-use super::{decode_field, sized_write, struct_matches_command_table, ComponentMemorySpace};
+use super::{
+    decode_field, sized_write, struct_matches_command_table, ComponentMemorySpace, FieldAt,
+};
 use crate::command::{Access, RecoveryCommand};
 use crate::error::WireError;
 
@@ -56,6 +58,16 @@ use crate::error::WireError;
 
 /// Bytes in 1 FIFO entry, the "4B unit" of section 9.2.
 pub const FIFO_ENTRY_BYTES: u64 = 4;
+
+/// The number of entries that `bytes` bytes fill, rounded up as
+/// [`FifoEntries::from_bytes_rounded_up`] explains. Returns a `u64` and not
+/// a [`FifoEntries`], because the count for a long image or transfer can
+/// exceed the 32-bit register field: `from_bytes_rounded_up` refuses such a
+/// count, and [`IndirectFifoStatus::advance_indices`] wraps it at the FIFO
+/// size.
+const fn entries_rounded_up(bytes: u64) -> u64 {
+    bytes.div_ceil(FIFO_ENTRY_BYTES)
+}
 
 /// A count of FIFO entries. The FIFO registers count in entries, not in
 /// bytes, so a separate type keeps an entry count from passing as a byte
@@ -76,7 +88,7 @@ impl FifoEntries {
     /// bytes, so the count rounds up. Returns `None` if the count does not
     /// fit the 32-bit register field.
     pub const fn from_bytes_rounded_up(bytes: u64) -> Option<Self> {
-        let entries = bytes.div_ceil(FIFO_ENTRY_BYTES);
+        let entries = entries_rounded_up(bytes);
         if entries > u32::MAX as u64 {
             return None;
         }
@@ -202,11 +214,10 @@ impl IndirectFifoCtrl {
     /// refused write stores no byte.
     pub fn apply_agent_write(&mut self, bytes: &[u8; Self::SIZE]) -> Result<(), WireError> {
         let command = RecoveryCommand::IndirectFifoCtrl;
-        let image_size_at = offset_of!(Self, image_size_entries);
         *self = Self {
-            cms: ComponentMemorySpace::new(bytes[offset_of!(Self, cms)]),
+            cms: FieldAt::<{ offset_of!(Self, cms) }>::read(bytes),
             reset: decode_field(command, bytes, offset_of!(Self, reset))?,
-            image_size_entries: U32::from_bytes(core::array::from_fn(|i| bytes[image_size_at + i])),
+            image_size_entries: FieldAt::<{ offset_of!(Self, image_size_entries) }>::read(bytes),
         };
         Ok(())
     }
@@ -479,7 +490,7 @@ impl IndirectFifoStatus {
     /// indices hold the values they held before. With a FIFO size of 0,
     /// `advance_indices` sets both indices to 0.
     pub fn advance_indices(&mut self, transfer_bytes: u64) {
-        let entries = transfer_bytes.div_ceil(FIFO_ENTRY_BYTES);
+        let entries = entries_rounded_up(transfer_bytes);
         let next = match self.wrapped_indices() {
             Some(WrappedIndices { write, size, .. }) => (write + entries % size) % size,
             None => 0,
@@ -561,15 +572,9 @@ mod tests {
     use core::mem::size_of;
 
     use super::*;
-    use crate::regs::assert_write_refused;
-
-    /// A CMS index other than the default, so a test can tell a stored CMS
-    /// byte from the default.
-    const IMAGE_CMS: ComponentMemorySpace = ComponentMemorySpace::new(0x5a);
-
-    /// A second CMS index, different from both the default and
-    /// [`IMAGE_CMS`].
-    const OTHER_CMS: ComponentMemorySpace = ComponentMemorySpace::new(0x11);
+    use crate::regs::{
+        assert_from_wire_accepts_only_the_exact_length, assert_write_refused, IMAGE_CMS, OTHER_CMS,
+    };
 
     /// An image size whose 4 bytes all differ, so a swapped byte order shows.
     const IMAGE_SIZE: FifoEntries = FifoEntries::new(0x0102_0304);
@@ -661,17 +666,11 @@ mod tests {
     }
 
     #[test]
-    fn fifo_ctrl_from_wire_refuses_1_byte_short_and_1_byte_long() {
-        for len in [IndirectFifoCtrl::SIZE - 1, IndirectFifoCtrl::SIZE + 1] {
-            let wire = [0u8; IndirectFifoCtrl::SIZE + 1];
-            assert_eq!(
-                IndirectFifoCtrl::from_wire(&wire[..len]),
-                Err(WireError::LengthMismatch {
-                    command: RecoveryCommand::IndirectFifoCtrl,
-                    got: len,
-                })
-            );
-        }
+    fn fifo_ctrl_from_wire_accepts_only_the_exact_length() {
+        assert_from_wire_accepts_only_the_exact_length(
+            IndirectFifoCtrl::from_wire,
+            RecoveryCommand::IndirectFifoCtrl,
+        );
     }
 
     #[test]
