@@ -43,6 +43,7 @@
 //! This module includes support for:
 //! - SHA-2 family: SHA-256, SHA-384, SHA-512
 //! - SHA-3 family: SHA3-224, SHA3-256, SHA3-384, SHA3-512
+//! - SHAKE256 with a 512-bit output
 //!
 //! ## Example Usage
 //!
@@ -397,6 +398,19 @@ impl DigestAlgorithm for Sha3_384 {
 #[derive(Clone, Copy, Debug)]
 pub struct Sha3_512;
 impl DigestAlgorithm for Sha3_512 {
+    const OUTPUT_BITS: usize = 512;
+    type Digest = Digest<{ Self::OUTPUT_BITS / 32 }>;
+}
+
+/// SHAKE256 with a 512-bit output, as a digest algorithm marker type.
+///
+/// SHAKE256 is an extendable-output function of the SHA-3 family. This type
+/// selects its first 512 bits (64 bytes) of output, which is the output
+/// length that MLDSA uses for the hash of a public key and for the message
+/// representative.
+#[derive(Clone, Copy, Debug)]
+pub struct Shake256_512;
+impl DigestAlgorithm for Shake256_512 {
     const OUTPUT_BITS: usize = 512;
     type Digest = Digest<{ Self::OUTPUT_BITS / 32 }>;
 }

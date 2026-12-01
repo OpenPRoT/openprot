@@ -31,4 +31,5 @@ rust_doc(
 rust_test(
     name = "blocking_test",
     crate = ":blocking",
+    deps = ["@rust_crates//:sha3"],
 )

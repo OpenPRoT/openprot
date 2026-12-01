@@ -11,6 +11,8 @@
 //!
 //! - `Profile` - The types that a DPE profile defines
 //! - `P384Sha384` - The profile that uses ECDSA P-384 and SHA-384
+//! - `Mldsa87ExternalMu` - The profile that uses MLDSA-87 and signs a message
+//!   representative
 //! - `ContextHandle` - Names a context of the DPE
 //! - `Sign` - Trait for the DPE `Sign` command
 //! - `CertifyKey` - Trait for the DPE `CertifyKey` command
@@ -77,6 +79,7 @@ use core::fmt;
 
 use crate::digest::{DigestAlgorithm, Sha2_384};
 use crate::ecdsa::{P384PublicKey, P384Signature};
+use crate::mldsa::{Mldsa87PublicKey, Mldsa87Signature, Mu};
 
 /// Error kind.
 ///
@@ -189,7 +192,8 @@ pub trait Profile {
     /// The public key that [`CertifyKey`] returns.
     type PublicKey;
 
-    /// The digest that [`Sign`] signs.
+    /// The value that [`Sign`] signs: a digest of the message, or the
+    /// message representative for a profile that uses MLDSA.
     type Digest;
 
     /// The signature that [`Sign`] returns.
@@ -205,6 +209,24 @@ impl Profile for P384Sha384 {
     type PublicKey = P384PublicKey;
     type Digest = <Sha2_384 as DigestAlgorithm>::Digest;
     type Signature = P384Signature;
+}
+
+/// The DPE profile that uses MLDSA-87, in which [`Sign`] takes the message
+/// representative `mu` of FIPS 204.
+///
+/// The caller computes `mu` from the public key that [`CertifyKey`] returns,
+/// a context string and the message, for example with
+/// [`message_representative`](crate::mldsa::message_representative). The
+/// signature is then an MLDSA-87 signature of that message and context
+/// string.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub struct Mldsa87ExternalMu;
+
+impl Profile for Mldsa87ExternalMu {
+    type Label = [u8; 48];
+    type PublicKey = Mldsa87PublicKey;
+    type Digest = Mu;
+    type Signature = Mldsa87Signature;
 }
 
 /// Names a context of a DPE.
