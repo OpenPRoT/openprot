@@ -33,7 +33,7 @@ use caliptra_api::mailbox::{
 use openprot_hal_blocking::digest::{
     owned, scoped, Digest, Error, ErrorKind, ErrorType, Sha2_384, Sha2_512,
 };
-use veer_mailbox::{Mailbox, MailboxError};
+use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_SHA_INIT: u32 = CommandId::CM_SHA_INIT.0;
 const CM_SHA_UPDATE: u32 = CommandId::CM_SHA_UPDATE.0;
@@ -57,8 +57,8 @@ type State = [u32; HEADER_WORDS + CONTEXT_WORDS];
 const _: () = assert!(size_of::<State>() == size_of::<CmShaInitResp>());
 
 /// Returns the context words that are in `state`.
-fn context(state: &State) -> impl Iterator<Item = u32> + Clone + '_ {
-    state.iter().skip(HEADER_WORDS).copied()
+fn context(state: &[u32]) -> &[u32] {
+    state.get(HEADER_WORDS..).unwrap_or(&[])
 }
 
 /// Errors from the driver.
@@ -97,7 +97,7 @@ impl<'m> CaliptraSha<'m> {
 
     /// Receives the response to a `CM_SHA_INIT` or `CM_SHA_UPDATE` command.
     fn receive_state(&mut self, state: &mut State) -> Result<(), CaliptraShaError> {
-        let result = match self.mailbox.receive(state) {
+        let result = match self.mailbox.receive(&mut [ResponsePart::Words(state)]) {
             Ok(len) if len == size_of::<State>() => Ok(()),
             Ok(_) => Err(CaliptraShaError::InvalidResponse),
             Err(error) => Err(error.into()),
@@ -116,7 +116,8 @@ impl<'m> CaliptraSha<'m> {
     fn start(&mut self, algorithm: u32) -> Result<State, CaliptraShaError> {
         // The body of CmShaInitReq is the algorithm, the input size and the
         // input.
-        self.mailbox.send(CM_SHA_INIT, [algorithm, 0].into_iter())?;
+        self.mailbox
+            .send(CM_SHA_INIT, &[RequestPart::Words(&[algorithm, 0])])?;
         let mut state = [0; HEADER_WORDS + CONTEXT_WORDS];
         self.receive_state(&mut state)?;
         Ok(state)
@@ -126,21 +127,17 @@ impl<'m> CaliptraSha<'m> {
     fn update(&mut self, state: &mut State, data: &[u8]) -> Result<(), CaliptraShaError> {
         // One command takes at most `MAX_CMB_DATA_SIZE` message bytes.
         for input in data.chunks(MAX_CMB_DATA_SIZE) {
-            // The mailbox takes words. The last word is padded with zeros,
-            // which the input size does not count.
-            let (words, tail) = input.as_chunks::<4>();
-            let tail = (!tail.is_empty()).then(|| {
-                let mut word = [0; 4];
-                word.iter_mut().zip(tail).for_each(|(dst, &src)| *dst = src);
-                u32::from_le_bytes(word)
-            });
             // The body of CmShaUpdateReq is the context, the input size and
-            // the input.
-            let body = context(state)
-                .chain([input.len() as u32])
-                .chain(words.iter().map(|word| u32::from_le_bytes(*word)))
-                .chain(tail);
-            self.mailbox.send(CM_SHA_UPDATE, body)?;
+            // the input. The mailbox driver pads the last word of the input
+            // with zeros, which the input size does not count.
+            self.mailbox.send(
+                CM_SHA_UPDATE,
+                &[
+                    RequestPart::Words(context(state)),
+                    RequestPart::Words(&[input.len() as u32]),
+                    RequestPart::Bytes(input),
+                ],
+            )?;
             self.receive_state(state)?;
         }
         Ok(())
@@ -150,9 +147,13 @@ impl<'m> CaliptraSha<'m> {
     fn finish<const N: usize>(&mut self, state: &State) -> Result<Digest<N>, CaliptraShaError> {
         // The request is a CmShaFinalReq with no input. The response is the
         // header, the digest size in bytes and the digest.
-        let body = context(state).chain([0]);
+        let body = [RequestPart::Words(context(state)), RequestPart::Words(&[0])];
         let mut response = [0u32; HEADER_WORDS + 1 + MAX_DIGEST_WORDS];
-        let len = self.mailbox.execute(CM_SHA_FINAL, body, &mut response)?;
+        let len = self.mailbox.execute(
+            CM_SHA_FINAL,
+            &body,
+            &mut [ResponsePart::Words(&mut response)],
+        )?;
         let [_checksum, _fips_status, digest_len, digest @ ..] = response;
         if len != (HEADER_WORDS + 1 + N) * 4 || digest_len as usize != N * 4 {
             return Err(CaliptraShaError::InvalidResponse);

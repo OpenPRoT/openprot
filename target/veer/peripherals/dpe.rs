@@ -72,7 +72,7 @@ use openprot_hal_blocking::dpe::{
     GetCertificateChain, P384Sha384, Sign,
 };
 use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature};
-use veer_mailbox::{Mailbox, MailboxError};
+use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::{Immutable, IntoBytes, TryFromBytes};
 
 const INVOKE_DPE_ECC384: u32 = CommandId::INVOKE_DPE_ECC384.0;
@@ -259,33 +259,21 @@ impl<'m> CaliptraDpe<'m> {
         Self { mailbox }
     }
 
-    /// Sends a DPE command and stores its response: the first `head.len()`
-    /// words of the mailbox response in `head` and the bytes after them in
-    /// `tail`. Bytes that do not fit in `tail` are discarded.
+    /// Sends a DPE command and stores the words of the mailbox response in
+    /// the buffers of `response`, in order. Words that do not fit are
+    /// discarded.
+    ///
+    /// `request` is the body of the mailbox request.
     ///
     /// Returns the length of the response in bytes.
     fn invoke(
         &self,
-        request: impl Iterator<Item = u32> + Clone,
-        head: &mut [u32],
-        tail: &mut [u8],
+        request: &[u32],
+        response: &mut [ResponsePart<'_>],
     ) -> Result<usize, CaliptraDpeError> {
-        let head_words = head.len();
-        let len = self
-            .mailbox
-            .execute_with(INVOKE_DPE_ECC384, request, |index, word| {
-                if let Some(slot) = head.get_mut(index) {
-                    *slot = word;
-                } else if let Some(rest) = index
-                    .checked_sub(head_words)
-                    .and_then(|index| index.checked_mul(4))
-                    .and_then(|offset| tail.get_mut(offset..))
-                {
-                    rest.iter_mut()
-                        .zip(word.to_le_bytes())
-                        .for_each(|(to, from)| *to = from);
-                }
-            })?;
+        let len =
+            self.mailbox
+                .execute(INVOKE_DPE_ECC384, &[RequestPart::Words(request)], response)?;
         Ok(len)
     }
 
@@ -311,7 +299,10 @@ impl<'m> CaliptraDpe<'m> {
         };
         let request: [u32; CHAIN_REQUEST_WORDS] = zerocopy::transmute!(request);
         let mut head = [0u32; CHAIN_RESPONSE_WORDS];
-        let len = self.invoke(request.into_iter(), &mut head, chain)?;
+        let len = self.invoke(
+            &request,
+            &mut [ResponsePart::Words(&mut head), ResponsePart::Bytes(chain)],
+        )?;
         let response: ChainResponse =
             zerocopy::try_transmute!(head).map_err(|_| CaliptraDpeError::InvalidResponse)?;
         match check_header(len, &response.resp_hdr) {
@@ -368,9 +359,7 @@ impl Sign<P384Sha384> for CaliptraDpe<'_> {
         };
         let request: [u32; SIGN_REQUEST_WORDS] = zerocopy::transmute!(request);
         let mut response = [0u32; SIGN_RESPONSE_WORDS];
-        let len = self
-            .mailbox
-            .execute(INVOKE_DPE_ECC384, request.into_iter(), &mut response)?;
+        let len = self.invoke(&request, &mut [ResponsePart::Words(&mut response)])?;
         if len < MIN_RESPONSE_BYTES {
             return Err(CaliptraDpeError::InvalidResponse);
         }
@@ -422,7 +411,13 @@ impl CertifyKey<P384Sha384> for CaliptraDpe<'_> {
         };
         let request: [u32; CERTIFY_KEY_REQUEST_WORDS] = zerocopy::transmute!(request);
         let mut head = [0u32; CERTIFY_KEY_RESPONSE_WORDS];
-        let len = self.invoke(request.into_iter(), &mut head, certificate)?;
+        let len = self.invoke(
+            &request,
+            &mut [
+                ResponsePart::Words(&mut head),
+                ResponsePart::Bytes(certificate),
+            ],
+        )?;
         let response: CertifyKeyResponse =
             zerocopy::try_transmute!(head).map_err(|_| CaliptraDpeError::InvalidResponse)?;
         let CertifyKeyP384RespHdr {

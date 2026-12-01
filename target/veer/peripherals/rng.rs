@@ -24,7 +24,7 @@ use caliptra_api::mailbox::{
     CmRandomGenerateReq, CommandId, MailboxRespHeaderVarSize, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::rng::{CryptoRng, Error, ErrorKind, ErrorType};
-use veer_mailbox::{Mailbox, MailboxError};
+use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_RANDOM_GENERATE: u32 = CommandId::CM_RANDOM_GENERATE.0;
 
@@ -91,8 +91,8 @@ impl CryptoRng for CaliptraRng<'_> {
             let mut response = [0u32; HEADER_WORDS + CHUNK_WORDS];
             let len = self.mailbox.execute(
                 CM_RANDOM_GENERATE,
-                [chunk.len() as u32].into_iter(),
-                &mut response,
+                &[RequestPart::Words(&[chunk.len() as u32])],
+                &mut [ResponsePart::Words(&mut response)],
             )?;
             let [_checksum, _fips_status, data_len, data @ ..] = response;
             if data_len as usize != chunk.len() || len < HEADER_WORDS * 4 + chunk.len() {

@@ -15,6 +15,12 @@
 //! described in the Caliptra runtime README and defined in caliptra-sw
 //! `api/src/mailbox.rs`.
 //!
+//! A caller gives the body of a request as a list of [`RequestPart`]s and
+//! the buffers for a response as a list of [`ResponsePart`]s. The driver
+//! moves the words between those buffers and the mailbox registers, so it
+//! needs no buffer of its own. [`Mailbox::send`] and [`Mailbox::receive`]
+//! have no type parameters, so the firmware has one copy of each.
+//!
 //! A request that does not fit in the mailbox goes through the external
 //! mailbox command ([`Mailbox::execute_external`]): the request is in memory
 //! that Caliptra reads over AXI, and the mailbox carries its address.
@@ -81,6 +87,35 @@ pub enum MailboxError {
     UnknownStatus(u32),
     /// The checksum of the response is wrong.
     InvalidChecksum,
+}
+
+/// A part of the body of a request.
+#[derive(Debug, Copy, Clone)]
+pub enum RequestPart<'a> {
+    /// Words, sent in order.
+    Words(&'a [u32]),
+    /// Bytes, sent four to a word, with the first byte in the low bits of the
+    /// word. If the length is not a multiple of 4, the last word is padded
+    /// with zeros.
+    Bytes(&'a [u8]),
+    /// This number of zero words.
+    Zeros(usize),
+}
+
+/// A buffer for a part of a response.
+///
+/// The words of a response fill the buffers of a list in order. A response
+/// includes its checksum and FIPS status words, so they go to the first
+/// buffer.
+#[derive(Debug)]
+pub enum ResponsePart<'a> {
+    /// Takes one word of the response for each element.
+    Words(&'a mut [u32]),
+    /// Takes one word of the response for each four bytes, with the low bits
+    /// of the word in the first byte. If the length is not a multiple of 4,
+    /// the last bytes take one more word, and the bytes of that word that do
+    /// not fit are discarded.
+    Bytes(&'a mut [u8]),
 }
 
 /// An address on Caliptra's AXI bus.
@@ -216,23 +251,11 @@ impl Mailbox {
     pub fn execute(
         &self,
         cmd: u32,
-        body: impl Iterator<Item = u32> + Clone,
-        response: &mut [u32],
+        body: &[RequestPart<'_>],
+        response: &mut [ResponsePart<'_>],
     ) -> Result<usize, MailboxError> {
         self.send(cmd, body)?;
         self.receive(response)
-    }
-
-    /// Sends command `cmd` and waits for its response. See [`send`](Self::send)
-    /// and [`receive_with`](Self::receive_with).
-    pub fn execute_with(
-        &self,
-        cmd: u32,
-        body: impl Iterator<Item = u32> + Clone,
-        sink: impl FnMut(usize, u32),
-    ) -> Result<usize, MailboxError> {
-        self.send(cmd, body)?;
-        self.receive_with(sink)
     }
 
     /// Sends command `cmd`, whose request is in memory that Caliptra reads
@@ -253,8 +276,8 @@ impl Mailbox {
         let body = [cmd, size, address.lo(), address.hi()];
         self.execute(
             CommandId::EXTERNAL_MAILBOX_CMD.0,
-            body.into_iter(),
-            response,
+            &[RequestPart::Words(&body)],
+            &mut [ResponsePart::Words(response)],
         )
     }
 
@@ -294,12 +317,14 @@ impl Mailbox {
     pub fn start_mcu_activation(&self, image_size: u32) -> Result<(), MailboxError> {
         // The body of ActivateFirmwareReq: the number of image identifiers,
         // the identifiers, the size of the MCU image and the flags.
-        let ids = core::iter::once(ActivateFirmwareReq::MCU_IMAGE_ID).chain(core::iter::repeat_n(
-            0,
-            ActivateFirmwareReq::MAX_FW_ID_COUNT - 1,
-        ));
-        let body = core::iter::once(1).chain(ids).chain([image_size, 0]);
-        self.send(CommandId::ACTIVATE_FIRMWARE.0, body)
+        self.send(
+            CommandId::ACTIVATE_FIRMWARE.0,
+            &[
+                RequestPart::Words(&[1, ActivateFirmwareReq::MCU_IMAGE_ID]),
+                RequestPart::Zeros(ActivateFirmwareReq::MAX_FW_ID_COUNT - 1),
+                RequestPart::Words(&[image_size, 0]),
+            ],
+        )
     }
 
     /// Sends command `cmd` without waiting for its response.
@@ -315,18 +340,28 @@ impl Mailbox {
     /// unless that length is a multiple of 4.
     ///
     /// On success the mailbox stays locked until [`receive`](Self::receive)
-    /// or [`receive_with`](Self::receive_with) is called.
-    pub fn send(
-        &self,
-        cmd: u32,
-        body: impl Iterator<Item = u32> + Clone,
-    ) -> Result<(), MailboxError> {
+    /// is called.
+    pub fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError> {
         // The checksum is 0 minus the sum of the bytes of `cmd` and `body`.
         let mut sum = byte_sum(cmd);
         let mut words: usize = 1;
-        for word in body.clone() {
-            sum = sum.wrapping_add(byte_sum(word));
-            words = words.saturating_add(1);
+        for part in body {
+            let part_words = match *part {
+                RequestPart::Words(part) => {
+                    for &word in part {
+                        sum = sum.wrapping_add(byte_sum(word));
+                    }
+                    part.len()
+                }
+                RequestPart::Bytes(part) => {
+                    for &byte in part {
+                        sum = sum.wrapping_add(byte as u32);
+                    }
+                    part.len().div_ceil(4)
+                }
+                RequestPart::Zeros(count) => count,
+            };
+            words = words.saturating_add(part_words);
         }
         if words > MAILBOX_SIZE / 4 {
             return Err(MailboxError::RequestTooLarge);
@@ -343,8 +378,28 @@ impl Mailbox {
         self.mbox.mbox_cmd.set(cmd);
         self.mbox.mbox_dlen.set((words * 4) as u32);
         self.mbox.mbox_datain.set(0u32.wrapping_sub(sum));
-        for word in body {
-            self.mbox.mbox_datain.set(word);
+        for part in body {
+            match *part {
+                RequestPart::Words(part) => {
+                    for &word in part {
+                        self.mbox.mbox_datain.set(word);
+                    }
+                }
+                RequestPart::Bytes(part) => {
+                    for bytes in part.chunks(4) {
+                        let mut word = [0; 4];
+                        word.iter_mut()
+                            .zip(bytes)
+                            .for_each(|(dst, &src)| *dst = src);
+                        self.mbox.mbox_datain.set(u32::from_le_bytes(word));
+                    }
+                }
+                RequestPart::Zeros(count) => {
+                    for _ in 0..count {
+                        self.mbox.mbox_datain.set(0);
+                    }
+                }
+            }
         }
         self.mbox.mbox_execute.write(MboxExecute::Execute::SET);
         Ok(())
@@ -353,34 +408,19 @@ impl Mailbox {
     /// Waits for the response to the command that was sent, then releases the
     /// mailbox.
     ///
-    /// The response, including its checksum and FIPS status words, is stored
-    /// in `response`. Words that do not fit are discarded.
+    /// The words of the response, including its checksum and FIPS status
+    /// words, are stored in the buffers of `response`, in order. Words that
+    /// do not fit are discarded. A buffer that the response does not reach
+    /// is left as it is.
+    ///
+    /// The buffers are filled before the checksum is checked, so they are
+    /// also filled for a response that fails with
+    /// [`MailboxError::InvalidChecksum`].
     ///
     /// Returns the length of the response in bytes, which can be more than
     /// `response` holds.
-    pub fn receive(&self, response: &mut [u32]) -> Result<usize, MailboxError> {
-        self.receive_with(|index, word| {
-            if let Some(slot) = response.get_mut(index) {
-                *slot = word;
-            }
-        })
-    }
-
-    /// Waits for the response to the command that was sent, then releases the
-    /// mailbox.
-    ///
-    /// Calls `sink` with the index and the value of each word of the
-    /// response, in order. The words include the checksum and FIPS status
-    /// words. A caller can use `sink` to store a long response in more than
-    /// one buffer.
-    ///
-    /// `sink` receives each word before the checksum is checked, including
-    /// the words of a response that fails with
-    /// [`MailboxError::InvalidChecksum`].
-    ///
-    /// Returns the length of the response in bytes.
-    pub fn receive_with(&self, sink: impl FnMut(usize, u32)) -> Result<usize, MailboxError> {
-        let result = self.read_response(sink);
+    pub fn receive(&self, response: &mut [ResponsePart<'_>]) -> Result<usize, MailboxError> {
+        let result = self.read_response(response);
         // Clearing the execute register ends the command and releases the
         // lock. This is also done after an error so that the next command can
         // take the lock.
@@ -389,7 +429,7 @@ impl Mailbox {
     }
 
     /// Waits for Caliptra to finish the command, then reads the response.
-    fn read_response(&self, mut sink: impl FnMut(usize, u32)) -> Result<usize, MailboxError> {
+    fn read_response(&self, response: &mut [ResponsePart<'_>]) -> Result<usize, MailboxError> {
         use MboxStatus::Status::Value;
         match self.wait()? {
             Some(Value::DataReady) => {}
@@ -409,7 +449,15 @@ impl Mailbox {
         let len = self.mbox.mbox_dlen.get() as usize;
         let mut checksum = 0;
         let mut sum: u32 = 0;
-        for i in 0..len.div_ceil(4) {
+        let mut index = 0;
+        // Reads the next word of the response, or returns `None` after its
+        // last word.
+        let mut next = || {
+            let i = index;
+            if i >= len.div_ceil(4) {
+                return None;
+            }
+            index += 1;
             let mut word = self.mbox.mbox_dataout.get();
             if i == 0 {
                 checksum = word;
@@ -421,8 +469,30 @@ impl Mailbox {
                 word = u32::from_le_bytes(bytes);
                 sum = sum.wrapping_add(byte_sum(word));
             }
-            sink(i, word);
+            Some(word)
+        };
+        // Each loop reads a word only when it has a place for it, so every
+        // word that fits is stored.
+        for part in response {
+            match part {
+                ResponsePart::Words(part) => {
+                    for (slot, word) in part.iter_mut().zip(core::iter::from_fn(&mut next)) {
+                        *slot = word;
+                    }
+                }
+                ResponsePart::Bytes(part) => {
+                    for (bytes, word) in part.chunks_mut(4).zip(core::iter::from_fn(&mut next)) {
+                        bytes
+                            .iter_mut()
+                            .zip(word.to_le_bytes())
+                            .for_each(|(dst, src)| *dst = src);
+                    }
+                }
+            }
         }
+        // The words that did not fit are read too, because the checksum
+        // covers them.
+        while next().is_some() {}
         if checksum != 0u32.wrapping_sub(sum) {
             return Err(MailboxError::InvalidChecksum);
         }

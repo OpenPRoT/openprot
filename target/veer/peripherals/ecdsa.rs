@@ -46,7 +46,7 @@ use openprot_hal_blocking::ecdsa::{
     EcdsaVerify, Error, ErrorKind, ErrorType, P384PublicKey, P384Signature, PublicKey, Signature,
     P384,
 };
-use veer_mailbox::{Mailbox, MailboxError};
+use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const ECDSA384_SIGNATURE_VERIFY: u32 = CommandId::ECDSA384_SIGNATURE_VERIFY.0;
 
@@ -135,13 +135,17 @@ impl EcdsaVerify<P384> for CaliptraEcdsa<'_> {
         let mut s = [0; 48];
         signature.coordinates(&mut r, &mut s);
         let key_and_signature: [u32; KEY_AND_SIGNATURE_WORDS] = zerocopy::transmute!([x, y, r, s]);
-        let request = key_and_signature.into_iter().chain(digest.value);
+        let request = [
+            RequestPart::Words(&key_and_signature),
+            RequestPart::Words(&digest.value),
+        ];
 
         let mut response = [0u32; RESPONSE_WORDS];
-        match self
-            .mailbox
-            .execute(ECDSA384_SIGNATURE_VERIFY, request, &mut response)
-        {
+        match self.mailbox.execute(
+            ECDSA384_SIGNATURE_VERIFY,
+            &request,
+            &mut [ResponsePart::Words(&mut response)],
+        ) {
             Ok(len) if len >= size_of::<MailboxRespHeader>() => Ok(()),
             Ok(_) => Err(CaliptraEcdsaError::InvalidResponse),
             Err(MailboxError::CommandFailed(VERIFY_FAILED | SCALAR_RANGE_CHECK_FAILED)) => {
