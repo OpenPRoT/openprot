@@ -279,6 +279,37 @@ impl scoped::DigestCtrlReset for CaliptraSha<'_> {
     }
 }
 
+/// The context of a SHA-384 computation. It holds no borrow of the driver,
+/// because Caliptra keeps no state between commands, so it can be cloned
+/// and kept for as long as needed.
+#[derive(Clone)]
+pub struct Sha384State(State);
+
+impl CaliptraSha<'_> {
+    /// Starts a SHA-384 computation with no message bytes.
+    pub fn sha384_begin(&mut self) -> Result<Sha384State, CaliptraShaError> {
+        self.start(CmHashAlgorithm::Sha384 as u32).map(Sha384State)
+    }
+
+    /// Appends `data` to the message of `state`.
+    pub fn sha384_update(
+        &mut self,
+        state: &mut Sha384State,
+        data: &[u8],
+    ) -> Result<(), CaliptraShaError> {
+        self.update(&mut state.0, data)
+    }
+
+    /// Returns the SHA-384 digest of the message of `state`. `state` stays
+    /// valid, so more bytes can be appended afterwards.
+    pub fn sha384_finish(&mut self, state: &Sha384State) -> Result<[u8; 48], CaliptraShaError> {
+        let digest: Digest<12> = self.finish(&state.0)?;
+        let mut out = [0u8; 48];
+        out.copy_from_slice(digest.as_bytes());
+        Ok(out)
+    }
+}
+
 /// A SHA-2 computation with an `N`-word digest that borrows the driver.
 pub struct Sha2Op<'a, 'm, const N: usize> {
     sha: &'a mut CaliptraSha<'m>,

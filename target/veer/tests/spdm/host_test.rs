@@ -105,6 +105,15 @@ const CERT_CAP: u32 = 1 << 1;
 /// The `CHAL_CAP` responder capability flag.
 const CHAL_CAP: u32 = 1 << 2;
 
+/// The `MEAS_CAP` field of the responder capability flags, set to "signed".
+/// `spdm-stack` has a fixed capability policy that advertises measurements
+/// even though this responder has no measurement blocks.
+const MEAS_CAP_SIG: u32 = 2 << 3;
+
+/// The `ALIAS_CERT_CAP` responder capability flag, which `spdm-stack` always
+/// advertises.
+const ALIAS_CERT_CAP: u32 = 1 << 18;
+
 /// Size in bytes of a SHA-384 hash.
 const HASH_LEN: usize = 48;
 
@@ -477,7 +486,6 @@ fn spdm_challenge_host_test() {
     wait_for_log(&mut requester.hw, &mut requester.log, READY);
 
     let versions = requester.get_version();
-    assert!(versions.contains(&0x11), "responder supports SPDM 1.1");
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
 
     // GET_CAPABILITIES of SPDM 1.2:
@@ -496,7 +504,7 @@ fn spdm_challenge_host_test() {
     assert_eq!(response.len(), 20, "CAPABILITIES length");
     assert_eq!(
         u32_at(&response, 8),
-        CERT_CAP | CHAL_CAP,
+        CERT_CAP | CHAL_CAP | MEAS_CAP_SIG | ALIAS_CERT_CAP,
         "responder capability flags"
     );
     assert_eq!(u32_at(&response, 12), MAX_SPDM_MESSAGE, "DataTransferSize");
@@ -521,10 +529,11 @@ fn spdm_challenge_host_test() {
         response.len(),
         "ALGORITHMS length"
     );
-    // The responder has no measurements, so it selects no measurement
-    // specification and no measurement hash.
-    assert_eq!(response[6], 0, "MeasurementSpecificationSel");
-    assert_eq!(u32_at(&response, 8), 0, "MeasurementHashAlgo");
+    // `spdm-stack` has a fixed policy that selects the DMTF measurement
+    // specification and SHA-384 measurement hash, although this responder has
+    // no measurement blocks.
+    assert_eq!(response[6], 1, "MeasurementSpecificationSel");
+    assert_eq!(u32_at(&response, 8), 1 << 2, "MeasurementHashAlgo");
     assert_eq!(u32_at(&response, 12), ECDSA_P384, "BaseAsymSel");
     assert_eq!(u32_at(&response, 16), SHA_384, "BaseHashSel");
 

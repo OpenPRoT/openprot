@@ -3,6 +3,6 @@
 
 //! Round count shared by both images: the requester stops after this many full
 //! VCA + auth rounds and the responder stops after replying to the same number
-//! of CHALLENGEs, so both boards reach `TEST_RESULT:PASS`.
+//! of GET_MEASUREMENTS, so both boards reach `TEST_RESULT:PASS`.
 
 pub const MAX_ROUNDS: u32 = 10;

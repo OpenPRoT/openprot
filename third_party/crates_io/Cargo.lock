@@ -1487,9 +1487,9 @@ dependencies = [
  "sha2 0.10.9",
  "sha3",
  "smlang",
+ "spdm-codec",
  "spdm-crypto",
  "spdm-errors",
- "spdm-lib",
  "spdm-stack",
  "spdm-traits",
  "subtle",
@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "spdm-codec"
 version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 dependencies = [
  "bitfield-struct 0.13.0",
  "spdm-errors",
@@ -1741,7 +1741,7 @@ dependencies = [
 [[package]]
 name = "spdm-crypto"
 version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 dependencies = [
  "spdm-errors",
 ]
@@ -1749,34 +1749,27 @@ dependencies = [
 [[package]]
 name = "spdm-errors"
 version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
-
-[[package]]
-name = "spdm-lib"
-version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
-dependencies = [
- "bitfield 0.14.0",
- "zerocopy",
-]
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 
 [[package]]
 name = "spdm-stack"
 version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 dependencies = [
  "bitfield-struct 0.13.0",
  "spdm-codec",
  "spdm-crypto",
  "spdm-errors",
  "spdm-traits",
+ "subtle",
  "zerocopy",
+ "zeroize",
 ]
 
 [[package]]
 name = "spdm-traits"
 version = "0.1.0"
-source = "git+https://github.com/wmaroneAMD/spdm-lib.git?branch=spdm-upgrade#dbf7eabe73982f34b70cbe03595cabc659d64c7d"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 dependencies = [
  "spdm-crypto",
  "spdm-errors",

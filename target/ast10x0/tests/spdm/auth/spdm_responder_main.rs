@@ -4,7 +4,7 @@
 //! SPDM auth stress test — responder side.
 //!
 //! Continuously processes incoming SPDM messages from the peer requester,
-//! handling VCA followed by the auth sequence (DIGESTS, CERTIFICATE, CHALLENGE_AUTH).
+//! handling VCA followed by the auth sequence (DIGESTS, CERTIFICATE, CHALLENGE_AUTH, MEASUREMENTS).
 
 #![no_main]
 #![no_std]
@@ -19,7 +19,7 @@ use openprot_mctp_client_ipc::IpcMctpClient;
 use openprot_spdm_transport_mctp::pal::MctpPalTransport;
 use pw_status::Error;
 use spdm_stack::SpdmStack;
-use userspace::time::{Clock, Duration, SystemClock, sleep_until};
+use userspace::time::{sleep_until, Clock, Duration, SystemClock};
 use userspace::{entry, syscall};
 
 #[entry]
