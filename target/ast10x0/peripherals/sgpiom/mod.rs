@@ -4,13 +4,20 @@
 //! AST10x0 Serial GPIO Matrix (SGPIOM) peripheral driver.
 
 mod controller;
+mod device;
 mod hal_impl;
-mod registers;
 mod types;
 
 pub use controller::SgpiomController;
+pub use device::{Sgpiom, SgpiomBankState, SgpiomBlock};
 pub use hal_impl::{SgpiomBankPort, SgpiomMask};
-pub use registers::{Sgpiom, SgpiomBankState};
+/// The SGPIOM register block type, for code that names it, such as a userspace server that
+/// wraps the block it was granted in an [`Mmio`](crate::mmio::Mmio).
+pub type SgpiomRegisterBlock = ast1060_pac::sgpiom::RegisterBlock;
+
+/// The SGPIOM register block's base address.
+pub const SGPIOM_BASE: usize = <ast1060_pac::Sgpiom as crate::scu::pins::PeriphAddr>::ADDR;
+
 pub use types::{
     Bank, BankDevice, Direction, Error, InitialLevel, InterruptMode, InterruptTrigger,
     SgpiomPinConfig,
