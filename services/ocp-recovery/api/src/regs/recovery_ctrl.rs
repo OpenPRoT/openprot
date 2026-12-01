@@ -2,6 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! [`RecoveryCtrl`] and the types of its fields.
+//!
+//! The register on the wire, with the struct field that holds each part.
+//! The `offset_of!` asserts below [`RecoveryCtrl`] check the byte numbers.
+//!
+//! ```text
+//! RECOVERY_CTRL (RecoveryCtrl)
+//!          +----------------------+
+//! byte 0   | cms                  |  ComponentMemorySpace
+//!          +----------------------+
+//! byte 1   | image_selection      |  ImageSelection
+//!          +----------------------+
+//! byte 2   | activation           |  RecoveryImageActivation, the device
+//!          |                      |  clears the field after activation
+//!          +----------------------+
+//! ```
 
 use core::mem::offset_of;
 
@@ -10,6 +25,10 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 use super::{decode_field, sized_write, struct_matches_command_table};
 use crate::command::{Access, RecoveryCommand};
 use crate::error::WireError;
+
+// ============================================================================
+// Field types of RECOVERY_CTRL
+// ============================================================================
 
 /// The component memory space (CMS) index, which the CMS field of
 /// `RECOVERY_CTRL`, `INDIRECT_CTRL` and `INDIRECT_FIFO_CTRL` holds. `Default`
@@ -64,6 +83,10 @@ pub enum RecoveryImageActivation {
     Activate = 0xf,
 }
 
+// ============================================================================
+// RECOVERY_CTRL
+// ============================================================================
+
 /// `RECOVERY_CTRL`, in which the Recovery Agent selects an image and requests
 /// its activation.
 #[repr(C)]
@@ -105,7 +128,7 @@ impl RecoveryCtrl {
         sized_write(RecoveryCommand::RecoveryCtrl, bytes)
     }
 
-    /// Takes a write from the Recovery Agent.
+    /// Stores a write from the Recovery Agent.
     ///
     /// The activation byte accepts only the [`RecoveryImageActivation`]
     /// values. If the device cleared only the bits the Recovery Agent writes,
@@ -159,18 +182,26 @@ const _: () = assert!(matches!(
     Access::ReadWrite
 ));
 
+// The byte numbers of section 9.2 are the truth for the field order.
+const _: () = {
+    assert!(offset_of!(RecoveryCtrl, image_selection) == 1);
+    assert!(offset_of!(RecoveryCtrl, activation) == 2);
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::regs::{assert_write_refused, ProtocolError};
 
-    /// 1 bit of [`RecoveryImageActivation::Activate`], which the spec does not
-    /// define for the activation byte. See [`RecoveryCtrl::apply_agent_write`]
-    /// for why the device refuses the write.
-    const UNDEFINED_ACTIVATION: u8 = 0x1;
+    /// The lowest bit of [`RecoveryImageActivation::Activate`], which the
+    /// spec does not define for the activation byte. See
+    /// [`RecoveryCtrl::apply_agent_write`] for why the device refuses the
+    /// write.
+    const UNDEFINED_ACTIVATION: u8 = RecoveryImageActivation::Activate as u8 & 1;
 
-    /// A value the spec marks "reserved" for the image selection byte.
-    const RESERVED_IMAGE_SELECTION: u8 = 0x3;
+    /// The value above [`ImageSelection::FromDevice`], which the spec marks
+    /// "reserved" for the image selection byte.
+    const RESERVED_IMAGE_SELECTION: u8 = ImageSelection::FromDevice as u8 + 1;
 
     /// An index other than the default, so a test can tell a stored CMS byte
     /// from the default.

@@ -3,6 +3,29 @@
 
 //! `DEVICE_STATUS`, the device state, the protocol error and the recovery
 //! reason code.
+//!
+//! The register on the wire, with the struct field that holds each part.
+//! Multi-byte fields are little endian. The `offset_of!` asserts below
+//! [`DeviceStatus`] check the byte numbers.
+//!
+//! ```text
+//! DEVICE_STATUS (DeviceStatus)
+//!          +-------------------------+
+//! byte 0   | state                   |  DeviceState
+//!          +-------------------------+
+//! byte 1   | protocol_error          |  ProtocolError, cleared on read
+//!          +-------------------------+
+//! 2 to 3   | reason_code             |  ReasonCode: a RecoveryReason or
+//!          |                         |  a vendor code
+//!          +-------------------------+
+//! 4 to 5   | heartbeat               |  Heartbeat
+//!          +-------------------------+
+//! byte 6   | vendor_status_len       |  length of the vendor status
+//!          +-------------------------+
+//! byte 7   | (not in DeviceStatus)   |  vendor status:
+//! onward   |                         |  vendor_status_len bytes
+//!          +-------------------------+
+//! ```
 
 use core::mem::offset_of;
 
@@ -12,7 +35,11 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 use super::{decode_byte, struct_matches_command_table, ProtocolError};
 use crate::command::RecoveryCommand;
 
-/// The device states of `DEVICE_STATUS` byte 0.
+// ============================================================================
+// Field types of DEVICE_STATUS
+// ============================================================================
+
+/// The device states of the `DEVICE_STATUS` state field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(u8)]
 pub enum DeviceState {
@@ -57,15 +84,16 @@ impl DeviceState {
     }
 }
 
-/// The recovery reason codes of `DEVICE_STATUS` bytes 2 and 3.
+/// The recovery reason codes of the `DEVICE_STATUS` reason code field.
 ///
 /// The names spell out the abbreviations of Table 3 (Recovery Reason Codes),
-/// which each variant doc gives in parentheses. Vendor codes 0x80 to 0xff
-/// are legal and `RecoveryReason` does not name them, see
-/// [`ReasonCode::vendor`].
+/// which each variant doc gives in parentheses. Vendor codes from
+/// [`ReasonCode::VENDOR_FIRST`] to `u8::MAX` are legal and `RecoveryReason`
+/// does not name them, see [`ReasonCode::vendor`].
 ///
-/// Every code `RecoveryReason` names fits in byte 2, and byte 3 is 0, so
-/// `RecoveryReason` is 1 byte and has no byte order.
+/// Every code `RecoveryReason` names fits in the low byte of the reason code
+/// field, and the high byte is 0, so `RecoveryReason` is 1 byte and has no
+/// byte order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, Immutable, KnownLayout)]
 #[repr(u8)]
 pub enum RecoveryReason {
@@ -111,7 +139,7 @@ pub enum RecoveryReason {
     FlashlessStreamingBoot = 0x12,
 }
 
-/// `DEVICE_STATUS` bytes 2 and 3, the recovery reason code.
+/// The reason code field of `DEVICE_STATUS`, the recovery reason code.
 ///
 /// [`ReasonCode::spec`] and [`ReasonCode::vendor`] build only the codes
 /// [`RecoveryReason`] names and vendor codes. A code parsed from a device can
@@ -127,15 +155,16 @@ pub struct ReasonCode(U16);
 pub enum DecodedReason {
     /// A code [`RecoveryReason`] names.
     Spec(RecoveryReason),
-    /// A vendor code, 0x80 to 0xff.
+    /// A vendor code, from [`ReasonCode::VENDOR_FIRST`] to `u8::MAX`.
     Vendor(u8),
-    /// A code Table 3 marks "Reserved" and gives no meaning: 0x13 to 0x7f
-    /// and every code above 0xff.
+    /// A code Table 3 marks "Reserved" and gives no meaning: a code between
+    /// [`RecoveryReason::FlashlessStreamingBoot`] and
+    /// [`ReasonCode::VENDOR_FIRST`], or a code above `u8::MAX`.
     Reserved(u16),
 }
 
 impl ReasonCode {
-    /// The first vendor code of Table 3. The vendor codes run to 0xff.
+    /// The first vendor code of Table 3. The vendor codes run to `u8::MAX`.
     pub const VENDOR_FIRST: u8 = 0x80;
 
     /// Code 0, which a state without a reason code reports.
@@ -155,8 +184,8 @@ impl ReasonCode {
         Some(Self(U16::new(code as u16)))
     }
 
-    /// A device can write any 16-bit value to bytes 2 and 3, so `decode`
-    /// returns `Reserved` for a code Table 3 marks "Reserved".
+    /// A device can write any 16-bit value to the reason code field, so
+    /// `decode` returns `Reserved` for a code Table 3 marks "Reserved".
     pub fn decode(self) -> DecodedReason {
         let raw = self.0.get();
         let Ok(code) = u8::try_from(raw) else {
@@ -172,11 +201,11 @@ impl ReasonCode {
     }
 }
 
-/// The heartbeat counter of `DEVICE_STATUS` bytes 4 and 5.
+/// The heartbeat field of `DEVICE_STATUS`, a counter.
 ///
-/// Section 9.2 gives the heartbeat a range of 0 to 4095, and
-/// [`Heartbeat::next`] wraps from 4095 to 0. A Recovery Agent can still parse
-/// a larger value from a device that breaks the range.
+/// Section 9.2 gives the heartbeat a range of 0 to [`Heartbeat::MAX`], and
+/// [`Heartbeat::next`] wraps from `Heartbeat::MAX` to 0. A Recovery Agent can
+/// still parse a larger value from a device that breaks the range.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Heartbeat(U16);
@@ -203,8 +232,9 @@ impl Heartbeat {
 }
 
 /// A [`DeviceState`] the device reports, with the reason code for the states
-/// that section 9.2 and Table 2 (Recovery Reason Code Population) give
-/// one: 0x3, 0x4 and 0xe.
+/// that section 9.2 and Table 2 (Recovery Reason Code Population) give a
+/// reason code: [`ReportedState::RecoveryModeReady`],
+/// [`ReportedState::RecoveryPending`] and [`ReportedState::BootFailure`].
 ///
 /// The other states hold no reason code, so a caller cannot pair a reason
 /// code with `Healthy`. [`DeviceStatus::set_state`] writes
@@ -227,7 +257,8 @@ pub enum ReportedState {
 }
 
 impl ReportedState {
-    /// The state as byte 0 holds it.
+    /// The [`DeviceState`] that [`DeviceStatus::set_state`] writes into the
+    /// state field, without the reason code.
     pub const fn state(self) -> DeviceState {
         use DeviceState as D;
         match self {
@@ -256,10 +287,46 @@ impl ReportedState {
     }
 }
 
-/// `DEVICE_STATUS` bytes 0 to 6, before the vendor status.
+// The asserts pin the Table 2 states that carry a reason code, and the
+// `interface_active` result for StatusPending and Healthy.
+const _: () = {
+    let code = ReasonCode::NO_FAILURE;
+    assert!(ReportedState::RecoveryModeReady(code).state() as u8 == 0x3);
+    assert!(ReportedState::RecoveryPending(code).state() as u8 == 0x4);
+    assert!(ReportedState::BootFailure(code).state() as u8 == 0xe);
+    assert!(!DeviceState::StatusPending.interface_active());
+    assert!(DeviceState::Healthy.interface_active());
+};
+
+// Section 9.2 gives the heartbeat a range of 0 to 4095.
+const _: () = {
+    let max = Heartbeat::MAX.get();
+    assert!(max == 4095);
+    assert!(Heartbeat(U16::new(max - 1)).next().get() == max);
+    assert!(Heartbeat(U16::new(max)).next().get() == 0);
+    // A value above `Heartbeat::MAX` can only come from a device that breaks
+    // the range. `next` returns 0 for such a counter value, so 1 tick brings
+    // the counter back into range.
+    assert!(Heartbeat(U16::new(max + 1)).next().get() == 0);
+};
+
+// Table 3 starts the vendor codes at 0x80.
+const _: () = {
+    let first = ReasonCode::VENDOR_FIRST;
+    assert!(first == 0x80);
+    assert!(ReasonCode::vendor(first - 1).is_none());
+    assert!(ReasonCode::vendor(first).is_some());
+    assert!(ReasonCode::vendor(u8::MAX).is_some());
+};
+
+// ============================================================================
+// DEVICE_STATUS
+// ============================================================================
+
+/// The fixed fields of `DEVICE_STATUS`, before the vendor status.
 ///
-/// Byte 1 holds the protocol error, which
-/// [`DeviceStatus::take_protocol_error`] reads and clears.
+/// [`DeviceStatus::take_protocol_error`] reads and clears the protocol error
+/// field.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct DeviceStatus {
@@ -272,13 +339,13 @@ pub struct DeviceStatus {
 
 /// Field reads that the device and the Recovery Agent both use.
 impl DeviceStatus {
-    /// Encoded size in bytes. The vendor status follows, with the length
-    /// byte 6 gives.
+    /// Encoded size in bytes. The vendor status follows, with the length the
+    /// vendor status length field gives.
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// The state, with its reason code for a state that carries one. A
     /// caller classifies the code with [`ReasonCode::decode`]. For a state
-    /// without a reason code, `reported` ignores bytes 2 and 3.
+    /// without a reason code, `reported` ignores the reason code field.
     pub fn reported(&self) -> ReportedState {
         use DeviceState as D;
         use ReportedState as R;
@@ -332,12 +399,13 @@ impl DeviceStatus {
     }
 
     /// Reads the protocol error and clears it, the clear-on-read the spec
-    /// defines for byte 1.
+    /// defines for the protocol error field.
     pub fn take_protocol_error(&mut self) -> ProtocolError {
         core::mem::take(&mut self.protocol_error)
     }
 
-    /// Increments the heartbeat counter, which wraps from 4095 to 0.
+    /// Increments the heartbeat counter, which wraps from [`Heartbeat::MAX`]
+    /// to 0.
     pub fn tick_heartbeat(&mut self) {
         self.heartbeat = self.heartbeat.next();
     }
@@ -355,37 +423,48 @@ const _: () = {
     assert!(offset_of!(DeviceStatus, vendor_status_len) == 6);
 };
 
-// The asserts pin the Table 2 states that carry a reason code, and the
-// `interface_active` result for StatusPending and Healthy.
-const _: () = {
-    let code = ReasonCode::NO_FAILURE;
-    assert!(ReportedState::RecoveryModeReady(code).state() as u8 == 0x3);
-    assert!(ReportedState::RecoveryPending(code).state() as u8 == 0x4);
-    assert!(ReportedState::BootFailure(code).state() as u8 == 0xe);
-    assert!(!DeviceState::StatusPending.interface_active());
-    assert!(DeviceState::Healthy.interface_active());
-};
-
-// Section 9.2 gives the heartbeat a range of 0 to 4095.
-const _: () = {
-    assert!(Heartbeat(U16::new(4094)).next().get() == 4095);
-    assert!(Heartbeat(U16::new(4095)).next().get() == 0);
-    // A value above 4095 can only come from a device that breaks the range.
-    // `next` returns 0 for it, so 1 tick brings the counter back into range.
-    assert!(Heartbeat(U16::new(4096)).next().get() == 0);
-};
-
-// Table 3 starts the vendor codes at 0x80.
-const _: () = {
-    assert!(ReasonCode::VENDOR_FIRST == 0x80);
-    assert!(ReasonCode::vendor(0x7f).is_none());
-    assert!(ReasonCode::vendor(0x80).is_some());
-    assert!(ReasonCode::vendor(0xff).is_some());
-};
-
 #[cfg(test)]
 mod tests {
+    use core::mem::size_of;
+
     use super::*;
+
+    /// The last code Table 3 defines, stated again from Table 3 to pin the
+    /// number of [`RecoveryReason::FlashlessStreamingBoot`].
+    const LAST_TABLE_3_CODE: u16 = 0x12;
+
+    /// The code of [`RecoveryReason::MainFirmwareAuthFailure`], stated again
+    /// from Table 3 to pin the number.
+    const MAIN_FIRMWARE_AUTH_FAILURE: u16 = 0x0c;
+
+    /// The value above [`DeviceState::RunningRecoveryImage`], which section
+    /// 9.2 marks "Reserved" and gives no meaning.
+    const RESERVED_STATE: u8 = DeviceState::RunningRecoveryImage as u8 + 1;
+
+    /// A vendor code other than [`ReasonCode::VENDOR_FIRST`] and `u8::MAX`.
+    const VENDOR_CODE: u8 = 0xa5;
+
+    /// The lowest reason code above `u8::MAX`, which Table 3 marks
+    /// "Reserved". `HIGH_BYTE_REASON` sets only the high byte of the reason
+    /// code field.
+    const HIGH_BYTE_REASON: u16 = u8::MAX as u16 + 1;
+
+    /// A heartbeat count whose 2 bytes differ, so a swapped byte order shows.
+    const TICKS: u16 = 0x102;
+
+    fn reason_bytes(status: &DeviceStatus) -> &[u8] {
+        &status.as_bytes()[offset_of!(DeviceStatus, reason_code)..][..size_of::<ReasonCode>()]
+    }
+
+    /// Builds the bytes by hand, so a test of [`DeviceStatus::reported`] does
+    /// not depend on [`DeviceStatus::set_state`].
+    fn status_bytes(state: u8, raw: u16) -> [u8; DeviceStatus::SIZE] {
+        let mut bytes = [0u8; DeviceStatus::SIZE];
+        bytes[offset_of!(DeviceStatus, state)] = state;
+        bytes[offset_of!(DeviceStatus, reason_code)..][..size_of::<ReasonCode>()]
+            .copy_from_slice(&raw.to_le_bytes());
+        bytes
+    }
 
     #[test]
     fn reading_the_protocol_error_clears_it() {
@@ -396,26 +475,34 @@ mod tests {
             ProtocolError::LengthWriteError
         );
         assert_eq!(status.take_protocol_error(), ProtocolError::NoError);
-        assert_eq!(status.as_bytes()[1], 0x0);
+        assert_eq!(
+            status.as_bytes()[offset_of!(DeviceStatus, protocol_error)],
+            ProtocolError::NoError as u8
+        );
     }
 
     #[test]
     fn a_state_that_carries_no_reason_code_reports_zero() {
         let mut status = DeviceStatus::pending();
-        let code = ReasonCode::spec(RecoveryReason::MainFirmwareAuthFailure);
+        let reason = RecoveryReason::MainFirmwareAuthFailure;
+        let code = ReasonCode::spec(reason);
         status.set_state(ReportedState::BootFailure(code));
         assert_eq!(status.reported(), ReportedState::BootFailure(code));
-        assert_eq!(status.as_bytes()[2..4], [0x0c, 0x00]);
+        assert_eq!(reason as u16, MAIN_FIRMWARE_AUTH_FAILURE);
+        assert_eq!(
+            reason_bytes(&status),
+            MAIN_FIRMWARE_AUTH_FAILURE.to_le_bytes()
+        );
 
         // Healthy carries no reason code, so set_state writes 0.
         status.set_state(ReportedState::Healthy);
-        assert_eq!(status.as_bytes()[2..4], [0x00, 0x00]);
+        assert_eq!(reason_bytes(&status), [0u8; size_of::<ReasonCode>()]);
     }
 
     #[test]
     fn set_state_and_reported_agree_on_every_state() {
-        let code = ReasonCode::vendor(0x80).unwrap();
-        // Section 9.2: each state and its byte 0 value.
+        let code = ReasonCode::vendor(ReasonCode::VENDOR_FIRST).unwrap();
+        // Section 9.2: each state and the value of its state field.
         let cases = [
             (ReportedState::StatusPending, 0x0),
             (ReportedState::Healthy, 0x1),
@@ -426,43 +513,45 @@ mod tests {
             (ReportedState::BootFailure(code), 0xe),
             (ReportedState::FatalError, 0xf),
         ];
-        for (reported, byte) in cases {
+        for (reported, value) in cases {
             let mut status = DeviceStatus::pending();
             status.set_state(reported);
-            assert_eq!(status.as_bytes()[0], byte);
+            assert_eq!(status.as_bytes()[offset_of!(DeviceStatus, state)], value);
             assert_eq!(status.reported(), reported);
         }
     }
 
     #[test]
     fn reported_returns_no_reason_code_for_a_state_that_carries_none() {
-        let mut bytes = [0u8; DeviceStatus::SIZE];
-        bytes[0] = DeviceState::Healthy as u8;
-        // Reason code 0x5 (KeyManifestMissing), which Healthy does not carry.
-        bytes[2] = 0x05;
+        // A reason code that Healthy does not carry.
+        let bytes = status_bytes(
+            DeviceState::Healthy as u8,
+            RecoveryReason::KeyManifestMissing as u16,
+        );
         let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
         assert_eq!(status.reported(), ReportedState::Healthy);
     }
 
     #[test]
     fn tick_heartbeat_stores_the_counter_low_byte_first() {
-        // 0x102 ticks give a counter whose 2 bytes differ, so a swap shows.
-        const TICKS: u16 = 0x102;
         let mut status = DeviceStatus::pending();
         for _ in 0..TICKS {
             status.tick_heartbeat();
         }
         assert_eq!(status.heartbeat().get(), TICKS);
-        assert_eq!(status.as_bytes()[4..6], [0x02, 0x01]);
+        assert_eq!(
+            status.as_bytes()[offset_of!(DeviceStatus, heartbeat)..][..size_of::<Heartbeat>()],
+            TICKS.to_le_bytes()
+        );
     }
 
     #[test]
     fn only_the_spec_protocol_errors_parse() {
-        // Section 9.2: the protocol errors of byte 1.
+        // Section 9.2: the values of the protocol error field.
         const PROTOCOL_ERRORS: [u8; 6] = [0x0, 0x1, 0x2, 0x3, 0x4, 0xff];
         for value in 0..=u8::MAX {
             let mut bytes = [0u8; DeviceStatus::SIZE];
-            bytes[1] = value;
+            bytes[offset_of!(DeviceStatus, protocol_error)] = value;
             assert_eq!(
                 DeviceStatus::try_read_from_bytes(&bytes).is_ok(),
                 PROTOCOL_ERRORS.contains(&value),
@@ -473,40 +562,32 @@ mod tests {
 
     #[test]
     fn a_reserved_device_state_does_not_parse() {
-        let mut bytes = [0u8; DeviceStatus::SIZE];
-        // Device state 0x6, which section 9.2 marks "Reserved" and gives no
-        // meaning.
-        bytes[0] = 0x6;
+        let bytes = status_bytes(RESERVED_STATE, 0);
         assert!(DeviceStatus::try_read_from_bytes(&bytes).is_err());
     }
 
     #[test]
     fn set_state_stores_a_vendor_reason_code_low_byte_first() {
         let mut status = DeviceStatus::pending();
-        let code = ReasonCode::vendor(0xa5).unwrap();
+        let code = ReasonCode::vendor(VENDOR_CODE).unwrap();
         status.set_state(ReportedState::BootFailure(code));
-        assert_eq!(status.as_bytes()[2..4], [0xa5, 0x00]);
+        assert_eq!(reason_bytes(&status), u16::from(VENDOR_CODE).to_le_bytes());
         assert_eq!(status.reported(), ReportedState::BootFailure(code));
-        assert_eq!(code.decode(), DecodedReason::Vendor(0xa5));
+        assert_eq!(code.decode(), DecodedReason::Vendor(VENDOR_CODE));
     }
 
     #[test]
     fn a_reserved_reason_code_parses() {
-        let mut bytes = [0u8; DeviceStatus::SIZE];
-        bytes[0] = DeviceState::BootFailure as u8;
-        // Reason code 0x0100, which Table 3 marks "Reserved" and gives no
-        // meaning.
-        bytes[3] = 0x01;
+        let bytes = status_bytes(DeviceState::BootFailure as u8, HIGH_BYTE_REASON);
         let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
         assert_eq!(
             status.reported(),
-            ReportedState::BootFailure(ReasonCode(U16::new(0x100)))
+            ReportedState::BootFailure(ReasonCode(U16::new(HIGH_BYTE_REASON)))
         );
     }
 
     #[test]
     fn every_table_3_code_decodes_to_the_variant_with_that_number() {
-        const LAST_TABLE_3_CODE: u16 = 0x12;
         for raw in 0..=LAST_TABLE_3_CODE {
             let decoded = ReasonCode(U16::new(raw)).decode();
             assert!(
@@ -519,14 +600,28 @@ mod tests {
     #[test]
     fn reason_code_decodes_the_table_3_boundaries() {
         let decode = |raw| ReasonCode(U16::new(raw)).decode();
+        let first_reserved = LAST_TABLE_3_CODE + 1;
+        let last_reserved = u16::from(ReasonCode::VENDOR_FIRST) - 1;
         assert_eq!(
-            decode(0x12),
+            decode(LAST_TABLE_3_CODE),
             DecodedReason::Spec(RecoveryReason::FlashlessStreamingBoot)
         );
-        assert_eq!(decode(0x13), DecodedReason::Reserved(0x13));
-        assert_eq!(decode(0x7f), DecodedReason::Reserved(0x7f));
-        assert_eq!(decode(0x80), DecodedReason::Vendor(0x80));
-        assert_eq!(decode(0xff), DecodedReason::Vendor(0xff));
-        assert_eq!(decode(0x100), DecodedReason::Reserved(0x100));
+        assert_eq!(
+            decode(first_reserved),
+            DecodedReason::Reserved(first_reserved)
+        );
+        assert_eq!(
+            decode(last_reserved),
+            DecodedReason::Reserved(last_reserved)
+        );
+        assert_eq!(
+            decode(ReasonCode::VENDOR_FIRST.into()),
+            DecodedReason::Vendor(ReasonCode::VENDOR_FIRST)
+        );
+        assert_eq!(decode(u8::MAX.into()), DecodedReason::Vendor(u8::MAX));
+        assert_eq!(
+            decode(HIGH_BYTE_REASON),
+            DecodedReason::Reserved(HIGH_BYTE_REASON)
+        );
     }
 }

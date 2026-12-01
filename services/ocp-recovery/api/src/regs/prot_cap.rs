@@ -2,6 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `PROT_CAP`, the capabilities the device advertises.
+//!
+//! The register on the wire, with the struct field that holds each part.
+//! Multi-byte fields are little endian. The `offset_of!` asserts below
+//! [`ProtCap`] check the byte numbers.
+//!
+//! ```text
+//! PROT_CAP (ProtCap)
+//!          +----------------------+
+//! 0 to 7   | magic                |  PROT_CAP_MAGIC, "OCP RECV"
+//!          +----------------------+
+//! byte 8   | version_major        |  PROT_CAP_VERSION_MAJOR
+//!          +----------------------+
+//! byte 9   | version_minor        |  PROT_CAP_VERSION_MINOR
+//!          +----------------------+
+//! 10 to 11 | capabilities         |  Capabilities:
+//!          |                      |  bit 0 IDENTIFICATION
+//!          |                      |  bit 1 FORCED_RECOVERY
+//!          |                      |  bit 2 MGMT_RESET
+//!          |                      |  bit 3 DEVICE_RESET
+//!          |                      |  bit 4 DEVICE_STATUS
+//!          |                      |  bit 5 MEMORY_ACCESS
+//!          |                      |  bit 6 LOCAL_C_IMAGE
+//!          |                      |  bit 7 PUSH_C_IMAGE
+//!          |                      |  bit 8 INTERFACE_ISOLATION
+//!          |                      |  bit 9 HARDWARE_STATUS
+//!          |                      |  bit 10 VENDOR_COMMAND
+//!          |                      |  bit 11 FLASHLESS_BOOT
+//!          |                      |  bit 12 FIFO_CMS
+//!          |                      |  bits 13 to 15 reserved
+//!          +----------------------+
+//! byte 12  | cms_count            |  number of component memory spaces
+//!          +----------------------+
+//! byte 13  | max_response_time    |  MaxResponseTime
+//!          +----------------------+
+//! byte 14  | heartbeat_period     |  HeartbeatPeriod
+//!          +----------------------+
+//! ```
 
 use core::mem::offset_of;
 
@@ -11,6 +48,10 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 use super::{struct_matches_command_table, Capabilities};
 use crate::command::RecoveryCommand;
 
+// ============================================================================
+// Field values and types of PROT_CAP
+// ============================================================================
+
 /// The magic string that opens `PROT_CAP`, "OCP RECV" in ASCII.
 pub const PROT_CAP_MAGIC: [u8; 8] = *b"OCP RECV";
 
@@ -18,20 +59,21 @@ const PROT_CAP_VERSION_MAJOR: u8 = 1;
 
 const PROT_CAP_VERSION_MINOR: u8 = 1;
 
-/// `PROT_CAP` byte 13: the device answers each operation within
-/// 2^`exponent` microseconds.
+/// The max response time field of `PROT_CAP`: the device answers each
+/// operation within 2^`exponent` microseconds.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct MaxResponseTime {
-    /// The exponent, as byte 13 holds it.
+    /// The `x` in 2^`x` microseconds.
     pub exponent: u8,
 }
 
-/// `PROT_CAP` byte 14: a heartbeat period of 2^`exponent` microseconds.
+/// The heartbeat period field of `PROT_CAP`: a heartbeat period of
+/// 2^`exponent` microseconds.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct HeartbeatPeriod {
-    /// The exponent, as byte 14 holds it.
+    /// The `x` in 2^`x` microseconds, 0 for a device without a heartbeat.
     pub exponent: u8,
 }
 
@@ -40,8 +82,8 @@ impl HeartbeatPeriod {
     pub const NOT_SUPPORTED: Self = Self { exponent: 0 };
 }
 
-/// `PROT_CAP` bytes 10 and 11, the [`Capabilities`] bits in the little-endian
-/// order of the wire.
+/// The capabilities field of `PROT_CAP`, the [`Capabilities`] bits in the
+/// little-endian order of the wire.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, FromBytes, IntoBytes, Immutable, KnownLayout)]
 struct CapabilityBits(U16);
@@ -57,6 +99,10 @@ impl CapabilityBits {
         Capabilities::from_bits_retain(self.0.get())
     }
 }
+
+// ============================================================================
+// PROT_CAP
+// ============================================================================
 
 /// `PROT_CAP`, the capabilities the device advertises.
 ///
@@ -115,8 +161,9 @@ impl ProtCap {
 impl ProtCap {
     /// Reads `PROT_CAP` as a Recovery Agent receives it, or `None` if the
     /// bytes have the wrong length, do not open with [`PROT_CAP_MAGIC`] or
-    /// carry another major version. `parse` does not check byte 9, so it also
-    /// returns `PROT_CAP` of a device that reports another minor version.
+    /// carry another major version. `parse` does not check the minor version
+    /// field, so `parse` also returns the `PROT_CAP` of a device that reports
+    /// another minor version.
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let cap = Self::read_from_bytes(bytes).ok()?;
         (cap.magic == PROT_CAP_MAGIC && cap.version_major == PROT_CAP_VERSION_MAJOR).then_some(cap)
@@ -139,27 +186,87 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
+    use core::mem::size_of;
+
     use super::*;
+
+    /// Capability bits from both bytes of the capabilities field, so a
+    /// swapped byte order shows.
+    const CAPABILITIES: Capabilities = Capabilities::IDENTIFICATION
+        .union(Capabilities::PUSH_C_IMAGE)
+        .union(Capabilities::FIFO_CMS);
+
+    /// The capabilities field for [`CAPABILITIES`], stated again from section
+    /// 9.2 (bits 0, 7 and 12, low byte first) to pin the bit numbers of
+    /// [`Capabilities`].
+    const CAPABILITY_BYTES: [u8; size_of::<u16>()] = [0x81, 0x10];
+
+    /// A CMS count other than 0 and 1.
+    const CMS_COUNT: u8 = 3;
+
+    /// The CMS count of [`PUSH_ONLY`], 1 component memory space.
+    const PUSH_ONLY_CMS_COUNT: u8 = 1;
+
+    /// A max response time exponent other than the exponent of [`HEARTBEAT`],
+    /// so a test of [`ProtCap::new`] fails when `new` writes each exponent
+    /// into the byte of the other.
+    const RESPONSE_TIME: MaxResponseTime = MaxResponseTime { exponent: 10 };
+
+    /// A heartbeat period exponent. [`RESPONSE_TIME`] says why the 2
+    /// exponents differ.
+    const HEARTBEAT: HeartbeatPeriod = HeartbeatPeriod { exponent: 20 };
+
+    /// The `PROT_CAP` the parse tests start from.
+    const PUSH_ONLY: ProtCap = ProtCap::new(
+        Capabilities::PUSH_C_IMAGE,
+        PUSH_ONLY_CMS_COUNT,
+        MaxResponseTime { exponent: 0 },
+        HeartbeatPeriod::NOT_SUPPORTED,
+    );
+
+    /// The bit above [`Capabilities::FIFO_CMS`], which the spec marks
+    /// "Reserved".
+    const RESERVED_CAPABILITY: u16 = Capabilities::FIFO_CMS.bits() << 1;
+
+    /// Returns a copy of `cap` with 1 byte changed, so a test can check how
+    /// [`ProtCap::parse`] treats a change to 1 field.
+    fn with_byte(cap: &ProtCap, offset: usize, value: u8) -> [u8; ProtCap::SIZE] {
+        let mut bytes = [0u8; ProtCap::SIZE];
+        bytes.copy_from_slice(cap.as_bytes());
+        bytes[offset] = value;
+        bytes
+    }
 
     #[test]
     fn prot_cap_new_writes_the_magic_string_the_version_and_the_exponents() {
-        let response_time = MaxResponseTime { exponent: 10 };
-        let heartbeat = HeartbeatPeriod { exponent: 20 };
-        let cap = ProtCap::new(
-            Capabilities::IDENTIFICATION | Capabilities::PUSH_C_IMAGE | Capabilities::FIFO_CMS,
-            3,
-            response_time,
-            heartbeat,
-        );
+        let cap = ProtCap::new(CAPABILITIES, CMS_COUNT, RESPONSE_TIME, HEARTBEAT);
         let bytes = cap.as_bytes();
         assert_eq!(bytes.len(), ProtCap::SIZE);
-        assert_eq!(&bytes[0..8], &PROT_CAP_MAGIC);
-        assert_eq!(bytes[8], PROT_CAP_VERSION_MAJOR);
-        assert_eq!(bytes[9], PROT_CAP_VERSION_MINOR);
-        // Bits 0, 7 and 12 in little-endian order, then the CMS count.
-        assert_eq!(bytes[10..13], [0x81, 0x10, 0x03]);
-        assert_eq!(bytes[13], response_time.exponent);
-        assert_eq!(bytes[14], heartbeat.exponent);
+        assert_eq!(
+            &bytes[offset_of!(ProtCap, magic)..][..PROT_CAP_MAGIC.len()],
+            &PROT_CAP_MAGIC
+        );
+        assert_eq!(
+            bytes[offset_of!(ProtCap, version_major)],
+            PROT_CAP_VERSION_MAJOR
+        );
+        assert_eq!(
+            bytes[offset_of!(ProtCap, version_minor)],
+            PROT_CAP_VERSION_MINOR
+        );
+        assert_eq!(
+            bytes[offset_of!(ProtCap, capabilities)..][..size_of::<u16>()],
+            CAPABILITY_BYTES
+        );
+        assert_eq!(bytes[offset_of!(ProtCap, cms_count)], CMS_COUNT);
+        assert_eq!(
+            bytes[offset_of!(ProtCap, max_response_time)],
+            RESPONSE_TIME.exponent
+        );
+        assert_eq!(
+            bytes[offset_of!(ProtCap, heartbeat_period)],
+            HEARTBEAT.exponent
+        );
         assert!(cap.advertises(Capabilities::PUSH_C_IMAGE | Capabilities::FIFO_CMS));
         assert!(!cap.advertises(Capabilities::HARDWARE_STATUS));
         assert!(!cap.advertises(Capabilities::PUSH_C_IMAGE | Capabilities::HARDWARE_STATUS));
@@ -167,28 +274,25 @@ mod tests {
 
     #[test]
     fn prot_cap_parse_checks_the_length_the_magic_string_and_the_major_version() {
-        let cap = ProtCap::new(
-            Capabilities::PUSH_C_IMAGE,
-            1,
-            MaxResponseTime { exponent: 0 },
-            HeartbeatPeriod::NOT_SUPPORTED,
-        );
+        let cap = PUSH_ONLY;
         let parsed = ProtCap::parse(cap.as_bytes()).unwrap();
         assert!(parsed.advertises(Capabilities::PUSH_C_IMAGE));
 
-        let mut wrong_magic = [0u8; ProtCap::SIZE];
-        wrong_magic.copy_from_slice(cap.as_bytes());
-        wrong_magic[0] = b'X';
+        let wrong_magic = with_byte(&cap, offset_of!(ProtCap, magic), b'X');
         assert!(ProtCap::parse(&wrong_magic).is_none());
 
-        let mut next_major = [0u8; ProtCap::SIZE];
-        next_major.copy_from_slice(cap.as_bytes());
-        next_major[8] = PROT_CAP_VERSION_MAJOR + 1;
+        let next_major = with_byte(
+            &cap,
+            offset_of!(ProtCap, version_major),
+            PROT_CAP_VERSION_MAJOR + 1,
+        );
         assert!(ProtCap::parse(&next_major).is_none());
 
-        let mut next_minor = [0u8; ProtCap::SIZE];
-        next_minor.copy_from_slice(cap.as_bytes());
-        next_minor[9] = PROT_CAP_VERSION_MINOR + 1;
+        let next_minor = with_byte(
+            &cap,
+            offset_of!(ProtCap, version_minor),
+            PROT_CAP_VERSION_MINOR + 1,
+        );
         assert!(ProtCap::parse(&next_minor).is_some());
 
         assert!(ProtCap::parse(&cap.as_bytes()[1..]).is_none());
@@ -199,18 +303,11 @@ mod tests {
 
     #[test]
     fn prot_cap_keeps_a_reserved_capability_bit() {
-        // Bits 13 to 15 are reserved in the spec.
-        const RESERVED_BIT_13: u16 = 1 << 13;
-        let cap = ProtCap::new(
-            Capabilities::empty(),
-            1,
-            MaxResponseTime { exponent: 0 },
-            HeartbeatPeriod::NOT_SUPPORTED,
-        );
         let mut bytes = [0u8; ProtCap::SIZE];
-        bytes.copy_from_slice(cap.as_bytes());
-        bytes[10..12].copy_from_slice(&RESERVED_BIT_13.to_le_bytes());
+        bytes.copy_from_slice(PUSH_ONLY.as_bytes());
+        bytes[offset_of!(ProtCap, capabilities)..][..size_of::<u16>()]
+            .copy_from_slice(&RESERVED_CAPABILITY.to_le_bytes());
         let parsed = ProtCap::parse(&bytes).unwrap();
-        assert_eq!(parsed.capabilities().bits(), RESERVED_BIT_13);
+        assert_eq!(parsed.capabilities().bits(), RESERVED_CAPABILITY);
     }
 }

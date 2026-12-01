@@ -2,6 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! [`DeviceReset`] and the types of its fields.
+//!
+//! The register on the wire, with the struct field that holds each part.
+//! The `offset_of!` asserts below [`DeviceReset`] check the byte numbers.
+//!
+//! ```text
+//! DEVICE_RESET (DeviceReset)
+//!          +----------------------+
+//! byte 0   | reset_control        |  ResetControl, the device clears
+//!          |                      |  the field after the reset
+//!          +----------------------+
+//! byte 1   | forced_recovery      |  ForcedRecovery
+//!          +----------------------+
+//! byte 2   | interface_control    |  InterfaceControl
+//!          +----------------------+
+//! ```
 
 use core::mem::offset_of;
 
@@ -10,6 +25,10 @@ use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 use super::{decode_field, sized_write, struct_matches_command_table};
 use crate::command::{Access, RecoveryCommand};
 use crate::error::WireError;
+
+// ============================================================================
+// Field types of DEVICE_RESET
+// ============================================================================
 
 /// The reset the Recovery Agent commands in the `DEVICE_RESET` reset control
 /// byte.
@@ -56,6 +75,10 @@ pub enum InterfaceControl {
     Enabled = 0x1,
 }
 
+// ============================================================================
+// DEVICE_RESET
+// ============================================================================
+
 /// `DEVICE_RESET`, the reset and forced-recovery control.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
@@ -94,7 +117,7 @@ impl DeviceReset {
         sized_write(RecoveryCommand::DeviceReset, bytes)
     }
 
-    /// Takes a write from the Recovery Agent.
+    /// Stores a write from the Recovery Agent.
     ///
     /// `apply_agent_write` decodes every byte before it stores any, so a
     /// refused write stores no byte.
@@ -144,16 +167,24 @@ const _: () = assert!(matches!(
     Access::ReadWrite
 ));
 
+// The byte numbers of section 9.2 are the truth for the field order.
+const _: () = {
+    assert!(offset_of!(DeviceReset, forced_recovery) == 1);
+    assert!(offset_of!(DeviceReset, interface_control) == 2);
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::regs::assert_write_refused;
 
-    /// A value the spec marks "Reserved" for the forced recovery byte.
-    const RESERVED_FORCED_RECOVERY: u8 = 0x5;
+    /// The value above [`ForcedRecovery::NoForcedRecovery`], which the spec
+    /// marks "Reserved" for the forced recovery byte.
+    const RESERVED_FORCED_RECOVERY: u8 = ForcedRecovery::NoForcedRecovery as u8 + 1;
 
-    /// A value the spec does not define for the interface control byte.
-    const UNDEFINED_INTERFACE_CONTROL: u8 = 0x2;
+    /// The value above [`InterfaceControl::Enabled`], which the spec does not
+    /// define for the interface control byte.
+    const UNDEFINED_INTERFACE_CONTROL: u8 = InterfaceControl::Enabled as u8 + 1;
 
     #[test]
     fn agent_write_puts_each_field_in_its_byte() {
