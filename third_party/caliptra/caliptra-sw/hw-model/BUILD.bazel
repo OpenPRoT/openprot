@@ -14,7 +14,7 @@ cargo_build_script(
         # Otherwise the script downloads fuses.hjson from GitHub at the MCU
         # commit in caliptra-sw's CI config; use the copy at our
         # caliptra-mcu-sw pin instead.
-        "CALIPTRA_MCU_FUSES_HJSON": "$(execpath @caliptra_mcu_sw//:hw/fuses.hjson)",
+        "CALIPTRA_MCU_FUSES_HJSON": "$(execpath @caliptra_mcu_sw//:hw/rev-2_1/fuses.hjson)",
     },
     crate_features = select({
         "@platforms//cpu:aarch64": ["fpga_subsystem"],
@@ -23,7 +23,7 @@ cargo_build_script(
     crate_root = "@caliptra_sw//:hw-model/build.rs",
     data = [
         "//third_party/caliptra/caliptra-sw:caliptra_ss_otp_ctrl_mmap",
-        "@caliptra_mcu_sw//:hw/fuses.hjson",
+        "@caliptra_mcu_sw//:hw/rev-2_1/fuses.hjson",
     ],
     edition = "2021",
     visibility = ["//third_party/caliptra/caliptra-sw:__pkg__"],

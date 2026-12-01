@@ -32,6 +32,26 @@ crate.annotation(
     deps = ["@rust_caliptra_crates__serde-1.0.228//:serde"],
 )
 
+# These crates select register bindings and capabilities from CALIPTRA_HW_REV
+# in build.rs and default to "latest", the 2.2 RTL. The emulator and the VCK190
+# bitstream are 2.1. Keep the value equal to CALIPTRA_HW_REV in
+# caliptra_build.bzl.
+crate.annotation(
+    build_script_env = {"CALIPTRA_HW_REV": "2.1"},
+    crate = "caliptra-registers",
+    repositories = ["rust_caliptra_crates"],
+)
+crate.annotation(
+    build_script_env = {"CALIPTRA_HW_REV": "2.1"},
+    crate = "caliptra-mcu-registers-generated",
+    repositories = ["rust_caliptra_crates"],
+)
+crate.annotation(
+    build_script_env = {"CALIPTRA_HW_REV": "2.1"},
+    crate = "caliptra-mcu-mbox-common",
+    repositories = ["rust_caliptra_crates"],
+)
+
 # Caliptra host-only crate workspace — resolves for host triples only so
 # features like ecdsa/pem that pull in alloc do NOT leak into riscv32 builds.
 crate.from_cargo(
@@ -50,6 +70,16 @@ crate.annotation(
     proc_macro_deps = ["@rust_caliptra_crates_host__serde_derive-1.0.228//:serde_derive"],
     repositories = ["rust_caliptra_crates_host"],
     deps = ["@rust_caliptra_crates_host__serde-1.0.228//:serde"],
+)
+crate.annotation(
+    build_script_env = {"CALIPTRA_HW_REV": "2.1"},
+    crate = "caliptra-registers",
+    repositories = ["rust_caliptra_crates_host"],
+)
+crate.annotation(
+    build_script_env = {"CALIPTRA_HW_REV": "2.1"},
+    crate = "caliptra-mcu-registers-generated",
+    repositories = ["rust_caliptra_crates_host"],
 )
 
 # caliptra-mcu-pldm-common upstream has `mismatched_lifetime_syntaxes` occurrences that

@@ -188,6 +188,8 @@ rust_library(
         "//third_party/caliptra:crate_zerocopy",
         "@rust_caliptra_crates//:caliptra-api-types",
         "@rust_caliptra_crates//:caliptra-registers",
+        "@rust_caliptra_crates//:caliptra-registers-latest",
+        "@rust_caliptra_crates//:caliptra-registers-rev-2-1",
         "@rust_caliptra_crates_host//:aes",
         "@rust_caliptra_crates_host//:arrayref",
         "@rust_caliptra_crates_host//:caliptra-emu-crypto",

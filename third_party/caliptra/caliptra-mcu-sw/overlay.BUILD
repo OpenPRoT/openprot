@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 exports_files(
-    glob(["**/Cargo.toml"]) + ["hw/fuses.hjson"],
+    glob(["**/Cargo.toml"]) + ["hw/rev-2_1/fuses.hjson"],
     visibility = ["//visibility:public"],
 )
 

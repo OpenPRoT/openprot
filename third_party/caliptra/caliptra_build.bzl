@@ -36,6 +36,31 @@ CALIPTRA_FIRMWARE_RUSTC_FLAGS = [
 ]
 
 # ---------------------------------------------------------------------------
+# Hardware revision
+# ---------------------------------------------------------------------------
+
+# Caliptra hardware revision that the boot components, the emulator and the
+# host models are built for. Keep it equal to HW_REV in uprev.py and to the
+# CALIPTRA_HW_REV build script annotations in MODULE.bazel.
+CALIPTRA_HW_REV = "2.1"
+
+# caliptra-mcu-sw crates select the revision in build.rs, through
+# caliptra-mcu-hw-revision's emit_build_configuration(). Targets that compile
+# @caliptra_mcu_sw sources with rust_library or rust_binary do not run that
+# build script and take its output from these two values. The capabilities are
+# HardwareRevision::V2_1.capabilities() in hw/revision/src/lib.rs.
+CALIPTRA_HW_REV_RUSTC_FLAGS = [
+    "--cfg",
+    'hw_rev="2.1"',
+    "--cfg",
+    'hw_capability="owner-pk-hash-mailbox"',
+    "--cfg",
+    'hw_capability="mbox-target-done"',
+]
+
+CALIPTRA_HW_REV_RUSTC_ENV = {"CALIPTRA_MCU_HW_REV": CALIPTRA_HW_REV}
+
+# ---------------------------------------------------------------------------
 # caliptra_objcopy
 # ---------------------------------------------------------------------------
 

@@ -104,45 +104,46 @@ zerocopy = { version = "0.8.48", features = ["derive"] }
 zeroize = { version = "1.8", features = ["derive"] }
 
 # --- Caliptra host tool crates ---
-caliptra-image-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false, features = ["rustcrypto"] }
-caliptra-image-app = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false, features = ["rustcrypto"] }
-caliptra-image-gen = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-image-elf = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-image-serde = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
+caliptra-image-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["rustcrypto"] }
+caliptra-image-app = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["rustcrypto"] }
+caliptra-image-gen = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-image-elf = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-image-serde = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
 
 # --- Caliptra crates needed for resolution of the above ---
-caliptra-api-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-drivers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-error = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-image-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false, features = ["std"] }
-caliptra-okref = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-lms-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false, features = ["std"] }
-caliptra-auth-man-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-registers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
+caliptra-api-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-drivers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-error = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-image-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["std"] }
+caliptra-okref = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-lms-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["std"] }
+caliptra-auth-man-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-registers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
 
 # --- Emulator crates (host-only) ---
-caliptra-emu-bus = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-emu-cpu = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-emu-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-emu-periph = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
-caliptra-emu-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "b99535ded32492d6c23bbc56f95e787a1e275b59", default-features = false }
+caliptra-emu-bus = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-emu-cpu = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-emu-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-emu-periph = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
+caliptra-emu-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
 
 # --- MCU host-side crates (Phase 7) ---
-caliptra-mcu-registers-generated = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-config-emulator = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-config-fpga = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-flash-image = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-mctp-vdm-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-pldm-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-pldm-fw-pkg = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-pldm-ua = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-firmware-bundler = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-core-util-host-mailbox-test-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-emulator-state = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-network-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-poll-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false }
-caliptra-mcu-otp-lifecycle = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "8c9c8ff27de1babf63c0be74e973185837439040", default-features = false, features = ["sha3", "std"] }
+caliptra-mcu-registers-generated = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-config-emulator = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-config-fpga = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-flash-image = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-mctp-vdm-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-pldm-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-pldm-fw-pkg = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-pldm-ua = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-firmware-bundler = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-core-util-host-mailbox-test-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-emulator-state = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-network-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-poll-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-hw-revision = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false }
+caliptra-mcu-otp-lifecycle = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5", default-features = false, features = ["sha3", "std"] }
 
 # No [patch] section needed for caliptra-sw — deps already point to the upstream
 # GitHub rev.  The Bazel git_repository rules handle local source.
