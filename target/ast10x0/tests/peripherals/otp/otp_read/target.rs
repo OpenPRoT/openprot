@@ -9,7 +9,9 @@
 use ast10x0_peripherals::otp::common::{
     AspeedChipVersion, Logger, NoOpLogger, OtpError, StrapStatus,
 };
-use ast10x0_peripherals::otp::OtpController;
+use ast10x0_peripherals::otp::{OtpController, SecureBlock};
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};
@@ -37,7 +39,7 @@ fn otp_err_name(e: OtpError) -> &'static str {
 }
 
 /// OTPCFG in OTP memory (OTPCFG0-31).
-fn test_otp_read_conf<L: Logger>(otp: &OtpController<L>, conf_reg: u32) -> bool {
+fn test_otp_read_conf<S: SecureBlock, L: Logger>(otp: &OtpController<S, L>, conf_reg: u32) -> bool {
     pw_log::info!("########## test read OTPCFG ######");
 
     let mut data: [u32; 32] = [0; 32];
@@ -63,7 +65,11 @@ fn test_otp_read_conf<L: Logger>(otp: &OtpController<L>, conf_reg: u32) -> bool 
     }
 }
 
-fn test_otp_read_strap<L: Logger>(otp: &OtpController<L>, start: u32, count: u32) -> bool {
+fn test_otp_read_strap<S: SecureBlock, L: Logger>(
+    otp: &OtpController<S, L>,
+    start: u32,
+    count: u32,
+) -> bool {
     pw_log::info!("########## test read OTPSTRAP ######");
     let mut strap_status: [StrapStatus; 64] = [StrapStatus {
         value: false,
@@ -98,7 +104,7 @@ fn test_otp_read_strap<L: Logger>(otp: &OtpController<L>, start: u32, count: u32
     }
 }
 
-fn test_otp_read_data<L: Logger>(otp: &OtpController<L>, conf_reg: u32) -> bool {
+fn test_otp_read_data<S: SecureBlock, L: Logger>(otp: &OtpController<S, L>, conf_reg: u32) -> bool {
     pw_log::info!("########## test read OTPDATA ######");
 
     let mut data: [u32; 32] = [0; 32];
@@ -125,8 +131,13 @@ fn test_otp_read_data<L: Logger>(otp: &OtpController<L>, conf_reg: u32) -> bool 
 }
 
 fn run_otp_read_test() -> bool {
-    // SAFETY: this kernel-only test is the sole owner of the SCU and secure/OTP peripherals.
-    let otp = unsafe { OtpController::new(ast1060_pac::Scu::PTR, NoOpLogger) };
+    let Some(p) = Peripherals::take() else {
+        pw_log::error!("peripherals already taken (FAIL)");
+        return false;
+    };
+    // The SCU is only read, once, for the chip revision.
+    let scu = Scu::new(p.scu);
+    let otp = OtpController::new(p.secure, &scu, NoOpLogger);
     pw_log::info!("=== AST10x0 OTP read-only test ===");
 
     let version = otp.chip_version();
