@@ -6,7 +6,7 @@ name: AST10x0 MMIO policy
 
 on:
   pull_request:
-    branches: [ main, earlgrey-hwe ]
+    branches: [ main, earlgrey-hwe, ocp-streaming-recovery ]
     paths:
       - 'target/ast10x0/**'
       - '.github/workflows/ast10x0-mmio.yml'
