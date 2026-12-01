@@ -20,7 +20,7 @@ use ast10x0_peripherals::scu::{
 };
 use ast10x0_peripherals::smc::{
     ChipSelect, FlashConfig, FlashGeometry, Pinned, SmcConfig, SmcController, SmcError,
-    SmcInstance, SmcTopology, SpiReady, SpiUninit, TransferMode,
+    SmcInstance, SmcTopology, Spi1Block, SpiReady, SpiUninit, TransferMode,
 };
 use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
 use ast10x0_peripherals::spimonitor::{
@@ -88,6 +88,7 @@ struct Spi1Instance;
 
 impl SmcInstance for Spi1Instance {
     const CONTROLLER: SmcController = SmcController::Spi1;
+    type Block = Spi1Block;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(BMC_FLASH_CONFIG),
         cs1: Some(BMC_FLASH_CONFIG),
@@ -172,7 +173,12 @@ macro_rules! runtime_debug {
     };
 }
 
-fn recover_bmc_path(scu: &Scu, spim1: &ConfiguredSpiMonitor, spim2: &ConfiguredSpiMonitor) {
+fn recover_bmc_path(
+    scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
+    spim1: &ConfiguredSpiMonitor,
+    spim2: &ConfiguredSpiMonitor,
+) {
     runtime_debug!("BMC recovery: asserting BMC reset");
     if !set_bmc_resets(scu, true) {
         runtime_debug!("BMC recovery: reset assertion readback failed");
@@ -199,7 +205,7 @@ fn recover_bmc_path(scu: &Scu, spim1: &ConfiguredSpiMonitor, spim2: &ConfiguredS
         spim2.reset_filter_state();
 
         runtime_debug!("BMC recovery: resetting and probing spi1@0 and spi1@1");
-        if reset_bmc_flashes(scu, false).is_err() {
+        if reset_bmc_flashes(scu, spi, false).is_err() {
             runtime_debug!(
                 "BMC recovery: flash reset/probe failed; retrying in {} us",
                 BMC_RECOVERY_RETRY_DELAY_US as u32
@@ -243,6 +249,7 @@ fn recover_bmc_path(scu: &Scu, spim1: &ConfiguredSpiMonitor, spim2: &ConfiguredS
 
 fn monitor_spim_violations(
     scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
     spim1: &ConfiguredSpiMonitor,
     spim2: &ConfiguredSpiMonitor,
     spim3: &LockedSpiMonitor,
@@ -314,7 +321,7 @@ fn monitor_spim_violations(
                     bmc_csin_low_us as u32
                 );
                 scu.unlock_and_lock_after(|scu| {
-                    recover_bmc_path(scu, spim1, spim2);
+                    recover_bmc_path(scu, spi, spim1, spim2);
                 });
                 log_indices[0] = spim1.regs().read_log_idx_reg();
                 log_indices[1] = spim2.regs().read_log_idx_reg();
@@ -410,15 +417,18 @@ fn reset_one_bmc_flash(
     result
 }
 
-fn reset_bmc_flashes(scu: &Scu, log_jedec: bool) -> Result<(), SmcError> {
+fn reset_bmc_flashes(
+    scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
+    log_jedec: bool,
+) -> Result<(), SmcError> {
     scu.apply_pinctrl_group(PINCTRL_SPI1_QUAD);
-    let mut spi = unsafe { SpiUninit::<Spi1Instance>::new()? }.init()?;
 
     for (index, monitor, chip_select) in [
         (0u32, SpiMonitorInstance::Spim0, ChipSelect::Cs0),
         (1u32, SpiMonitorInstance::Spim1, ChipSelect::Cs1),
     ] {
-        let jedec = reset_one_bmc_flash(scu, &mut spi, monitor, chip_select)?;
+        let jedec = reset_one_bmc_flash(scu, spi, monitor, chip_select)?;
         if log_jedec {
             pw_log::info!(
                 "spi1@{} reset complete, JEDEC ID: {:02x} {:02x} {:02x}",
@@ -449,7 +459,8 @@ fn production_policy() -> SpiMonitorPolicy {
 }
 
 fn setup_all_spim() -> Result<(), test_common::TestError> {
-    let scu = Scu::new(Peripherals::take().ok_or(test_common::TestError::Scu)?.scu);
+    let p = Peripherals::take().ok_or(test_common::TestError::Scu)?;
+    let scu = Scu::new(p.scu);
     let policy = production_policy();
     //let spim4_policy = spim4_test_policy();
 
@@ -535,7 +546,11 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     );
 
     pw_log::info!("=== Reset BMC flashes through internal SPI1 ===");
-    if reset_bmc_flashes(&scu, true).is_err() {
+    scu.apply_pinctrl_group(PINCTRL_SPI1_QUAD);
+    let mut spi = SpiUninit::<Spi1Instance>::new(p.spi)
+        .init()
+        .map_err(|_| test_common::TestError::Check)?;
+    if reset_bmc_flashes(&scu, &mut spi, true).is_err() {
         pw_log::info!("FAIL: BMC flash reset/readback through SPI1");
         return Err(test_common::TestError::Check);
     }
@@ -570,7 +585,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("PASS: SGPIOM outputs 8 and 9 released high");
 
     pw_log::info!("Firmware will remain active until the user stops or resets it");
-    monitor_spim_violations(&scu, &spim1, &spim2, &spim3, &spim4)
+    monitor_spim_violations(&scu, &mut spi, &spim1, &spim2, &spim3, &spim4)
 }
 
 struct Target;
