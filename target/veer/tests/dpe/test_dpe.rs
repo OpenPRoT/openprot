@@ -25,7 +25,7 @@ use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature, PublicKey, Sign
 use pw_status::Error;
 use userspace::{entry, syscall};
 use veer_dpe::{CaliptraDpe, CaliptraDpeError};
-use veer_mailbox::{Mailbox, MailboxError};
+use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_sha::CaliptraSha;
 
 /// Selects the key that signs. caliptra-mcu-sw uses the same label for the
@@ -205,8 +205,8 @@ fn verify(
     let mut response = [0u32; size_of::<MailboxRespHeader>() / 4];
     match mailbox.execute(
         CommandId::ECDSA384_SIGNATURE_VERIFY.0,
-        request.into_iter(),
-        &mut response,
+        &[RequestPart::Words(&request)],
+        &mut [ResponsePart::Words(&mut response)],
     ) {
         Ok(_) => Ok(true),
         // Caliptra fails the command when the signature is wrong.
