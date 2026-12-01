@@ -112,11 +112,12 @@ impl RecoveryStatus {
 
     const STATE_MASK: u8 = (1 << Self::INDEX_SHIFT) - 1;
 
-    /// The reported state, or `None` if the state bits hold a value between
-    /// [`RecoveryState::Successful`] and [`RecoveryState::Failed`], which the
-    /// spec does not define.
-    pub fn state(&self) -> Option<RecoveryState> {
-        decode_byte(self.status & Self::STATE_MASK)
+    /// The reported state, or `Err` with the state bits when the state bits
+    /// hold a value between [`RecoveryState::Successful`] and
+    /// [`RecoveryState::Failed`], which the spec does not define.
+    pub fn state(&self) -> Result<RecoveryState, u8> {
+        let bits = self.status & Self::STATE_MASK;
+        decode_byte(bits).ok_or(bits)
     }
 
     /// Which image the reported state refers to.
@@ -182,7 +183,7 @@ mod tests {
         // would show.
         let image = ImageIndex::new(ImageIndex::MAX).unwrap();
         status.set(RecoveryState::AuthenticationError, image);
-        assert_eq!(status.state(), Some(RecoveryState::AuthenticationError));
+        assert_eq!(status.state(), Ok(RecoveryState::AuthenticationError));
         assert_eq!(status.image(), image);
         assert_eq!(
             status.as_bytes()[offset_of!(RecoveryStatus, status)],
@@ -192,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn an_undefined_state_reads_as_none_and_image_returns_the_index() {
+    fn an_undefined_state_reads_as_err_with_the_state_bits_and_image_returns_the_index() {
         let image = ImageIndex::new(ImageIndex::MAX).unwrap();
         // The spec defines no state between `Successful` and `Failed`.
         for state in (RecoveryState::Successful as u8 + 1)..(RecoveryState::Failed as u8) {
@@ -200,7 +201,7 @@ mod tests {
             let mut bytes = [0; RecoveryStatus::SIZE];
             bytes[offset_of!(RecoveryStatus, status)] = status_byte;
             let status = RecoveryStatus::read_from_bytes(&bytes).unwrap();
-            assert_eq!(status.state(), None);
+            assert_eq!(status.state(), Err(state));
             assert_eq!(status.image(), image);
         }
     }
@@ -222,7 +223,7 @@ mod tests {
 
         // A later `set` keeps the vendor status byte.
         status.set(RecoveryState::Successful, image);
-        assert_eq!(status.state(), Some(RecoveryState::Successful));
+        assert_eq!(status.state(), Ok(RecoveryState::Successful));
         assert_eq!(status.vendor_status(), VENDOR_STATUS);
     }
 }
