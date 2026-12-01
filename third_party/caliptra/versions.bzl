@@ -17,10 +17,12 @@ Subcommands:
                          crates_io/embedded/Cargo.toml, and
                          crates_io/host/Cargo.toml all agree with
                          the values set here plus the derived
-                         Cargo.lock in caliptra-mcu-sw.
+                         Cargo.lock and core/versions.toml in
+                         caliptra-mcu-sw.
   bump <new-mcu-sw-sha> — set caliptra_mcu_sw to the given SHA,
-                         derive caliptra_sw + caliptra_cfi from
-                         its Cargo.lock, update all files.
+                         derive caliptra_cfi from its Cargo.lock
+                         and caliptra_sw from its Cargo.lock or
+                         core/versions.toml, update all files.
   latest               — resolve caliptra-mcu-sw HEAD, then bump.
   release <tag>        — resolve a caliptra-mcu-sw tag via
                          `git ls-remote --tags`, then bump, AND
@@ -37,8 +39,8 @@ plans/uprevpy.md under "bump / release / latest — dual-write path".
 CALIPTRA_VERSIONS = {
     "caliptra_cfi": "72c75dc70cde4120a9ce149d4f5cb21621399958",
     "caliptra_dpe": "f2b7121b69aa2bd05e69cee57f7a6993a07e5fef",
-    "caliptra_mcu_sw": "8c9c8ff27de1babf63c0be74e973185837439040",
-    "caliptra_sw": "b99535ded32492d6c23bbc56f95e787a1e275b59",
-    "release_tag": "rt-sdk-2.1.1",
+    "caliptra_mcu_sw": "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5",
+    "caliptra_sw": "757b7445b18483d624612f03b195cbff2b415963",
+    "release_tag": "",
     "ureg": "4762ed5eef323a4267720a6b6da287c88738f901",
 }

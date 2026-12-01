@@ -174,8 +174,8 @@ caliptra_repos_ext = use_extension(
 use_repo(caliptra_repos_ext, "caliptra_mcu_sw", "caliptra_sw")
 
 # VCK190 subsystem bitstream matching the caliptra_mcu_sw pin above. URL and
-# sha256 are copied from hw/fpga/bitstream_manifests/subsystem.toml at that
-# commit; bump them together with the pin.
+# sha256 are copied from hw/rev-2_1/fpga/bitstream_manifests/subsystem.toml at
+# that commit; bump them together with the pin.
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
 http_file(
@@ -186,12 +186,14 @@ http_file(
 )
 
 # caliptra-ss OTP controller memory map, needed by caliptra-hw-model's build
-# script (fpga_subsystem).
+# script (fpga_subsystem). The commit is the one that caliptra-sw's
+# hw/latest/caliptra-ss submodule points to at the caliptra_sw pin; bump them
+# together.
 http_file(
     name = "caliptra_ss_otp_ctrl_mmap",
     downloaded_file_path = "otp_ctrl_mmap.hjson",
-    sha256 = "7aa3729ad3b8dacd80134773fcbfa1476a8b8b05d4c340d7ff0190adbedb934b",
-    urls = ["https://raw.githubusercontent.com/chipsalliance/caliptra-ss/01b0a3528e196f4219d20dd9cbfec3727869d5d9/src/fuse_ctrl/data/otp_ctrl_mmap.hjson"],
+    sha256 = "1c9dad8e3bf3b114ac55a81abcd692076f48c0c91a9519972725c1d284ecb033",
+    urls = ["https://raw.githubusercontent.com/chipsalliance/caliptra-ss/726db5ba926ec523f72962d8703d605fdd479ec9/src/fuse_ctrl/data/otp_ctrl_mmap.hjson"],
 )
 
 nonhermetic_repo = use_repo_rule("//target/earlgrey/tooling/signing:nonhermetic.bzl", "nonhermetic_repo")

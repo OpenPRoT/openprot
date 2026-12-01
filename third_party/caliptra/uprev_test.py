@@ -22,9 +22,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 from third_party.caliptra.uprev import (  # noqa: E402
     extract_commit_from_module_bazel,
+    extract_core_pin_from_versions_toml,
     extract_rev_from_cargo_lock,
     extract_rev_from_cargo_toml,
     extract_sha_from_versions_bzl,
+    find_duplicated_core_crates,
     replace_commit_in_module_bazel,
     replace_release_tag_in_versions_bzl,
     replace_rev_in_cargo_toml,
@@ -59,6 +61,69 @@ class TestExtractRevFromCargoLock(unittest.TestCase):
         # Directly verify caliptra-sw-foo is not confused with caliptra-sw
         sha_foo = extract_rev_from_cargo_lock(self.lock, "caliptra-sw-foo")
         self.assertEqual(sha_foo, "f" * 40)
+
+
+class TestExtractCorePinFromVersionsToml(unittest.TestCase):
+    VERSIONS_TOML = (
+        "# comment\n"
+        "[versions]\n"
+        f'"2.1" = "{"a" * 40}"\n'
+        f'latest = "{"b" * 40}"\n'
+        'short = "abc123"\n'
+    )
+
+    def test_extract_core_pin_quoted_revision(self):
+        sha = extract_core_pin_from_versions_toml(self.VERSIONS_TOML, "2.1")
+        self.assertEqual(sha, "a" * 40)
+
+    def test_extract_core_pin_latest(self):
+        sha = extract_core_pin_from_versions_toml(self.VERSIONS_TOML, "latest")
+        self.assertEqual(sha, "b" * 40)
+
+    def test_extract_core_pin_unknown_revision(self):
+        self.assertIsNone(
+            extract_core_pin_from_versions_toml(self.VERSIONS_TOML, "2.0")
+        )
+
+    def test_extract_core_pin_rejects_non_sha(self):
+        self.assertIsNone(
+            extract_core_pin_from_versions_toml(self.VERSIONS_TOML, "short")
+        )
+
+    def test_extract_core_pin_no_versions_table(self):
+        self.assertIsNone(extract_core_pin_from_versions_toml("", "2.1"))
+
+
+class TestFindDuplicatedCoreCrates(unittest.TestCase):
+    SW = f"git+https://github.com/chipsalliance/caliptra-sw?rev={'a' * 40}#{'a' * 40}"
+    MCU_SW = f"git+https://github.com/chipsalliance/caliptra-mcu-sw?rev={'b' * 40}#{'b' * 40}"
+
+    @staticmethod
+    def _lock(*packages):
+        return "version = 4\n" + "".join(
+            f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\nsource = "{source}"\n'
+            for name, source in packages
+        )
+
+    def test_reports_crate_resolved_from_both_repos(self):
+        lock = self._lock(
+            ("caliptra-api", self.SW),
+            ("caliptra-api", self.MCU_SW),
+            ("caliptra-error", self.SW),
+            ("caliptra-mcu-config", self.MCU_SW),
+        )
+        self.assertEqual(find_duplicated_core_crates(lock), ["caliptra-api"])
+
+    def test_single_copies_are_not_reported(self):
+        lock = self._lock(
+            ("caliptra-api", self.SW),
+            ("caliptra-mcu-config", self.MCU_SW),
+        )
+        self.assertEqual(find_duplicated_core_crates(lock), [])
+
+    def test_packages_without_a_source_are_ignored(self):
+        lock = 'version = 4\n\n[[package]]\nname = "root"\nversion = "0.1.0"\n'
+        self.assertEqual(find_duplicated_core_crates(lock), [])
 
 
 class TestExtractRevFromCargoToml(unittest.TestCase):

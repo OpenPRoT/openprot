@@ -4,6 +4,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load(
     "//third_party/caliptra:caliptra_build.bzl",
+    "CALIPTRA_HW_REV_RUSTC_ENV",
+    "CALIPTRA_HW_REV_RUSTC_FLAGS",
     "caliptra_linker_script",
     "caliptra_objcopy",
 )
@@ -21,7 +23,7 @@ _MCU_ROM_LIB_RUSTC_FLAGS = [
     "codegen-units=1",
     "-C",
     "embed-bitcode=yes",
-] + select({
+] + CALIPTRA_HW_REV_RUSTC_FLAGS + select({
     "//third_party/caliptra:is_riscv32imc": [
         "-C",
         "target-feature=+relax,+zba,+zbb,+zbc,+zbs",
@@ -35,6 +37,8 @@ rust_library(
     crate_name = "caliptra_mcu_emulator_registers_generated",
     crate_root = "@caliptra_mcu_sw//:registers/generated-emulator/src/lib.rs",
     edition = "2021",
+    rustc_env = CALIPTRA_HW_REV_RUSTC_ENV,
+    rustc_flags = CALIPTRA_HW_REV_RUSTC_FLAGS,
     deps = [
         "//third_party/caliptra:crate_caliptra-mcu-registers-generated",
         "//third_party/caliptra:crate_tock-registers",
@@ -50,6 +54,8 @@ rust_library(
     crate_name = "caliptra_mcu_registers_generated",
     crate_root = "@caliptra_mcu_sw//:registers/generated-firmware/src/lib.rs",
     edition = "2021",
+    rustc_env = CALIPTRA_HW_REV_RUSTC_ENV,
+    rustc_flags = CALIPTRA_HW_REV_RUSTC_FLAGS,
     deps = [
         "//third_party/caliptra:crate_tock-registers",
         "//third_party/caliptra:crate_zeroize",
@@ -110,6 +116,7 @@ rust_library(
     crate_name = "caliptra_mcu_emulator_periph",
     crate_root = "@caliptra_mcu_sw//:emulator/periph/src/lib.rs",
     edition = "2021",
+    rustc_flags = CALIPTRA_HW_REV_RUSTC_FLAGS,
     deps = [
         ":emulator_caliptra",
         ":emulator_consts",
@@ -123,6 +130,7 @@ rust_library(
         "//third_party/caliptra/caliptra-sw:caliptra_emu_bus",
         "//third_party/caliptra/caliptra-sw:caliptra_emu_cpu",
         "//third_party/caliptra/caliptra-sw:caliptra_emu_periph",
+        "@rust_caliptra_crates//:caliptra-mcu-mbox-common",
         "@rust_caliptra_crates//:caliptra-mcu-otp-digest",
         "@rust_caliptra_crates//:caliptra-registers",
         "@rust_caliptra_crates_host//:caliptra-emu-types",
@@ -181,7 +189,7 @@ rust_library(
     rustc_flags = [
         "-A",
         "mismatched_lifetime_syntaxes",
-    ],
+    ] + CALIPTRA_HW_REV_RUSTC_FLAGS,
     deps = [
         ":caliptra_mailbox_server",
         ":emulator_bmc",
@@ -209,6 +217,7 @@ rust_library(
         "@rust_caliptra_crates_host//:caliptra-mcu-config",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
         "@rust_caliptra_crates_host//:caliptra-mcu-core-util-host-mailbox-test-config",
+        "@rust_caliptra_crates_host//:caliptra-mcu-hw-revision",
         "@rust_caliptra_crates_host//:caliptra-mcu-pldm-common",
         "@rust_caliptra_crates_host//:caliptra-mcu-pldm-fw-pkg",
         "@rust_caliptra_crates_host//:caliptra-mcu-pldm-ua",
@@ -238,9 +247,8 @@ rust_library(
 
 # Upstream hw/model (crate caliptra-mcu-hw-model) for host-side test binaries.
 # On aarch64, enables `fpga_realtime` so `DefaultHwModel` is `ModelFpgaRealtime`;
-# on x86_64 host, `DefaultHwModel` is `ModelEmulated`. caliptra-mcu-builder is
-# left out: the library only uses it from tests (see hw_model_no_builder.patch),
-# which keeps signing and OpenSSL out of the build.
+# on x86_64 host, `DefaultHwModel` is `ModelEmulated`. The `builder` feature is
+# off, which keeps caliptra-mcu-builder, signing and OpenSSL out of the build.
 rust_library(
     name = "mcu_hw_model",
     srcs = ["@caliptra_mcu_sw//:hw_model_srcs"],
@@ -252,7 +260,7 @@ rust_library(
     crate_root = "@caliptra_mcu_sw//:hw/model/src/lib.rs",
     edition = "2021",
     proc_macro_deps = ["@rust_caliptra_crates_host//:int-enum"],
-    rustc_flags = ["--cap-lints=allow"],
+    rustc_flags = ["--cap-lints=allow"] + CALIPTRA_HW_REV_RUSTC_FLAGS,
     deps = [
         ":emulator_bmc",
         ":emulator_caliptra",
@@ -456,7 +464,7 @@ _MCU_ROM_RUSTC_FLAGS = [
     "link-arg=-Wl,-nmagic",
     "-C",
     "link-arg=-Wl,--icf=all",
-]
+] + CALIPTRA_HW_REV_RUSTC_FLAGS
 
 # NOTE: This target requires the caliptra RISC-V platform transition to build.
 # Build via //target/veer/tooling:mcu_rom_{emulator,fpga} instead of directly.

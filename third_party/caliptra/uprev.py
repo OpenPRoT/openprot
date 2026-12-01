@@ -8,13 +8,17 @@ Run via: bazel run //third_party/caliptra:uprev -- <subcommand>
 Subcommands:
   verify              — cross-check versions.bzl vs
                         crates_io/{embedded,host}/Cargo.toml and
-                        against caliptra-mcu-sw's Cargo.lock
-                        (fetched from GitHub). MODULE.bazel is
-                        checked only for the ureg git_override commit.
+                        against caliptra-mcu-sw's Cargo.lock and
+                        core/versions.toml (fetched from GitHub).
+                        MODULE.bazel is checked only for the ureg
+                        git_override commit.
   bump <new-mcu-sw-sha> — set caliptra_mcu_sw to the given SHA,
-                        derive caliptra_sw + caliptra_cfi from its
-                        Cargo.lock, write three source files
-                        (versions.bzl + both Cargo.toml).
+                        derive caliptra_cfi from its Cargo.lock and
+                        caliptra_sw from its Cargo.lock or, when
+                        caliptra-sw is a submodule there, from the
+                        HW_REV entry of core/versions.toml. Write
+                        three source files (versions.bzl + both
+                        Cargo.toml).
                         MODULE.bazel is NOT written — caliptra_sw
                         and caliptra_mcu_sw commits are now driven
                         by versions.bzl via extensions.bzl.
@@ -37,6 +41,14 @@ import subprocess
 import sys
 import tomllib
 import urllib.request
+
+# Caliptra hardware revision this checkout builds for. It selects the
+# caliptra-sw commit in caliptra-mcu-sw's core/versions.toml and the hw/
+# directory that holds the bitstream manifest. Keep it equal to
+# CALIPTRA_HW_REV in //third_party/caliptra:caliptra_build.bzl.
+HW_REV = "2.1"
+HW_REV_DIR = "hw/rev-2_1"
+CORE_VERSIONS_TOML = "core/versions.toml"
 
 # ---------------------------------------------------------------------------
 # Paths — resolved at import time from BUILD_WORKSPACE_DIRECTORY.
@@ -120,6 +132,42 @@ def extract_rev_from_cargo_lock(lock_contents: str, repo: str) -> str | None:
     )
     m = re.search(pattern, lock_contents)
     return m.group(1) if m else None
+
+
+def extract_core_pin_from_versions_toml(
+    versions_toml_contents: str, hw_rev: str
+) -> str | None:
+    """Extract the caliptra-sw commit for <hw_rev> from core/versions.toml.
+
+    caliptra-mcu-sw keeps caliptra-sw as the core/caliptra-sw submodule and
+    lists one commit per hardware revision under [versions].
+    Returns None if the revision is absent or its value is not a 40-char SHA.
+    """
+    data = tomllib.loads(versions_toml_contents)
+    value = data.get("versions", {}).get(hw_rev)
+    if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value):
+        return value
+    return None
+
+
+def find_duplicated_core_crates(lock_contents: str) -> list[str]:
+    """Return the crates that a Cargo.lock resolves from both caliptra-sw and
+    caliptra-mcu-sw.
+
+    A crate whose Cargo.lock source is caliptra-mcu-sw and whose name is that
+    of a caliptra-sw crate comes from the core/caliptra-sw submodule, at the
+    submodule's commit instead of the caliptra_sw pin. The [patch] section of
+    the Cargo.toml redirects such a crate to the pin.
+    """
+    sw = "git+https://github.com/chipsalliance/caliptra-sw?"
+    mcu_sw = "git+https://github.com/chipsalliance/caliptra-mcu-sw?"
+    sources: dict[str, set[str]] = {}
+    for package in tomllib.loads(lock_contents).get("package", []):
+        source = package.get("source", "")
+        for prefix in (sw, mcu_sw):
+            if source.startswith(prefix):
+                sources.setdefault(package["name"], set()).add(prefix)
+    return sorted(name for name, found in sources.items() if len(found) == 2)
 
 
 def extract_rev_from_cargo_toml(toml_contents: str, dep: str) -> str | None:
@@ -276,10 +324,13 @@ def replace_commit_in_module_bazel(
 # ---------------------------------------------------------------------------
 
 
-def fetch_cargo_lock(sha: str, local_checkout: pathlib.Path | None = None) -> str:
-    """Prefer local checkout at REPO_ROOT/../caliptra-mcu-sw if it exists;
+def fetch_mcu_sw_file(
+    sha: str, path: str, local_checkout: pathlib.Path | None = None
+) -> str:
+    """Return the contents of <path> in caliptra-mcu-sw at <sha>.
+
+    Prefer local checkout at REPO_ROOT/../caliptra-mcu-sw if it exists;
     fall back to raw.githubusercontent.com fetch via urllib.request.
-    Returns the Cargo.lock contents as a string.
     """
     if local_checkout is None:
         local_checkout = _local_mcu_sw_checkout()
@@ -287,24 +338,46 @@ def fetch_cargo_lock(sha: str, local_checkout: pathlib.Path | None = None) -> st
     if local_checkout.is_dir() and (local_checkout / ".git").exists():
         _info(f"Using local caliptra-mcu-sw checkout at {local_checkout}")
         result = subprocess.run(
-            ["git", "-C", str(local_checkout), "show", f"{sha}:Cargo.lock"],
+            ["git", "-C", str(local_checkout), "show", f"{sha}:{path}"],
             capture_output=True,
             text=True,
         )
         if result.returncode != 0:
             _die(
-                f"SHA {sha} not found in local checkout. "
+                f"{path} at SHA {sha} not found in local checkout. "
                 f"Try 'git fetch' in {local_checkout}."
             )
         return result.stdout
     else:
-        _info(f"Fetching Cargo.lock from GitHub for {sha}...")
+        _info(f"Fetching {path} from GitHub for {sha}...")
         url = (
             f"https://raw.githubusercontent.com/chipsalliance/"
-            f"caliptra-mcu-sw/{sha}/Cargo.lock"
+            f"caliptra-mcu-sw/{sha}/{path}"
         )
         with urllib.request.urlopen(url) as resp:
             return resp.read().decode("utf-8")
+
+
+def fetch_cargo_lock(sha: str, local_checkout: pathlib.Path | None = None) -> str:
+    """Return caliptra-mcu-sw's Cargo.lock at <sha>."""
+    return fetch_mcu_sw_file(sha, "Cargo.lock", local_checkout)
+
+
+def resolve_caliptra_sw(mcu_sha: str, lock_contents: str) -> tuple[str | None, str]:
+    """Return the caliptra-sw commit that caliptra-mcu-sw <mcu_sha> builds
+    against for HW_REV, and the name of the file it was read from.
+
+    Cargo.lock names the commit when caliptra-sw is a git dependency. When
+    caliptra-sw is the core/caliptra-sw submodule, core/versions.toml does.
+    """
+    sw = extract_rev_from_cargo_lock(lock_contents, "caliptra-sw")
+    if sw:
+        return sw, "Cargo.lock"
+    versions_toml = fetch_mcu_sw_file(mcu_sha, CORE_VERSIONS_TOML)
+    return (
+        extract_core_pin_from_versions_toml(versions_toml, HW_REV),
+        f"{CORE_VERSIONS_TOML} [{HW_REV}]",
+    )
 
 
 def resolve_latest() -> str:
@@ -408,7 +481,7 @@ def cmd_verify(args: argparse.Namespace, versions: dict) -> int:
     mcu_sha = versions["caliptra_mcu_sw"]
     lock_contents = fetch_cargo_lock(mcu_sha)
 
-    expected_sw = extract_rev_from_cargo_lock(lock_contents, "caliptra-sw")
+    expected_sw, sw_source = resolve_caliptra_sw(mcu_sha, lock_contents)
     expected_cfi = extract_rev_from_cargo_lock(lock_contents, "caliptra-cfi")
 
     actual_sw = versions["caliptra_sw"]
@@ -423,10 +496,23 @@ def cmd_verify(args: argparse.Namespace, versions: dict) -> int:
     if expected_sw != actual_sw:
         print("MISMATCH: caliptra_sw")
         print(f"  versions.bzl: {actual_sw}")
-        print(f"  Cargo.lock:   {expected_sw}")
+        print(f"  {sw_source}: {expected_sw}")
         ok = False
     else:
         print(f"OK: caliptra_sw = {actual_sw}")
+
+    # Each caliptra-sw crate resolves to one copy, at the caliptra_sw pin.
+    for cargo_toml in (_embedded_cargo_toml(), _host_cargo_toml()):
+        lock_path = cargo_toml.with_name("Cargo.lock")
+        label = lock_path.relative_to(_repo_root())
+        duplicated = find_duplicated_core_crates(lock_path.read_text())
+        if duplicated:
+            print(f"MISMATCH: {label} takes caliptra-sw crates from caliptra-mcu-sw")
+            print(f"  crates: {', '.join(duplicated)}")
+            print(f"  add them to [patch] in {cargo_toml.relative_to(_repo_root())}")
+            ok = False
+        else:
+            print(f"OK: {label} has one copy of each caliptra-sw crate")
 
     # caliptra_cfi check
     if expected_cfi != actual_cfi or expected_cfi != actual_cfi_derive:
@@ -567,11 +653,11 @@ def _do_bump_transaction(
     _info(f"Fetching Cargo.lock for caliptra-mcu-sw @ {new_mcu_sha}...")
     lock_contents = fetch_cargo_lock(new_mcu_sha)
 
-    new_sw = extract_rev_from_cargo_lock(lock_contents, "caliptra-sw")
+    new_sw, sw_source = resolve_caliptra_sw(new_mcu_sha, lock_contents)
     new_cfi = extract_rev_from_cargo_lock(lock_contents, "caliptra-cfi")
 
     if not new_sw:
-        _die("Could not find caliptra-sw rev in Cargo.lock")
+        _die(f"Could not find caliptra-sw rev in Cargo.lock or {CORE_VERSIONS_TOML}")
     if not new_cfi:
         _die("Could not find caliptra-cfi rev in Cargo.lock")
 
@@ -662,7 +748,7 @@ def _do_bump_transaction(
     print(f"                 -> {new_mcu_sha}")
     print("")
     print(f"  caliptra_sw     : {old_sw}")
-    print(f"                 -> {new_sw}  (derived from Cargo.lock)")
+    print(f"                 -> {new_sw}  (derived from {sw_source})")
     print("")
     print(f"  caliptra_cfi    : {old_cfi}")
     print(f"                 -> {new_cfi}  (derived from Cargo.lock)")
@@ -673,8 +759,12 @@ def _do_bump_transaction(
     print(f"  caliptra_dpe : {dpe_sha}  (Cargo.toml, unchanged)")
     print("  ureg         : check git_override in MODULE.bazel  (unchanged)")
     print(
+        "  otp mmap     : check @caliptra_ss_otp_ctrl_mmap in MODULE.bazel"
+        " against caliptra-sw's hw/latest/caliptra-ss submodule"
+    )
+    print(
         "  bitstream    : check @caliptra_fpga_bitstream in MODULE.bazel"
-        " against hw/fpga/bitstream_manifests/subsystem.toml"
+        f" against {HW_REV_DIR}/fpga/bitstream_manifests/subsystem.toml"
     )
     print("")
     print("------------------------------------------------------------")

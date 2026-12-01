@@ -169,8 +169,8 @@ board-side files.
 
 The bitstream is the `@caliptra_fpga_bitstream` `http_file` in
 `//MODULE.bazel`. It has to match the `caliptra_mcu_sw` pin: take the URL and
-sha256 from `hw/fpga/bitstream_manifests/subsystem.toml` at the pinned commit,
-and bump them together with the pin.
+sha256 from `hw/rev-2_1/fpga/bitstream_manifests/subsystem.toml` at the pinned
+commit, and bump them together with the pin.
 
 ## Troubleshooting
 
