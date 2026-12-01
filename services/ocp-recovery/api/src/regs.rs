@@ -31,7 +31,7 @@ pub use prot_cap::*;
 pub use recovery_ctrl::*;
 pub use recovery_status::*;
 
-use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 use crate::command::{Length, RecoveryCommand};
 use crate::error::WireError;
@@ -102,6 +102,28 @@ pub enum ProtocolError {
     General = 0xff,
 }
 
+/// The component memory space (CMS) index, which the CMS field of
+/// `RECOVERY_CTRL`, `INDIRECT_CTRL` and `INDIRECT_FIFO_CTRL` holds. The spec
+/// gives the CMS field the range 0 to 255, so every byte value is an index.
+/// `Default` gives the default index the spec names for `RECOVERY_CTRL`.
+#[repr(transparent)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, FromBytes, IntoBytes, Immutable, KnownLayout,
+)]
+pub struct ComponentMemorySpace(u8);
+
+impl ComponentMemorySpace {
+    /// The index that the CMS byte `byte` holds.
+    pub const fn new(byte: u8) -> Self {
+        Self(byte)
+    }
+
+    /// The CMS byte that holds the index.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 // ============================================================================
 // Helpers for the register files
 // ============================================================================
@@ -159,6 +181,28 @@ fn decode_field<T: TryFromBytes + KnownLayout + Immutable>(
     })
 }
 
+/// The field at byte `OFFSET` of a write from the Recovery Agent, for a
+/// field type that takes every byte value. `OFFSET` is a parameter of the
+/// type and not of [`FieldAt::read`], so a caller names only the offset and
+/// the compiler infers the field type and the length of the write.
+struct FieldAt<const OFFSET: usize>;
+
+impl<const OFFSET: usize> FieldAt<OFFSET> {
+    /// Reads the field from `write`. The build fails if the field ends after
+    /// the last byte of `write`, so `read` returns the field without a
+    /// `Result`.
+    fn read<T: FromBytes + IntoBytes, const N: usize>(write: &[u8; N]) -> T {
+        const { assert!(OFFSET + size_of::<T>() <= N) };
+        // The zerocopy reads return a `Result` and the crate denies
+        // `unwrap`, so `read` copies the bytes into a zeroed field.
+        let mut field = T::new_zeroed();
+        field
+            .as_mut_bytes()
+            .copy_from_slice(&write[OFFSET..OFFSET + size_of::<T>()]);
+        field
+    }
+}
+
 /// Returns a write off the wire as the array a fixed-length register takes,
 /// or [`WireError::LengthMismatch`] for another length.
 fn sized_write<const N: usize>(
@@ -169,6 +213,44 @@ fn sized_write<const N: usize>(
         command,
         got: bytes.len(),
     })
+}
+
+// ============================================================================
+// Test helpers for the register files
+// ============================================================================
+
+/// A CMS index other than the default, so a test can tell a stored CMS byte
+/// from the default. The value is no valid image selection, activation or
+/// FIFO reset byte, so a CMS byte written at the offset of one of those
+/// fields makes `decode_field` refuse the write.
+#[cfg(test)]
+const IMAGE_CMS: ComponentMemorySpace = ComponentMemorySpace::new(0x5a);
+
+/// A second CMS index, different from both the default and [`IMAGE_CMS`].
+#[cfg(test)]
+const OTHER_CMS: ComponentMemorySpace = ComponentMemorySpace::new(0x11);
+
+/// Checks that `from_wire` returns `Ok` with the same `N` bytes for a write
+/// of exactly `N` bytes, and refuses a write 1 byte short and 1 byte long with
+/// [`WireError::LengthMismatch`] for `command`.
+#[cfg(test)]
+#[track_caller]
+fn assert_from_wire_accepts_only_the_exact_length<const N: usize>(
+    from_wire: fn(&[u8]) -> Result<&[u8; N], WireError>,
+    command: RecoveryCommand,
+) {
+    // Each byte holds its offset, so the `Ok` check fails when `from_wire`
+    // returns `N` bytes that start at another offset.
+    let write: [u8; N] = core::array::from_fn(|offset| offset as u8);
+    let twice = [write; 2];
+    let wire = twice.as_flattened();
+    assert_eq!(from_wire(&wire[..N]), Ok(&write));
+    for len in [N - 1, N + 1] {
+        assert_eq!(
+            from_wire(&wire[..len]),
+            Err(WireError::LengthMismatch { command, got: len })
+        );
+    }
 }
 
 /// Replaces byte `offset` of the valid `write` with `value` and applies the
@@ -199,4 +281,30 @@ fn assert_write_refused<R: IntoBytes + Immutable + Copy, const N: usize>(
     );
     assert_eq!(register.as_bytes(), before.as_bytes());
     err
+}
+
+#[cfg(test)]
+mod tests {
+    use zerocopy::little_endian::U32;
+
+    use super::*;
+
+    #[test]
+    fn field_at_reads_the_field_at_the_offset() {
+        // A `U32` that starts after the first byte and ends before the last.
+        const OFFSET: usize = 1;
+        // Each byte holds its offset, so a read from another offset or in
+        // another byte order returns another value.
+        let write: [u8; OFFSET + size_of::<U32>() + 1] =
+            core::array::from_fn(|offset| offset as u8);
+        let field: U32 = FieldAt::<OFFSET>::read(&write);
+        assert_eq!(field, U32::from_bytes([1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn image_cms_is_no_valid_byte_of_the_enum_fields() {
+        assert!(decode_byte::<ImageSelection>(IMAGE_CMS.get()).is_none());
+        assert!(decode_byte::<RecoveryImageActivation>(IMAGE_CMS.get()).is_none());
+        assert!(decode_byte::<FifoReset>(IMAGE_CMS.get()).is_none());
+    }
 }

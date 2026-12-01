@@ -176,7 +176,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::regs::assert_write_refused;
+    use crate::regs::{assert_from_wire_accepts_only_the_exact_length, assert_write_refused};
 
     /// The value above [`ForcedRecovery::NoForcedRecovery`], which the spec
     /// marks "Reserved" for the forced recovery byte.
@@ -185,6 +185,14 @@ mod tests {
     /// The value above [`InterfaceControl::Enabled`], which the spec does not
     /// define for the interface control byte.
     const UNDEFINED_INTERFACE_CONTROL: u8 = InterfaceControl::Enabled as u8 + 1;
+
+    #[test]
+    fn from_wire_accepts_only_the_exact_length() {
+        assert_from_wire_accepts_only_the_exact_length(
+            DeviceReset::from_wire,
+            RecoveryCommand::DeviceReset,
+        );
+    }
 
     #[test]
     fn agent_write_puts_each_field_in_its_byte() {
