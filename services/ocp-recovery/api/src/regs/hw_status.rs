@@ -349,9 +349,12 @@ mod tests {
     fn each_hw_status_setter_writes_only_its_byte() {
         let len = HwVendorStatusLen::new(HwVendorStatusLen::MAX).unwrap();
         let bits = HwStatusBits::all();
+        // A setter case: the offset of a byte in `HwStatus`, the value the
+        // setter writes into that byte, and the setter.
+        type SetterCase = (usize, u8, fn(&mut HwStatus));
         // 1 case per byte, so a new field without a setter case fails the
         // build.
-        let setters: [(usize, u8, fn(&mut HwStatus)); HwStatus::SIZE] = [
+        let setters: [SetterCase; HwStatus::SIZE] = [
             (offset_of!(HwStatus, hw_status), bits.bits(), |s| {
                 s.set_status(HwStatusBits::all())
             }),
