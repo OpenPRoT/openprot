@@ -10,6 +10,7 @@ pub mod hace;
 pub mod hal;
 pub mod i2c;
 pub mod i3c;
+pub mod mmio;
 pub mod otp;
 pub mod scu;
 pub mod sgpiom;
