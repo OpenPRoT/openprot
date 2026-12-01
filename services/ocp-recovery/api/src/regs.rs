@@ -36,8 +36,12 @@ use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 use crate::command::{Length, RecoveryCommand};
 use crate::error::WireError;
 
+// ============================================================================
+// Field types that the register files share
+// ============================================================================
+
 bitflags::bitflags! {
-    /// The capability bits of `PROT_CAP` bytes 10 and 11.
+    /// The bits of the `PROT_CAP` capabilities field.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Capabilities: u16 {
         /// The device serves `DEVICE_ID`.
@@ -73,7 +77,7 @@ bitflags::bitflags! {
     }
 }
 
-/// The protocol error codes of `DEVICE_STATUS` byte 1.
+/// The protocol error codes of the `DEVICE_STATUS` protocol error field.
 ///
 /// The device latches the code and clears it when the Recovery Agent reads
 /// `DEVICE_STATUS`.
@@ -98,6 +102,10 @@ pub enum ProtocolError {
     General = 0xff,
 }
 
+// ============================================================================
+// Helpers for the register files
+// ============================================================================
+
 /// Whether the size of `T` equals the length the command table gives
 /// `command`: the whole length of a fixed command, or the minimum length of
 /// a [`Length::Range`] command, the fixed bytes before the vendor data. A
@@ -111,13 +119,17 @@ const fn struct_matches_command_table<T>(command: RecoveryCommand) -> bool {
     }
 }
 
-// The asserts pin both answers of `struct_matches_command_table`.
+// The asserts pin both answers of `struct_matches_command_table`. The
+// asserts that expect `true` state the spec lengths of `PROT_CAP` and of the
+// fixed fields of `DEVICE_STATUS` again, so a wrong command table fails the
+// build. The asserts that expect `false` use a length 1 byte off.
 const _: () = {
     use RecoveryCommand::{DeviceStatus, ProtCap, Vendor};
     assert!(struct_matches_command_table::<[u8; 15]>(ProtCap));
     assert!(!struct_matches_command_table::<[u8; 14]>(ProtCap));
     assert!(struct_matches_command_table::<[u8; 7]>(DeviceStatus));
     assert!(!struct_matches_command_table::<[u8; 8]>(DeviceStatus));
+    // A `Length::Payload` command matches no struct, not even 1 byte.
     assert!(!struct_matches_command_table::<[u8; 1]>(Vendor));
 };
 

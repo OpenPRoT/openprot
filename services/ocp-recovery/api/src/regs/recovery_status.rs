@@ -2,11 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! [`RecoveryStatus`] and the types of its fields.
+//!
+//! The register on the wire, with the struct field that holds each part.
+//! The `offset_of!` assert below [`RecoveryStatus`] checks the byte numbers.
+//!
+//! ```text
+//! RECOVERY_STATUS (RecoveryStatus)
+//!          +----------------------+
+//! byte 0   | status               |  bits 0 to 3: RecoveryState
+//!          |                      |  bits 4 to 7: ImageIndex
+//!          +----------------------+
+//! byte 1   | vendor_status        |  vendor-defined
+//!          +----------------------+
+//! ```
+
+use core::mem::offset_of;
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 use super::{decode_byte, struct_matches_command_table};
 use crate::command::{Access, RecoveryCommand};
+
+// ============================================================================
+// Field types of RECOVERY_STATUS
+// ============================================================================
 
 /// The recovery states of `RECOVERY_STATUS`, in the lower half of the status
 /// byte.
@@ -56,9 +75,6 @@ impl ImageIndex {
     }
 }
 
-// The spec gives the state the lower half of the status byte and the image
-// index the upper half.
-const _: () = assert!(RecoveryStatus::INDEX_SHIFT as u32 == u8::BITS / 2);
 // `ImageIndex::new` returns `None` for an index above `ImageIndex::MAX` and
 // accepts `ImageIndex::MAX`.
 const _: () = assert!(ImageIndex::new(ImageIndex::MAX + 1).is_none());
@@ -66,6 +82,10 @@ const _: () = assert!(matches!(
     ImageIndex::new(ImageIndex::MAX),
     Some(index) if index.get() == ImageIndex::MAX
 ));
+
+// ============================================================================
+// RECOVERY_STATUS
+// ============================================================================
 
 /// `RECOVERY_STATUS`, which reports the recovery state and the image it
 /// refers to.
@@ -139,10 +159,15 @@ const _: () = assert!(matches!(
     Access::ReadOnly
 ));
 
+// The byte numbers of section 9.2 are the truth for the field order.
+const _: () = assert!(offset_of!(RecoveryStatus, vendor_status) == 1);
+
+// The spec gives the state the lower half of the status byte and the image
+// index the upper half.
+const _: () = assert!(RecoveryStatus::INDEX_SHIFT as u32 == u8::BITS / 2);
+
 #[cfg(test)]
 mod tests {
-    use core::mem::offset_of;
-
     use super::*;
 
     /// Every bit set, so a `set_vendor_status` that also wrote the status byte
