@@ -1,18 +1,22 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! SHA-2 driver that uses the Caliptra core.
+//! SHA-2 and SHAKE256 driver that uses the Caliptra core.
 //!
 //! The VeeR core of the MCU has no hash hardware of its own. This driver
 //! sends the `CM_SHA_INIT`, `CM_SHA_UPDATE` and `CM_SHA_FINAL` commands of the
 //! Caliptra cryptographic mailbox, as caliptra-mcu-sw
-//! `runtime/userspace/api/caliptra-api/src/sha.rs` does. The requests and
-//! responses are defined in the caliptra-sw `caliptra-api` crate
-//! (`api/src/mailbox.rs`). This driver imports its command codes and sizes
-//! from that crate.
+//! `runtime/userspace/api/caliptra-api/src/sha.rs` does, and the
+//! `CM_SHAKE256_INIT`, `CM_SHAKE256_UPDATE` and `CM_SHAKE256_FINAL` commands.
+//! The requests and responses are defined in the caliptra-sw `caliptra-api`
+//! crate (`api/src/mailbox.rs`). This driver imports its command codes and
+//! sizes from that crate.
 //!
-//! Implements the scoped and owned digest HAL traits for SHA-384 and SHA-512.
-//! The `CM_SHA` commands do not support SHA-256.
+//! Implements the scoped and owned digest HAL traits for SHA-384, SHA-512
+//! and SHAKE256 with a 512-bit output. The `CM_SHA` commands do not support
+//! SHA-256, and the `CM_SHAKE256` commands return 64 bytes of output.
+//!
+//! # SHA-2
 //!
 //! Caliptra keeps no state for a SHA computation between commands.
 //! `CM_SHA_INIT` and `CM_SHA_UPDATE` return a 200-byte context that holds the
@@ -21,23 +25,39 @@
 //! needs no cleanup. After a method of a computation returns an error, do not
 //! continue the computation: part of the input may already have been hashed.
 //!
+//! # SHAKE256
+//!
+//! Caliptra keeps the state of a SHAKE256 computation in its SHA-3 hardware,
+//! so only one SHAKE256 computation can be in progress. `CM_SHAKE256_INIT`
+//! and `CM_SHAKE256_UPDATE` return a 44-byte context that names the
+//! computation, and the next command passes it back. Caliptra ends a
+//! computation when it starts another one or when it uses the SHA-3 hardware
+//! for another command, such as a DPE command of the MLDSA-87 profile that
+//! makes Caliptra sign a certificate. The later commands of the computation
+//! that ended then fail. A computation that is dropped needs no cleanup.
+//!
+//! # Speed
+//!
 //! Each `update` with data sends at least one command, so many small updates
 //! are slow.
 
 #![no_std]
 
 use caliptra_api::mailbox::{
-    CmHashAlgorithm, CmShaInitResp, CommandId, MailboxRespHeader, CMB_SHA_CONTEXT_SIZE,
-    MAX_CMB_DATA_SIZE,
+    CmHashAlgorithm, CmShaInitResp, CmShake256FinalResp, CmShake256InitResp, CommandId,
+    MailboxRespHeader, CMB_SHAKE256_CONTEXT_SIZE, CMB_SHA_CONTEXT_SIZE, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::digest::{
-    owned, scoped, Digest, Error, ErrorKind, ErrorType, Sha2_384, Sha2_512,
+    owned, scoped, Digest, Error, ErrorKind, ErrorType, Sha2_384, Sha2_512, Shake256_512,
 };
 use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_SHA_INIT: u32 = CommandId::CM_SHA_INIT.0;
 const CM_SHA_UPDATE: u32 = CommandId::CM_SHA_UPDATE.0;
 const CM_SHA_FINAL: u32 = CommandId::CM_SHA_FINAL.0;
+const CM_SHAKE256_INIT: u32 = CommandId::CM_SHAKE256_INIT.0;
+const CM_SHAKE256_UPDATE: u32 = CommandId::CM_SHAKE256_UPDATE.0;
+const CM_SHAKE256_FINAL: u32 = CommandId::CM_SHAKE256_FINAL.0;
 
 /// Size in words of the context.
 const CONTEXT_WORDS: usize = CMB_SHA_CONTEXT_SIZE / 4;
@@ -55,6 +75,21 @@ const MAX_DIGEST_WORDS: usize = 16;
 type State = [u32; HEADER_WORDS + CONTEXT_WORDS];
 
 const _: () = assert!(size_of::<State>() == size_of::<CmShaInitResp>());
+
+/// Size in words of the context of a SHAKE256 computation.
+const SHAKE_CONTEXT_WORDS: usize = CMB_SHAKE256_CONTEXT_SIZE / 4;
+
+/// Size in words of the output of a SHAKE256 computation.
+const SHAKE_OUTPUT_WORDS: usize = 16;
+
+/// The response to a `CM_SHAKE256_INIT` or `CM_SHAKE256_UPDATE` command: the
+/// header and the context. A computation keeps the whole response, as a
+/// SHA-2 computation does.
+type ShakeState = [u32; HEADER_WORDS + SHAKE_CONTEXT_WORDS];
+
+const _: () = assert!(size_of::<ShakeState>() == size_of::<CmShake256InitResp>());
+
+const _: () = assert!(size_of::<CmShake256FinalResp>() == (HEADER_WORDS + SHAKE_OUTPUT_WORDS) * 4);
 
 /// Returns the context words that are in `state`.
 fn context(state: &[u32]) -> &[u32] {
@@ -85,7 +120,8 @@ impl Error for CaliptraShaError {
     }
 }
 
-/// SHA-2 driver that uses the Caliptra core through its mailbox.
+/// SHA-2 and SHAKE256 driver that uses the Caliptra core through its
+/// mailbox.
 pub struct CaliptraSha<'m> {
     mailbox: &'m Mailbox,
 }
@@ -95,18 +131,20 @@ impl<'m> CaliptraSha<'m> {
         Self { mailbox }
     }
 
-    /// Receives the response to a `CM_SHA_INIT` or `CM_SHA_UPDATE` command.
-    fn receive_state(&mut self, state: &mut State) -> Result<(), CaliptraShaError> {
+    /// Receives the response to a command that returns a context: the
+    /// `INIT` or `UPDATE` command of `CM_SHA` or `CM_SHAKE256`.
+    fn receive_state(&mut self, state: &mut [u32]) -> Result<(), CaliptraShaError> {
         let result = match self.mailbox.receive(&mut [ResponsePart::Words(state)]) {
-            Ok(len) if len == size_of::<State>() => Ok(()),
+            Ok(len) if len == size_of_val(state) => Ok(()),
             Ok(_) => Err(CaliptraShaError::InvalidResponse),
             Err(error) => Err(error.into()),
         };
         if result.is_err() {
             // A failed receive may have overwritten part of the context,
-            // so this clears it. Caliptra rejects a context of zeros, because
-            // its hash algorithm field is then the reserved value 0, so later
-            // commands of this computation fail.
+            // so this clears it. Caliptra rejects a context of zeros, so
+            // later commands of this computation fail. In a SHA-2 context
+            // the hash algorithm field is then the reserved value 0. A
+            // SHAKE256 context of zeros fails authenticated decryption.
             state.fill(0);
         }
         result
@@ -168,6 +206,64 @@ impl<'m> CaliptraSha<'m> {
             .zip(digest)
             .for_each(|(dst, src)| *dst = src);
         Ok(Digest::new(value))
+    }
+}
+
+impl CaliptraSha<'_> {
+    /// Starts a SHAKE256 computation with no message bytes.
+    fn shake_start(&mut self) -> Result<ShakeState, CaliptraShaError> {
+        // The body of CmShake256InitReq is the input size and the input.
+        self.mailbox
+            .send(CM_SHAKE256_INIT, &[RequestPart::Words(&[0])])?;
+        let mut state = [0; HEADER_WORDS + SHAKE_CONTEXT_WORDS];
+        self.receive_state(&mut state)?;
+        Ok(state)
+    }
+
+    /// Appends `data` to the message of a SHAKE256 computation.
+    fn shake_update(
+        &mut self,
+        state: &mut ShakeState,
+        data: &[u8],
+    ) -> Result<(), CaliptraShaError> {
+        // One command takes at most `MAX_CMB_DATA_SIZE` message bytes.
+        for input in data.chunks(MAX_CMB_DATA_SIZE) {
+            // The body of CmShake256UpdateReq is the context, the input size
+            // and the input.
+            self.mailbox.send(
+                CM_SHAKE256_UPDATE,
+                &[
+                    RequestPart::Words(context(state)),
+                    RequestPart::Words(&[input.len() as u32]),
+                    RequestPart::Bytes(input),
+                ],
+            )?;
+            self.receive_state(state)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the first 64 bytes of the SHAKE256 output for the message.
+    fn shake_finish(
+        &mut self,
+        state: &ShakeState,
+    ) -> Result<Digest<SHAKE_OUTPUT_WORDS>, CaliptraShaError> {
+        // The request is a CmShake256FinalReq with no input. The response is
+        // the header and the output.
+        let body = [RequestPart::Words(context(state)), RequestPart::Words(&[0])];
+        let mut response = [0u32; HEADER_WORDS + SHAKE_OUTPUT_WORDS];
+        let len = self.mailbox.execute(
+            CM_SHAKE256_FINAL,
+            &body,
+            &mut [ResponsePart::Words(&mut response)],
+        )?;
+        if len != size_of_val(&response) {
+            return Err(CaliptraShaError::InvalidResponse);
+        }
+        let [_checksum, _fips_status, output @ ..] = response;
+        // Caliptra returns the output as bytes. The words in memory hold
+        // those bytes in order, as for a SHA-2 digest.
+        Ok(Digest::new(output))
     }
 }
 
@@ -261,3 +357,75 @@ macro_rules! impl_sha2 {
 
 impl_sha2!(Sha2_384, CmHashAlgorithm::Sha384 as u32, 12);
 impl_sha2!(Sha2_512, CmHashAlgorithm::Sha512 as u32, 16);
+
+/// A SHAKE256 computation that borrows the driver.
+pub struct ShakeOp<'a, 'm> {
+    sha: &'a mut CaliptraSha<'m>,
+    state: ShakeState,
+}
+
+impl ErrorType for ShakeOp<'_, '_> {
+    type Error = CaliptraShaError;
+}
+
+impl scoped::DigestOp for ShakeOp<'_, '_> {
+    type Output = Digest<SHAKE_OUTPUT_WORDS>;
+
+    fn update(&mut self, input: &[u8]) -> Result<(), Self::Error> {
+        self.sha.shake_update(&mut self.state, input)
+    }
+
+    fn finalize(self) -> Result<Self::Output, Self::Error> {
+        self.sha.shake_finish(&self.state)
+    }
+}
+
+/// A SHAKE256 computation that owns the driver.
+pub struct OwnedShakeOp<'m> {
+    sha: CaliptraSha<'m>,
+    state: ShakeState,
+}
+
+impl ErrorType for OwnedShakeOp<'_> {
+    type Error = CaliptraShaError;
+}
+
+impl<'m> owned::DigestOp for OwnedShakeOp<'m> {
+    type Output = Digest<SHAKE_OUTPUT_WORDS>;
+    type Controller = CaliptraSha<'m>;
+
+    fn update(mut self, data: &[u8]) -> Result<Self, Self::Error> {
+        self.sha.shake_update(&mut self.state, data)?;
+        Ok(self)
+    }
+
+    fn finalize(mut self) -> Result<(Self::Output, Self::Controller), Self::Error> {
+        let output = self.sha.shake_finish(&self.state)?;
+        Ok((output, self.sha))
+    }
+
+    fn cancel(self) -> Self::Controller {
+        self.sha
+    }
+}
+
+impl<'m> scoped::DigestInit<Shake256_512> for CaliptraSha<'m> {
+    type OpContext<'a>
+        = ShakeOp<'a, 'm>
+    where
+        Self: 'a;
+
+    fn init(&mut self, _: Shake256_512) -> Result<Self::OpContext<'_>, Self::Error> {
+        let state = self.shake_start()?;
+        Ok(ShakeOp { sha: self, state })
+    }
+}
+
+impl<'m> owned::DigestInit<Shake256_512> for CaliptraSha<'m> {
+    type Context = OwnedShakeOp<'m>;
+
+    fn init(mut self, _: Shake256_512) -> Result<Self::Context, Self::Error> {
+        let state = self.shake_start()?;
+        Ok(OwnedShakeOp { sha: self, state })
+    }
+}
