@@ -4,11 +4,22 @@
 use self::common::{
     AspeedChipVersion, AspeedOtpRegion, Logger, OtpError, SessionInfo, StrapStatus,
 };
-use ast1060_pac::Secure;
 use core::fmt::Write;
+use core::ops::Deref;
 use embedded_hal::delay::DelayNs;
 
+// The token constructor reaches the rest of the HAL; the host unit-test crate compiles this file
+// alone, without it.
+#[cfg(not(test))]
+use crate::scu::Scu;
+#[cfg(not(test))]
+use crate::tokens::Owned;
+
 type SbRegBlock = ast1060_pac::secure::RegisterBlock;
+
+/// A secure-boot register block: `ast1060_pac::Secure`, or any type that derefs to it.
+pub trait SecureBlock: Deref<Target = SbRegBlock> {}
+impl<T: Deref<Target = SbRegBlock>> SecureBlock for T {}
 
 pub mod common;
 
@@ -34,9 +45,12 @@ pub enum OtpSoak {
     SoakProg = 2,
 }
 
-pub struct OtpController<L: Logger> {
-    sb: &'static SbRegBlock,
-    scu_base: *const ast1060_pac::scu::RegisterBlock,
+/// OTP controller. `S` is the secure-boot register block that owns the OTP registers, for
+/// example `ast1060_pac::Secure`. Build it from the block's token:
+/// `OtpController::new(p.secure, &scu, logger)`.
+pub struct OtpController<S, L: Logger> {
+    sb: S,
+    chip_version: AspeedChipVersion,
     locked: bool,
     pub logger: L,
 }
@@ -185,33 +199,51 @@ pub static REGION_INFO: &[RegionInfo] = &[
 ];
 // INVARIANT: REGION_INFO must stay ordered by AspeedOtpRegion discriminant; code indexes it by `region as usize`.
 
-impl<L: Logger> OtpController<L> {
-    /// # Safety
-    /// `scu_base` must point to a valid SCU register block for the lifetime of this controller.
-    pub unsafe fn new(scu_base: *const ast1060_pac::scu::RegisterBlock, logger: L) -> Self {
+/// Decode the chip revision from the SCU's two revision registers (`scu004`, `scu014`).
+fn decode_chip_version(revid0: u32, revid1: u32) -> AspeedChipVersion {
+    if revid0 == ID0_AST1060A1 && revid1 == ID1_AST1060A1 {
+        return AspeedChipVersion::Ast1060A1;
+    } else if revid0 == ID0_AST1060A2 && revid1 == ID1_AST1060A2
+        || revid0 == ID0_AST1060A2_ENG && revid1 == ID1_AST1060A2_ENG
+    {
+        return AspeedChipVersion::Ast1060A2;
+    }
+    AspeedChipVersion::Unknown
+}
+
+#[cfg(not(test))]
+impl<S: SecureBlock, L: Logger> OtpController<S, L> {
+    /// Take ownership of the OTP registers, proven by the secure block's token
+    /// (`Peripherals::secure`).
+    ///
+    /// The SCU is only read, once, for the chip revision, so it is lent for the call and not
+    /// kept.
+    pub fn new<T>(secure: T, scu: &Scu, logger: L) -> Self
+    where
+        T: Owned<Pac = S>,
+    {
+        let regs = scu.regs();
+        let chip_version =
+            decode_chip_version(regs.scu004().read().bits(), regs.scu014().read().bits());
+        Self::from_block(secure.release(), chip_version, logger)
+    }
+}
+
+impl<S: SecureBlock, L: Logger> OtpController<S, L> {
+    /// Build the controller over a secure block that is not reached through a token, with a
+    /// chip revision the caller already knows. Kernel code should use `new`.
+    pub fn from_block(sb: S, chip_version: AspeedChipVersion, logger: L) -> Self {
         Self {
-            sb: unsafe { &*Secure::PTR },
-            scu_base,
+            sb,
+            chip_version,
             locked: false,
             logger,
         }
     }
 
-    fn scu_regs(&self) -> &ast1060_pac::scu::RegisterBlock {
-        unsafe { &*self.scu_base }
-    }
+    /// The chip revision, read from the SCU when the controller was built.
     pub fn chip_version(&self) -> AspeedChipVersion {
-        let revid0 = self.scu_regs().scu004().read().bits();
-        let revid1 = self.scu_regs().scu014().read().bits();
-
-        if revid0 == ID0_AST1060A1 && revid1 == ID1_AST1060A1 {
-            return AspeedChipVersion::Ast1060A1;
-        } else if revid0 == ID0_AST1060A2 && revid1 == ID1_AST1060A2
-            || revid0 == ID0_AST1060A2_ENG && revid1 == ID1_AST1060A2_ENG
-        {
-            return AspeedChipVersion::Ast1060A2;
-        }
-        AspeedChipVersion::Unknown
+        self.chip_version
     }
     pub fn wait_complete(&self) -> bool {
         let mut tries: u32 = 1000;
@@ -1206,13 +1238,12 @@ mod tests {
     // Tests only touch the first 10 words; buffer must cover the full struct for the pointer cast to be valid.
     const SECURE_WORDS: usize = core::mem::size_of::<SbRegBlock>().div_ceil(4);
     static FAKE_SECURE: [u32; SECURE_WORDS] = [0u32; SECURE_WORDS];
-    static FAKE_SCU: [u32; 16] = [0u32; 16];
 
     // Read-only paths only; writing the non-mut FAKE_SECURE static is UB.
-    unsafe fn make_ctrl() -> OtpController<NoOpLogger> {
+    unsafe fn make_ctrl() -> OtpController<&'static SbRegBlock, NoOpLogger> {
         OtpController {
             sb: unsafe { &*(FAKE_SECURE.as_ptr() as *const SbRegBlock) },
-            scu_base: FAKE_SCU.as_ptr() as *const _,
+            chip_version: AspeedChipVersion::Unknown,
             locked: false,
             logger: NoOpLogger,
         }
@@ -1229,12 +1260,15 @@ mod tests {
     // Uses Box::leak so the buffer is 'static (required by the sb field type)
     // without sharing state between tests. Memory is reclaimed when the test
     // process exits.
-    unsafe fn make_ctrl_buf() -> (OtpController<NoOpLogger>, &'static mut [u32; SECURE_WORDS]) {
+    unsafe fn make_ctrl_buf() -> (
+        OtpController<&'static SbRegBlock, NoOpLogger>,
+        &'static mut [u32; SECURE_WORDS],
+    ) {
         let buf: &'static mut [u32; SECURE_WORDS] = Box::leak(Box::new([0u32; SECURE_WORDS]));
         buf[STATUS_IDX] = STATUS_IDLE;
         let ctrl = OtpController {
             sb: unsafe { &*(buf.as_ptr() as *const SbRegBlock) },
-            scu_base: FAKE_SCU.as_ptr() as *const _,
+            chip_version: AspeedChipVersion::Unknown,
             locked: false,
             logger: NoOpLogger,
         };
@@ -1436,39 +1470,36 @@ mod tests {
 
     #[test]
     fn chip_version_ast1060a1() {
-        let mut scu_buf = [0u32; 16];
-        scu_buf[1] = ID0_AST1060A1;
-        scu_buf[5] = ID1_AST1060A1;
-        let ctrl = unsafe {
-            OtpController {
-                sb: &*(FAKE_SECURE.as_ptr() as *const SbRegBlock),
-                scu_base: scu_buf.as_ptr() as *const _,
-                locked: false,
-                logger: NoOpLogger,
-            }
-        };
-        assert_eq!(ctrl.chip_version(), AspeedChipVersion::Ast1060A1);
+        assert_eq!(
+            decode_chip_version(ID0_AST1060A1, ID1_AST1060A1),
+            AspeedChipVersion::Ast1060A1
+        );
     }
 
     #[test]
     fn chip_version_ast1060a2() {
-        let mut scu_buf = [0u32; 16];
-        scu_buf[1] = ID0_AST1060A2;
-        scu_buf[5] = ID1_AST1060A2;
-        let ctrl = unsafe {
-            OtpController {
-                sb: &*(FAKE_SECURE.as_ptr() as *const SbRegBlock),
-                scu_base: scu_buf.as_ptr() as *const _,
-                locked: false,
-                logger: NoOpLogger,
-            }
-        };
-        assert_eq!(ctrl.chip_version(), AspeedChipVersion::Ast1060A2);
+        assert_eq!(
+            decode_chip_version(ID0_AST1060A2, ID1_AST1060A2),
+            AspeedChipVersion::Ast1060A2
+        );
+    }
+
+    #[test]
+    fn chip_version_ast1060a2_engineering() {
+        assert_eq!(
+            decode_chip_version(ID0_AST1060A2_ENG, ID1_AST1060A2_ENG),
+            AspeedChipVersion::Ast1060A2
+        );
     }
 
     #[test]
     fn chip_version_unknown() {
-        let ctrl = unsafe { make_ctrl() }; // FAKE_SCU all-zeros → no ID match
+        assert_eq!(decode_chip_version(0, 0), AspeedChipVersion::Unknown);
+    }
+
+    #[test]
+    fn chip_version_is_the_one_the_controller_was_built_with() {
+        let ctrl = unsafe { make_ctrl() };
         assert_eq!(ctrl.chip_version(), AspeedChipVersion::Unknown);
     }
 
