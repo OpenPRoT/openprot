@@ -38,7 +38,7 @@ pub mod error;
 pub mod regs;
 
 pub use command::{Access, Length, RecoveryCommand, Scope, Transport};
-pub use error::WireError;
+pub use error::{ResponseError, WireError};
 pub use regs::{Capabilities, ProtocolError};
 
 /// Largest payload of `INDIRECT_DATA` and `INDIRECT_FIFO_DATA` in 1 SMBus

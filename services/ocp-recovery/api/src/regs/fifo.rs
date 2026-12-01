@@ -48,6 +48,7 @@ use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 use super::{
     decode_field, sized_write, struct_matches_command_table, ComponentMemorySpace, FieldAt,
+    RecoveryRegister,
 };
 use crate::command::{Access, RecoveryCommand};
 use crate::error::WireError;
@@ -247,11 +248,15 @@ impl IndirectFifoCtrl {
     }
 }
 
+impl RecoveryRegister for IndirectFifoCtrl {
+    const COMMAND: RecoveryCommand = RecoveryCommand::IndirectFifoCtrl;
+}
+
 // `IndirectFifoCtrl` has the length the command table gives
 // `INDIRECT_FIFO_CTRL`, and the command table lets the Recovery Agent write the
 // register.
 const _: () = assert!(struct_matches_command_table::<IndirectFifoCtrl>(
-    RecoveryCommand::IndirectFifoCtrl
+    IndirectFifoCtrl::COMMAND
 ));
 const _: () = assert!(matches!(
     RecoveryCommand::IndirectFifoCtrl.access(),
@@ -517,11 +522,15 @@ impl IndirectFifoStatus {
     }
 }
 
+impl RecoveryRegister for IndirectFifoStatus {
+    const COMMAND: RecoveryCommand = RecoveryCommand::IndirectFifoStatus;
+}
+
 // `IndirectFifoStatus` has the length the command table gives
 // `INDIRECT_FIFO_STATUS`, and the command table makes the register read-only to
 // the Recovery Agent, so `IndirectFifoStatus` has no `apply_agent_write`.
 const _: () = assert!(struct_matches_command_table::<IndirectFifoStatus>(
-    RecoveryCommand::IndirectFifoStatus
+    IndirectFifoStatus::COMMAND
 ));
 const _: () = assert!(matches!(
     RecoveryCommand::IndirectFifoStatus.access(),

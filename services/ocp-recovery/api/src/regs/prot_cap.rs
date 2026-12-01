@@ -45,8 +45,10 @@ use core::mem::offset_of;
 use zerocopy::little_endian::U16;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
-use super::{struct_matches_command_table, Capabilities};
+use super::recovery_register::parse_by_command_length;
+use super::{struct_matches_command_table, Capabilities, RecoveryRegister};
 use crate::command::RecoveryCommand;
+use crate::error::ResponseError;
 
 // ============================================================================
 // Field values and types of PROT_CAP
@@ -55,7 +57,9 @@ use crate::command::RecoveryCommand;
 /// The magic string that opens `PROT_CAP`, "OCP RECV" in ASCII.
 pub const PROT_CAP_MAGIC: [u8; 8] = *b"OCP RECV";
 
-const PROT_CAP_VERSION_MAJOR: u8 = 1;
+/// The major version that the crate implements. The device reports the major
+/// version it implements in byte 8 of `PROT_CAP`.
+pub const PROT_CAP_VERSION_MAJOR: u8 = 1;
 
 const PROT_CAP_VERSION_MINOR: u8 = 1;
 
@@ -157,22 +161,31 @@ impl ProtCap {
     }
 }
 
-/// Operations only the Recovery Agent performs.
-impl ProtCap {
-    /// Reads `PROT_CAP` as a Recovery Agent receives it, or `None` if the
-    /// bytes have the wrong length, do not open with [`PROT_CAP_MAGIC`] or
-    /// carry another major version. `parse` does not check the minor version
-    /// field, so `parse` also returns the `PROT_CAP` of a device that reports
-    /// another minor version.
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let cap = Self::read_from_bytes(bytes).ok()?;
-        (cap.magic == PROT_CAP_MAGIC && cap.version_major == PROT_CAP_VERSION_MAJOR).then_some(cap)
+impl RecoveryRegister for ProtCap {
+    const COMMAND: RecoveryCommand = RecoveryCommand::ProtCap;
+
+    /// Reads `PROT_CAP` as a Recovery Agent receives it. `parse` refuses a
+    /// response of the wrong length, then a response that does not open with
+    /// [`PROT_CAP_MAGIC`], then a response with another major version, so a
+    /// response with both a wrong magic string and a wrong major version
+    /// returns [`ResponseError::ProtCapMagicMismatch`]. `parse` does not check
+    /// the minor version field, so `parse` also returns the `PROT_CAP` of a
+    /// device that reports another minor version.
+    fn parse(bytes: &[u8]) -> Result<Self, ResponseError> {
+        let cap: Self = parse_by_command_length(bytes)?;
+        if cap.magic != PROT_CAP_MAGIC {
+            return Err(ResponseError::ProtCapMagicMismatch(cap.magic));
+        }
+        if cap.version_major != PROT_CAP_VERSION_MAJOR {
+            return Err(ResponseError::ProtCapMajorVersionMismatch(
+                cap.version_major,
+            ));
+        }
+        Ok(cap)
     }
 }
 
-const _: () = assert!(struct_matches_command_table::<ProtCap>(
-    RecoveryCommand::ProtCap
-));
+const _: () = assert!(struct_matches_command_table::<ProtCap>(ProtCap::COMMAND));
 
 // The byte numbers of section 9.2 are the truth for the field order.
 const _: () = {
@@ -279,26 +292,53 @@ mod tests {
         assert!(parsed.advertises(Capabilities::PUSH_C_IMAGE));
 
         let wrong_magic = with_byte(&cap, offset_of!(ProtCap, magic), b'X');
-        assert!(ProtCap::parse(&wrong_magic).is_none());
+        assert_eq!(
+            ProtCap::parse(&wrong_magic).unwrap_err(),
+            ResponseError::ProtCapMagicMismatch(*b"XCP RECV")
+        );
 
         let next_major = with_byte(
             &cap,
             offset_of!(ProtCap, version_major),
             PROT_CAP_VERSION_MAJOR + 1,
         );
-        assert!(ProtCap::parse(&next_major).is_none());
+        assert_eq!(
+            ProtCap::parse(&next_major).unwrap_err(),
+            ResponseError::ProtCapMajorVersionMismatch(PROT_CAP_VERSION_MAJOR + 1)
+        );
+
+        // `parse` checks the magic string before the major version.
+        let mut both_wrong = next_major;
+        both_wrong[offset_of!(ProtCap, magic)] = b'X';
+        assert_eq!(
+            ProtCap::parse(&both_wrong).unwrap_err(),
+            ResponseError::ProtCapMagicMismatch(*b"XCP RECV")
+        );
 
         let next_minor = with_byte(
             &cap,
             offset_of!(ProtCap, version_minor),
             PROT_CAP_VERSION_MINOR + 1,
         );
-        assert!(ProtCap::parse(&next_minor).is_some());
+        assert!(ProtCap::parse(&next_minor).is_ok());
 
-        assert!(ProtCap::parse(&cap.as_bytes()[1..]).is_none());
+        let short = &cap.as_bytes()[1..];
+        assert_eq!(
+            ProtCap::parse(short).unwrap_err(),
+            ResponseError::LengthMismatch {
+                command: RecoveryCommand::ProtCap,
+                got: ProtCap::SIZE - 1,
+            }
+        );
         let mut long = [0u8; ProtCap::SIZE + 1];
         long[..ProtCap::SIZE].copy_from_slice(cap.as_bytes());
-        assert!(ProtCap::parse(&long).is_none());
+        assert_eq!(
+            ProtCap::parse(&long).unwrap_err(),
+            ResponseError::LengthMismatch {
+                command: RecoveryCommand::ProtCap,
+                got: ProtCap::SIZE + 1,
+            }
+        );
     }
 
     #[test]

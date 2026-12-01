@@ -21,6 +21,7 @@ mod fifo;
 mod hw_status;
 mod prot_cap;
 mod recovery_ctrl;
+mod recovery_register;
 mod recovery_status;
 
 pub use device_reset::*;
@@ -29,6 +30,7 @@ pub use fifo::*;
 pub use hw_status::*;
 pub use prot_cap::*;
 pub use recovery_ctrl::*;
+pub use recovery_register::*;
 pub use recovery_status::*;
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
