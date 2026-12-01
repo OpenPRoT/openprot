@@ -63,7 +63,7 @@ peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. Each to
 wraps the PAC peripheral and hands it over only inside the crate (`into_pac()`), so
 a driver's `new(token, ..)` consumes the token and keeps the PAC peripheral. Only
 HACE (`Hace::new`), the SCU (`Scu::new`) and the kernel side of I2C (`I2c::new`, `I2cBuses`
-and `init_i2c_global`) I3C (`I3c::new`), the kernel side of the SMC (`FmcUninit::new`, `SpiUninit::new`) the SPI monitor (`SpiMonitor::new`) the OTP controller (`OtpController::new`) and the SGPIOM (`Sgpiom::new`) take a token so far
+and `init_i2c_global`) I3C (`I3c::new`), the kernel side of the SMC (`FmcUninit::new`, `SpiUninit::new`) the SPI monitor (`SpiMonitor::new`) the OTP controller (`OtpController::new`) the SGPIOM (`Sgpiom::new`) and the watchdogs (`Watchdog::new`) take a token so far
 (#756); the other HALs still use the legacy constructors. Until a peripheral has a
 token:
 
@@ -92,6 +92,10 @@ I3C is the same shape: `I3c<'s, C, Y>` owns one bus's controller block from its 
 holds `&'s Scu` and the shared `&'s I3cGlobal`. The interrupt handler cannot hold either
 borrow or a second owned block, so it keeps an `IsrRegs` handle: a pointer to the same
 controller block, taken from the owned block, with only the registers the handler needs.
+
+The watchdog driver is generic over its block, `Watchdog<W>`, with `Watchdog::new(p.wdt)`
+(WDT0; `wdt1`..`wdt3` for the other three, which share one PAC block type). The register
+accessor is gone: the driver reaches the block through the PAC peripheral it owns.
 
 The SGPIOM driver is generic over its block, `Sgpiom<B>`, with `Sgpiom::new(p.sgpiom)`.
 `SgpiomBankPort<B>` owns an `Sgpiom`, so its constructor is safe too, and
@@ -153,7 +157,7 @@ no `unsafe` constructor left. Elsewhere ownership is a
 | # | Pattern | Example | Verdict |
 |---|---------|---------|---------|
 | 1 | Register wrapper: `!Send + !Sync` struct over `*const RegisterBlock`, `unsafe fn new_global()`, safe `regs()` | `gpio/registers.rs` | Boundary form. Keep. The `unsafe` constructor is legacy. |
-| 1a | Token-owned driver: holds the PAC peripheral from its token, safe `Deref` to the register block, `new(token, ..)` | `hace/device.rs`, `scu/device.rs`, `i2c/device.rs`, `i3c/device.rs`, `smc/controller.rs`, `spimonitor/controller.rs`, `otp/mod.rs`, `sgpiom/device.rs` | Target form. |
+| 1a | Token-owned driver: holds the PAC peripheral from its token, safe `Deref` to the register block, `new(token, ..)` | `hace/device.rs`, `scu/device.rs`, `i2c/device.rs`, `i3c/device.rs`, `smc/controller.rs`, `spimonitor/controller.rs`, `otp/mod.rs`, `sgpiom/device.rs`, `wdt/mod.rs` | Target form. |
 | 2 | Inline `unsafe { &*Pac::ptr() }` in driver code | `gpio/mod.rs` (about 14 times), `i2c/types.rs`, `i2c/global.rs`, `scu/routing.rs`, `board/src/spim_wiring.rs` | Violation. |
 | 3 | `Pac::steal()` | `entry.rs` (`jtag_init`) | Allowed only as the early-boot exception above. |
 | 4 | Const pointer such as `&*Secure::PTR` | none left | Violation. |
