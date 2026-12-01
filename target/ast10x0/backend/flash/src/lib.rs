@@ -11,10 +11,10 @@
 
 use core::cell::{RefCell, RefMut};
 use core::num::NonZero;
-use core::ops::Deref;
 
 use ast1060_pac::fmc::RegisterBlock as FmcRegisterBlock;
 
+use ast10x0_peripherals::mmio::Mmio;
 use ast10x0_peripherals::smc::{
     ChipSelect, Cs, FlashConfig, FlashGeometry, FmcReady, FmcUninit, SmcConfig, SmcController,
     SmcError, SmcInstance, SmcTopology, SpiNorFlash, SpiNorFlashDevice,
@@ -22,24 +22,6 @@ use ast10x0_peripherals::smc::{
 use hal_flash_driver::{FlashAddress, FlashDriver};
 use util_error::{self as error, ErrorCode};
 use util_types::{Blocking, PowerOf2Usize};
-
-/// A register block reached through a raw pointer, for code that owns its MMIO by a memory-map
-/// grant instead of an ownership token (this userspace flash server).
-///
-/// It derefs to the block, so it plugs into the SMC driver where a PAC peripheral would. The
-/// raw pointer and its one `unsafe` deref are the only MMIO `unsafe` this backend keeps.
-struct Mmio<T: 'static>(*const T);
-
-impl<T: 'static> Deref for Mmio<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &T {
-        // SAFETY: `FmcController::new` guarantees a valid, mapped block for the program's
-        // lifetime, and this process is its sole owner.
-        unsafe { &*self.0 }
-    }
-}
 
 /// Compile-time descriptor for the wired FMC controller this backend drives.
 struct FmcInstance;
@@ -107,7 +89,8 @@ impl FmcController {
     /// the shared SCU. Call at most once per process.
     pub unsafe fn new() -> Result<Self, ErrorCode> {
         let base = SmcController::Fmc.base_address() as *const FmcRegisterBlock;
-        let uninit = FmcUninit::<FmcInstance>::from_block(Mmio(base));
+        // SAFETY: sole ownership of the FMC hardware block per the contract above.
+        let uninit = FmcUninit::<FmcInstance>::from_block(unsafe { Mmio::from_ptr(base) });
         let fmc = uninit.init().map_err(map_smc_error)?;
         Ok(Self {
             fmc: RefCell::new(fmc),

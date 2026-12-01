@@ -40,50 +40,13 @@
 #![no_std]
 
 use ast1060_pac::{i2c::RegisterBlock, i2cbuff::RegisterBlock as BuffRegisterBlock};
-use core::ops::Deref;
 use embedded_hal::i2c::{ErrorType, I2c as I2cTrait, Operation, SevenBitAddress};
 use i2c_api::seam::I2cSlaveEvent;
 use openprot_hal_blocking::i2c_hardware::slave::{I2cIsrEvent, I2cSlaveBuffer, I2cSlaveCore};
 use openprot_hal_blocking::i2c_hardware::I2cBusRecovery;
 
 pub use ast10x0_peripherals::i2c::{ClockConfig, I2c, I2cConfig, I2cError, I2cSpeed, I2cXferMode};
-
-/// A register block reached through a raw pointer, for code that owns its MMIO by a memory-map
-/// grant instead of an ownership token (this userspace backend).
-///
-/// It derefs to the block, so it plugs into [`I2c`] where a PAC peripheral would. The raw
-/// pointer and its one `unsafe` deref are the only MMIO `unsafe` this backend keeps.
-pub struct Mmio<T: 'static>(*const T);
-
-impl<T: 'static> Clone for Mmio<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T: 'static> Copy for Mmio<T> {}
-
-impl<T: 'static> Mmio<T> {
-    /// Wrap a register block pointer.
-    ///
-    /// # Safety
-    /// `ptr` must point to a valid register block that stays mapped for the program, and
-    /// access through the returned value must be serialized by the caller.
-    #[must_use]
-    pub const unsafe fn from_ptr(ptr: *const T) -> Self {
-        Self(ptr)
-    }
-}
-
-impl<T: 'static> Deref for Mmio<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &T {
-        // SAFETY: `from_ptr` guarantees a valid, mapped block for the program's lifetime.
-        unsafe { &*self.0 }
-    }
-}
+use ast10x0_peripherals::mmio::Mmio;
 
 /// The driver type over raw-pointer register blocks that the backend builds per operation.
 type RawI2c<'a> = I2c<'a, Mmio<RegisterBlock>, Mmio<BuffRegisterBlock>, Yield>;
