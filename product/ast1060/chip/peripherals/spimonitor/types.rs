@@ -271,3 +271,37 @@ impl Default for BootConfig {
         }
     }
 }
+
+/// SPI monitor controller identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpiMonitorController {
+    Spim0 = 0,
+    Spim1 = 1,
+    Spim2 = 2,
+    Spim3 = 3,
+}
+
+impl SpiMonitorController {
+    /// Returns the SPIPF register block base address for the controller.
+    #[must_use]
+    pub const fn base_address(self) -> usize {
+        match self {
+            Self::Spim0 => SPIPF1_BASE,
+            Self::Spim1 => SPIPF2_BASE,
+            Self::Spim2 => SPIPF3_BASE,
+            Self::Spim3 => SPIPF4_BASE,
+        }
+    }
+}
+
+/// SPIPF1 base address (used by SPIM0).
+pub const SPIPF1_BASE: usize = 0x7E79_1000;
+/// SPIPF2 base address (used by SPIM1).
+pub const SPIPF2_BASE: usize = 0x7E79_2000;
+/// SPIPF3 base address (used by SPIM2).
+pub const SPIPF3_BASE: usize = 0x7E79_3000;
+/// SPIPF4 base address (used by SPIM3).
+pub const SPIPF4_BASE: usize = 0x7E79_4000;
+
+/// Size of each SPIPF register block.
+pub const SPIPF_REG_SIZE: usize = 0x1000;
