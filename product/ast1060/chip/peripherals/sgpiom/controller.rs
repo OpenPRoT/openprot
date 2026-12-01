@@ -3,6 +3,7 @@
 
 use openprot_hal_blocking::gpio_port::GpioErrorKind;
 
+use super::device::SgpiomBlock;
 use super::hal_impl::SgpiomBankPort;
 
 /// Concrete SGPIOM controller owning up to `N` child bank ports (US-01, US-05).
@@ -10,13 +11,13 @@ use super::hal_impl::SgpiomBankPort;
 /// Each slot is `Option<SgpiomBankPort>` so that absent banks (disabled in
 /// Devicetree) are represented safely without crashing callers (US-07).
 /// Operations on one bank do not affect any other bank.
-pub struct SgpiomController<const N: usize> {
-    banks: [Option<SgpiomBankPort>; N],
+pub struct SgpiomController<const N: usize, B> {
+    banks: [Option<SgpiomBankPort<B>>; N],
 }
 
-impl<const N: usize> SgpiomController<N> {
+impl<const N: usize, B: SgpiomBlock> SgpiomController<N, B> {
     /// Construct from an array of optional bank instances.
-    pub fn new(banks: [Option<SgpiomBankPort>; N]) -> Self {
+    pub fn new(banks: [Option<SgpiomBankPort<B>>; N]) -> Self {
         Self { banks }
     }
 
@@ -29,7 +30,7 @@ impl<const N: usize> SgpiomController<N> {
     ///
     /// Returns `Err(GpioErrorKind::InvalidPort)` when the index is out of range
     /// or the bank slot is absent.
-    pub fn bank(&mut self, index: usize) -> Result<&mut SgpiomBankPort, GpioErrorKind> {
+    pub fn bank(&mut self, index: usize) -> Result<&mut SgpiomBankPort<B>, GpioErrorKind> {
         self.banks
             .get_mut(index)
             .and_then(Option::as_mut)
@@ -38,7 +39,7 @@ impl<const N: usize> SgpiomController<N> {
 
     /// Return `None` when the bank is absent; never errors.
     /// Prefer this for optional-bank patterns (US-07).
-    pub fn bank_opt(&mut self, index: usize) -> Option<&mut SgpiomBankPort> {
+    pub fn bank_opt(&mut self, index: usize) -> Option<&mut SgpiomBankPort<B>> {
         self.banks.get_mut(index)?.as_mut()
     }
 }

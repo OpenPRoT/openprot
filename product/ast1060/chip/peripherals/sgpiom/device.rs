@@ -1,8 +1,10 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-use ast1060_pac as device;
-use core::marker::PhantomData;
+use ast1060_pac::sgpiom::RegisterBlock;
+use core::ops::Deref;
+
+use crate::tokens::Owned;
 
 use super::types::{
     Bank, BankDevice, Direction, Error, InitialLevel, InterruptMode, InterruptTrigger,
@@ -21,46 +23,42 @@ pub struct SgpiomBankState {
     pub int_status: u32,
 }
 
-pub struct Sgpiom {
-    sgpiom: *const device::sgpiom::RegisterBlock,
-    /// Prevent `Send` and `Sync`.
-    ///
-    /// MMIO register blocks must not be transferred across threads or
-    /// shared by reference due to potential side effects and lack of
-    /// synchronization guarantees.
-    _not_send_sync: PhantomData<*const ()>,
+/// A serial-GPIO register block: `ast1060_pac::Sgpiom`, or any type that derefs to it.
+pub trait SgpiomBlock: Deref<Target = RegisterBlock> {}
+impl<T: Deref<Target = RegisterBlock>> SgpiomBlock for T {}
+
+/// The SGPIOM controller, owned.
+///
+/// `B` is the controller's register block, for example `ast1060_pac::Sgpiom`. Build it from the
+/// block's token: `Sgpiom::new(p.sgpiom)`.
+pub struct Sgpiom<B> {
+    block: B,
 }
 
-impl Sgpiom {
-    /// Create an SGPIOM instance from a raw register-block pointer.
-    ///
-    /// # Safety
-    ///
-    /// - `sgpiom` must be a valid, non-null pointer to the AST1060 SGPIOM register block.
-    /// - The pointed register block must remain valid for the lifetime of this `Sgpiom`.
-    /// - Caller must enforce global ownership so concurrent mutable access does not occur.
-    pub const unsafe fn new(sgpiom: *const device::sgpiom::RegisterBlock) -> Self {
-        Self {
-            sgpiom,
-            _not_send_sync: PhantomData,
-        }
+impl<B: SgpiomBlock> Sgpiom<B> {
+    /// Take ownership of the SGPIOM, proven by its token (`Peripherals::sgpiom`).
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: Owned<Pac = B>,
+    {
+        Self::from_block(token.release())
     }
 
-    /// Create an instance pointing to the global AST1060 SGPIOM register block.
+    /// Build the driver over a register block that is not reached through a token.
     ///
-    /// # Safety
-    ///
-    /// Caller must ensure access to the singleton SGPIOM is coordinated.
-    pub unsafe fn new_global() -> Self {
-        // SAFETY: Caller upholds the singleton access contract.
-        unsafe { Self::new(device::Sgpiom::ptr()) }
+    /// For code that owns the block by other means, such as a userspace server that maps it by
+    /// grant. Kernel code should use [`new`](Self::new).
+    #[must_use]
+    pub fn from_block(block: B) -> Self {
+        Self { block }
     }
 
+    /// The register block, for register accesses this driver does not wrap.
     #[inline]
-    fn regs(&self) -> &device::sgpiom::RegisterBlock {
-        // SAFETY: `Sgpiom` construction is `unsafe`, so caller upholds pointer validity,
-        // non-nullness, and aliasing/ownership requirements.
-        unsafe { &*self.sgpiom }
+    #[must_use]
+    pub fn regs(&self) -> &RegisterBlock {
+        &self.block
     }
 
     /// Read the global configuration register (`gpio554`) back from hardware.
@@ -140,14 +138,17 @@ impl Sgpiom {
             Bank::Ad => self.regs().gpio570().read().bits(),
             Bank::Eh => self.regs().gpio574().read().bits(),
             Bank::Il => self.regs().gpio578().read().bits(),
-            // SAFETY: `self.sgpiom` is a valid RegisterBlock pointer (construction
-            // contract). The register block base is the controller base (0x..0500);
-            // +0x7c (= 0x..057c) is the MP write-latch readback, inside the mapped
-            // 0x100 SGPIOM register file.
-            Bank::Mp => unsafe {
-                let base = self.sgpiom.cast::<u8>();
-                core::ptr::read_volatile(base.add(0x7c).cast::<u32>())
-            },
+            // The PAC has no accessor for the MP write-latch readback at controller base
+            // + 0x7c (= 0x..057c), but the register has the same layout as the bank's other
+            // latch readbacks (`gpio578`, 4 bytes earlier). Read it through that register type.
+            Bank::Mp => {
+                let base = core::ptr::from_ref::<RegisterBlock>(self.regs()).cast::<u8>();
+                // SAFETY: the pointer is taken from the owned register block, which is valid
+                // MMIO, and +0x7c lies inside the mapped 0x100-byte SGPIOM register file. A
+                // 32-bit register of the `gpio578` layout is what lives there.
+                let latch = unsafe { &*base.add(0x7c).cast::<ast1060_pac::sgpiom::Gpio578>() };
+                latch.read().bits()
+            }
         }
     }
 
