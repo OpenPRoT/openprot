@@ -1,10 +1,12 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Errors the crate returns for an access from the Recovery Agent.
+//! Errors the crate returns: [`WireError`] when the device refuses an access
+//! from the Recovery Agent, and [`ResponseError`] when the Recovery Agent
+//! refuses a response from the device.
 
 use crate::command::RecoveryCommand;
-use crate::regs::ProtocolError;
+use crate::regs::{ProtocolError, PROT_CAP_MAGIC};
 
 /// Why the device refuses an access from the Recovery Agent.
 ///
@@ -71,5 +73,119 @@ impl From<WireError> for ProtocolError {
             WireError::LengthMismatch { .. } => Self::LengthWriteError,
             WireError::UnsupportedParameter { .. } => Self::UnsupportedParameter,
         }
+    }
+}
+
+/// Why the Recovery Agent refuses a response from the device.
+///
+/// [`RecoveryRegister::parse`](crate::regs::RecoveryRegister::parse) returns
+/// every variant except [`ResponseError::UndefinedRecoveryState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseError {
+    /// The response carried a length that the command table does not allow
+    /// for the command.
+    LengthMismatch {
+        /// The command the Recovery Agent read.
+        command: RecoveryCommand,
+        /// How many bytes arrived.
+        got: usize,
+    },
+    /// A field held a value the spec marks "Reserved" or does not define.
+    /// zerocopy reports no offset when it refuses a field byte, so the
+    /// variant names only the command.
+    UndefinedValue(RecoveryCommand),
+    /// `PROT_CAP` opened with the bytes the variant holds instead of
+    /// [`PROT_CAP_MAGIC`].
+    ProtCapMagicMismatch([u8; PROT_CAP_MAGIC.len()]),
+    /// `PROT_CAP` carried the major version the variant holds instead of
+    /// [`PROT_CAP_VERSION_MAJOR`](crate::regs::PROT_CAP_VERSION_MAJOR).
+    ProtCapMajorVersionMismatch(u8),
+    /// The state bits of `RECOVERY_STATUS` held the value the variant holds,
+    /// which the spec does not define.
+    /// [`RecoveryStatus::state`](crate::regs::RecoveryStatus::state) returns
+    /// the bits as `Err`, and the Recovery Agent builds the variant from them.
+    UndefinedRecoveryState(u8),
+}
+
+impl ResponseError {
+    /// The command whose response the Recovery Agent refuses.
+    pub fn command(&self) -> RecoveryCommand {
+        match self {
+            Self::LengthMismatch { command, .. } | Self::UndefinedValue(command) => *command,
+            Self::ProtCapMagicMismatch(_) | Self::ProtCapMajorVersionMismatch(_) => {
+                RecoveryCommand::ProtCap
+            }
+            Self::UndefinedRecoveryState(_) => RecoveryCommand::RecoveryStatus,
+        }
+    }
+}
+
+impl core::fmt::Display for ResponseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let command = self.command();
+        match self {
+            Self::LengthMismatch { got, .. } => {
+                write!(f, "{command:?} response carried {got} bytes")
+            }
+            Self::UndefinedValue(_) => {
+                write!(
+                    f,
+                    "{command:?} response holds a reserved or undefined value"
+                )
+            }
+            Self::ProtCapMagicMismatch(magic) => {
+                // The `#` flag of `{magic:#04x?}` prints the 0x prefix but
+                // also makes `Debug` print each byte on its own line, so the
+                // loop formats each byte with `{byte:#04x}`. The width 4
+                // counts the 0x prefix and 2 hex digits.
+                write!(f, "{command:?} response opens with [")?;
+                for (index, byte) in magic.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{byte:#04x}")?;
+                }
+                write!(f, "]")
+            }
+            Self::ProtCapMajorVersionMismatch(major) => {
+                write!(f, "{command:?} response carries major version {major}")
+            }
+            Self::UndefinedRecoveryState(bits) => {
+                write!(f, "{command:?} response holds state 0x{bits:x}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ResponseError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_error_names_the_command_and_the_refused_bytes() {
+        // `PROT_CAP_MAGIC` ("OCP RECV") with byte 0 changed to 'X' (0x58).
+        // The other 7 bytes keep the ASCII codes of "OCP RECV".
+        let wrong_magic = ResponseError::ProtCapMagicMismatch(*b"XCP RECV");
+        assert_eq!(wrong_magic.command(), RecoveryCommand::ProtCap);
+        assert_eq!(
+            wrong_magic.to_string(),
+            "ProtCap response opens with [0x58, 0x43, 0x50, 0x20, 0x52, 0x45, 0x43, 0x56]"
+        );
+        // Major version 2, which the crate does not implement.
+        let next_major = ResponseError::ProtCapMajorVersionMismatch(2);
+        assert_eq!(next_major.command(), RecoveryCommand::ProtCap);
+        assert_eq!(
+            next_major.to_string(),
+            "ProtCap response carries major version 2"
+        );
+        // State 0x4, which section 9.2 does not define.
+        let undefined_state = ResponseError::UndefinedRecoveryState(0x4);
+        assert_eq!(undefined_state.command(), RecoveryCommand::RecoveryStatus);
+        assert_eq!(
+            undefined_state.to_string(),
+            "RecoveryStatus response holds state 0x4"
+        );
     }
 }

@@ -20,7 +20,7 @@ use core::mem::offset_of;
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
-use super::{decode_byte, struct_matches_command_table};
+use super::{decode_byte, struct_matches_command_table, RecoveryRegister};
 use crate::command::{Access, RecoveryCommand};
 
 // ============================================================================
@@ -149,11 +149,15 @@ impl RecoveryStatus {
     }
 }
 
+impl RecoveryRegister for RecoveryStatus {
+    const COMMAND: RecoveryCommand = RecoveryCommand::RecoveryStatus;
+}
+
 // `RecoveryStatus` has the length the command table gives `RECOVERY_STATUS`,
 // and the command table makes the register read-only to the Recovery Agent,
 // so `RecoveryStatus` has no `apply_agent_write`.
 const _: () = assert!(struct_matches_command_table::<RecoveryStatus>(
-    RecoveryCommand::RecoveryStatus
+    RecoveryStatus::COMMAND
 ));
 const _: () = assert!(matches!(
     RecoveryCommand::RecoveryStatus.access(),
@@ -170,6 +174,7 @@ const _: () = assert!(RecoveryStatus::INDEX_SHIFT as u32 == u8::BITS / 2);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ResponseError;
 
     /// Every bit set, so a `set_vendor_status` that also wrote the status byte
     /// would show.
@@ -225,5 +230,23 @@ mod tests {
         status.set(RecoveryState::Successful, image);
         assert_eq!(status.state(), Ok(RecoveryState::Successful));
         assert_eq!(status.vendor_status(), VENDOR_STATUS);
+    }
+
+    #[test]
+    fn parse_refuses_a_response_shorter_or_longer_than_the_spec_length() {
+        // Section 9.2 gives `RECOVERY_STATUS` exactly 2 bytes: the state and
+        // image index in byte 0, and the vendor status in byte 1.
+        const SPEC_LEN: usize = 2;
+        let bytes = [0u8; SPEC_LEN + 1];
+        assert!(RecoveryStatus::parse(&bytes[..SPEC_LEN]).is_ok());
+        for len in [SPEC_LEN - 1, SPEC_LEN + 1] {
+            assert_eq!(
+                RecoveryStatus::parse(&bytes[..len]).unwrap_err(),
+                ResponseError::LengthMismatch {
+                    command: RecoveryCommand::RecoveryStatus,
+                    got: len,
+                }
+            );
+        }
     }
 }

@@ -32,7 +32,7 @@ use core::mem::offset_of;
 use zerocopy::little_endian::U16;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
-use super::{decode_byte, struct_matches_command_table, ProtocolError};
+use super::{decode_byte, struct_matches_command_table, ProtocolError, RecoveryRegister};
 use crate::command::RecoveryCommand;
 
 // ============================================================================
@@ -411,8 +411,15 @@ impl DeviceStatus {
     }
 }
 
+/// The command table gives `DEVICE_STATUS` a range of lengths, so the default
+/// [`RecoveryRegister::parse`] reads bytes 0 to 6 and skips the vendor status.
+/// `parse` does not compare the length of the vendor status with byte 6.
+impl RecoveryRegister for DeviceStatus {
+    const COMMAND: RecoveryCommand = RecoveryCommand::DeviceStatus;
+}
+
 const _: () = assert!(struct_matches_command_table::<DeviceStatus>(
-    RecoveryCommand::DeviceStatus
+    DeviceStatus::COMMAND
 ));
 
 // The byte numbers of section 9.2 are the truth for the field order.
@@ -428,6 +435,7 @@ mod tests {
     use core::mem::size_of;
 
     use super::*;
+    use crate::error::ResponseError;
 
     /// The last code Table 3 defines, stated again from Table 3 to pin the
     /// number of [`RecoveryReason::FlashlessStreamingBoot`].
@@ -622,6 +630,69 @@ mod tests {
         assert_eq!(
             decode(HIGH_BYTE_REASON),
             DecodedReason::Reserved(HIGH_BYTE_REASON)
+        );
+    }
+
+    #[test]
+    fn parse_skips_the_vendor_status() {
+        // Byte 0 holds device state 0x3, which section 9.2 defines as
+        // recovery mode, ready for an image. Bytes 2 to 3 hold reason code
+        // 0x12, which Table 3 defines as flashless or streaming boot. Byte 6,
+        // the length of the vendor status, holds 2, so 2 bytes of vendor
+        // status follow, which `parse` skips.
+        let bytes = [0x03, 0x00, 0x12, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb];
+        let status = DeviceStatus::parse(&bytes).unwrap();
+        assert_eq!(
+            status.reported(),
+            ReportedState::RecoveryModeReady(ReasonCode::spec(
+                RecoveryReason::FlashlessStreamingBoot
+            ))
+        );
+    }
+
+    #[test]
+    fn parse_refuses_a_response_without_the_vendor_status_length() {
+        // Section 9.2 gives `DEVICE_STATUS` at least 7 bytes, bytes 0 to 6.
+        // Byte 6 holds the length of the vendor status. A response of
+        // `DeviceStatus::SIZE - 1` bytes ends before byte 6.
+        let bytes = [0u8; DeviceStatus::SIZE];
+        assert!(DeviceStatus::parse(&bytes).is_ok());
+        assert_eq!(
+            DeviceStatus::parse(&bytes[..DeviceStatus::SIZE - 1]).unwrap_err(),
+            ResponseError::LengthMismatch {
+                command: RecoveryCommand::DeviceStatus,
+                got: DeviceStatus::SIZE - 1,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_refuses_a_response_longer_than_the_spec_maximum() {
+        // Section 9.2 gives `DEVICE_STATUS` a length of 7 to 255 bytes.
+        // `SPEC_MAX_LEN` states 255 again, so the test pins the maximum
+        // that `RecoveryCommand::length` returns for `DeviceStatus`.
+        const SPEC_MAX_LEN: usize = 255;
+        let bytes = [0u8; SPEC_MAX_LEN + 1];
+        assert!(DeviceStatus::parse(&bytes[..SPEC_MAX_LEN]).is_ok());
+        assert_eq!(
+            DeviceStatus::parse(&bytes).unwrap_err(),
+            ResponseError::LengthMismatch {
+                command: RecoveryCommand::DeviceStatus,
+                got: SPEC_MAX_LEN + 1,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_refuses_a_reserved_device_state_before_the_vendor_status() {
+        // Byte 0 holds device state 0x6, which section 9.2 marks "Reserved"
+        // and gives no meaning. Byte 6, the length of the vendor status,
+        // holds 1, so 1 byte of vendor status follows. `DeviceState` has no
+        // variant for 0x6, so zerocopy refuses byte 0.
+        let bytes = [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xaa];
+        assert_eq!(
+            DeviceStatus::parse(&bytes).unwrap_err(),
+            ResponseError::UndefinedValue(RecoveryCommand::DeviceStatus)
         );
     }
 }
