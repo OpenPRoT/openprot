@@ -22,12 +22,11 @@ use ast10x0_peripherals::smc::{
     ChipSelect, FlashConfig, FlashGeometry, Pinned, SmcConfig, SmcController, SmcError,
     SmcInstance, SmcTopology, Spi1Block, SpiReady, SpiUninit, TransferMode,
 };
-use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockedSpiMonitor, PrivilegeDirection, PrivilegeOp, SpiMonitorController,
-    SpiMonitorPolicy, ViolationLogEntry,
+    SpiMonitorPolicy, SpiMonitorRegs, SpimBlock, ViolationLogEntry,
 };
-use ast10x0_peripherals::Peripherals;
+use ast10x0_peripherals::{tokens, Peripherals};
 use target_common::{declare_target, TargetInterface};
 use test_common::TestConfig;
 use {console_backend as _, entry as _};
@@ -40,21 +39,25 @@ struct Spim4Config;
 impl test_common::TestConfig for Spim1Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim0;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim0;
+    type Token = tokens::Spipf;
 }
 
 impl test_common::TestConfig for Spim2Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim1;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim1;
+    type Token = tokens::Spipf1;
 }
 
 impl test_common::TestConfig for Spim3Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim2;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
+    type Token = tokens::Spipf2;
 }
 
 impl test_common::TestConfig for Spim4Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim3;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim3;
+    type Token = tokens::Spipf3;
 }
 
 #[repr(align(16))]
@@ -157,7 +160,7 @@ fn log_violation_status(id: u32, status: u32) {
     );
 }
 
-fn acknowledge_violations(regs: &SpiMonitorRegisters) -> u32 {
+fn acknowledge_violations(regs: &impl SpiMonitorRegs) -> u32 {
     let pending = regs.read_ctrl2() & 0x7;
     if pending != 0 {
         regs.modify_ctrl2(|bits| *bits |= pending);
@@ -173,11 +176,11 @@ macro_rules! runtime_debug {
     };
 }
 
-fn recover_bmc_path(
+fn recover_bmc_path<B1: SpimBlock, B2: SpimBlock>(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
-    spim1: &ConfiguredSpiMonitor,
-    spim2: &ConfiguredSpiMonitor,
+    spim1: &ConfiguredSpiMonitor<'_, B1>,
+    spim2: &ConfiguredSpiMonitor<'_, B2>,
 ) {
     runtime_debug!("BMC recovery: asserting BMC reset");
     if !set_bmc_resets(scu, true) {
@@ -247,13 +250,13 @@ fn recover_bmc_path(
     }
 }
 
-fn monitor_spim_violations(
+fn monitor_spim_violations<B1: SpimBlock, B2: SpimBlock, B3: SpimBlock, B4: SpimBlock>(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
-    spim1: &ConfiguredSpiMonitor,
-    spim2: &ConfiguredSpiMonitor,
-    spim3: &LockedSpiMonitor,
-    spim4: &LockedSpiMonitor,
+    spim1: &ConfiguredSpiMonitor<'_, B1>,
+    spim2: &ConfiguredSpiMonitor<'_, B2>,
+    spim3: &LockedSpiMonitor<'_, B3>,
+    spim4: &LockedSpiMonitor<'_, B4>,
 ) -> ! {
     let monitors = [
         (1u32, spim1.regs(), &SPIM1_LOG),
@@ -301,7 +304,7 @@ fn monitor_spim_violations(
                     log_violation(*id, index, raw_log_word(log, index as usize));
                 }
 
-                let acknowledged = acknowledge_violations(regs);
+                let acknowledged = acknowledge_violations(*regs);
                 pw_log::info!(
                     "SPIM{} acknowledged status 0x{:08x}",
                     *id as u32,
@@ -489,6 +492,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     test_common::configure_wiring::<Spim1Config>(&scu)?;
     let spim1 = test_common::initialize_monitor_with_policy::<Spim1Config>(
         &scu,
+        p.spipf,
         log_buffer(&SPIM1_LOG),
         &policy,
     )?;
@@ -500,6 +504,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     test_common::configure_wiring::<Spim2Config>(&scu)?;
     let spim2 = test_common::initialize_monitor_with_policy::<Spim2Config>(
         &scu,
+        p.spipf1,
         log_buffer(&SPIM2_LOG),
         &policy,
     )?;
@@ -511,6 +516,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     test_common::configure_wiring::<Spim3Config>(&scu)?;
     let spim3 = test_common::initialize_monitor_with_policy::<Spim3Config>(
         &scu,
+        p.spipf2,
         log_buffer(&SPIM3_LOG),
         &policy,
     )?;
@@ -523,6 +529,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     test_common::configure_wiring::<Spim4Config>(&scu)?;
     let spim4 = test_common::initialize_monitor_with_policy::<Spim4Config>(
         &scu,
+        p.spipf3,
         log_buffer(&SPIM4_LOG),
         &policy,
     )?;

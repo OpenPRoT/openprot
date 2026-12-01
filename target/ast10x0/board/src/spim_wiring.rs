@@ -21,7 +21,7 @@ use ast10x0_peripherals::scu::{
 use ast10x0_peripherals::smc::SmcController;
 use ast10x0_peripherals::spimonitor::{
     LockedSpiMonitor, PassthroughMode, SpiMonitor, SpiMonitorController, SpiMonitorError,
-    SpiMonitorPolicy, Uninitialized,
+    SpiMonitorPolicy, SpimToken,
 };
 
 /// Static wiring for one external SPI monitor path.
@@ -77,6 +77,8 @@ pub enum SpimWiringError {
     InvalidController,
     /// `wiring.source` disagrees with the SPI controller being initialized.
     RouteMismatch,
+    /// The monitor token is not the one for `wiring.instance`.
+    TokenMismatch,
     /// SCU-side validation rejected the requested instance.
     Scu(ScuError),
     /// SPIPF policy programming or lock failed.
@@ -353,31 +355,47 @@ const fn update_bit(value: u32, mask: u32, set: bool) -> u32 {
 /// `SpiMonitorPolicy::empty()` combined with lock will brick the SPI bus until
 /// reset, so callers should pass a vetted preset (see [`presets`]).
 ///
-/// # Safety
-/// Caller must hold exclusive access to the SCU register block and to the
-/// target SPIPF block for the lifetime of the returned `LockedSpiMonitor`.
-pub unsafe fn apply_spim_wiring<'s>(
+/// `token` is the monitor's token (`Peripherals::spipf` for `Spim0`, `spipf1` for `Spim1`,
+/// and so on). It must be the one for `wiring.instance`, or this returns
+/// [`SpimWiringError::TokenMismatch`] before touching any hardware.
+///
+/// # Errors
+/// Any [`SpimWiringError`], for an invalid controller or route, a rejected SCU instance, or a
+/// SPIPF programming or lock failure.
+pub fn apply_spim_wiring<'s, T: SpimToken>(
     scu: &'s Scu,
+    token: T,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
-) -> Result<LockedSpiMonitor<'s>, SpimWiringError> {
-    unsafe { apply_spim_wiring_with_log(scu, controller_id, wiring, policy, None) }
+) -> Result<LockedSpiMonitor<'s, T::Block>, SpimWiringError> {
+    apply_spim_wiring_with_log(scu, token, controller_id, wiring, policy, None)
 }
 
 /// Apply static SPIM wiring and optionally configure violation-log DMA before
 /// the policy registers are locked.
 ///
-/// # Safety
-/// The caller must satisfy [`apply_spim_wiring`] ownership requirements. A
-/// supplied log buffer must remain exclusively owned by the monitor forever.
-pub unsafe fn apply_spim_wiring_with_log<'s>(
+/// See [`apply_spim_wiring`] for `token`. A supplied log buffer is owned by the monitor forever.
+///
+/// # Errors
+/// Any [`SpimWiringError`], as for [`apply_spim_wiring`].
+pub fn apply_spim_wiring_with_log<'s, T: SpimToken>(
     scu: &'s Scu,
+    token: T,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
     log_buffer: Option<&'static mut [u32]>,
-) -> Result<LockedSpiMonitor<'s>, SpimWiringError> {
+) -> Result<LockedSpiMonitor<'s, T::Block>, SpimWiringError> {
+    let monitor_controller = match wiring.instance {
+        SpiMonitorInstance::Spim0 => SpiMonitorController::Spim0,
+        SpiMonitorInstance::Spim1 => SpiMonitorController::Spim1,
+        SpiMonitorInstance::Spim2 => SpiMonitorController::Spim2,
+        SpiMonitorInstance::Spim3 => SpiMonitorController::Spim3,
+    };
+    if monitor_controller != T::CONTROLLER {
+        return Err(SpimWiringError::TokenMismatch);
+    }
     validate_controller_for_source(controller_id, wiring.source)?;
     scu.validate_spim_instance(wiring.instance)?;
 
@@ -392,16 +410,7 @@ pub unsafe fn apply_spim_wiring_with_log<'s>(
     scu.set_spim_miso_multi_func(wiring.instance, wiring.miso_multi_func);
     scu.set_spim_filter(wiring.instance, true);
 
-    let monitor_controller = match wiring.instance {
-        SpiMonitorInstance::Spim0 => SpiMonitorController::Spim0,
-        SpiMonitorInstance::Spim1 => SpiMonitorController::Spim1,
-        SpiMonitorInstance::Spim2 => SpiMonitorController::Spim2,
-        SpiMonitorInstance::Spim3 => SpiMonitorController::Spim3,
-    };
-
-    // SAFETY: Caller upholds exclusive SPIPF block access for the chosen
-    // instance, mirroring the SCU exclusivity required above.
-    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(monitor_controller, scu) };
+    let monitor = SpiMonitor::new(token, scu);
     let configured = monitor.apply_policy(policy)?;
     if let Some(buffer) = log_buffer {
         configured.configure_log(buffer)?;

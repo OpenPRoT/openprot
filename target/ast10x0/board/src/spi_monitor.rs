@@ -9,14 +9,15 @@
 //! This layer ensures no duplication: mux control delegates to SCU routing, and SPIPF
 //! operations delegate to SPI monitor registers.
 
+use ast1060_pac::spipf::RegisterBlock;
 use ast10x0_peripherals::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
 use ast10x0_peripherals::scu::Scu;
-use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
 use ast10x0_peripherals::spimonitor::traits::SpiMonitorControl;
 use ast10x0_peripherals::spimonitor::types::{
     BootError, BootResult, MuxSelect, PrivilegeDirection, PrivilegeOp, SpiMonitorId,
     SpiMonitorStatus,
 };
+use ast10x0_peripherals::spimonitor::SpiMonitorRegs;
 
 /// Board-level Monitor orchestrator.
 ///
@@ -35,7 +36,7 @@ use ast10x0_peripherals::spimonitor::types::{
 /// ```
 pub struct Ast1060SpiMonitor<'a> {
     scu: &'a Scu,
-    spipf: &'a mut [SpiMonitorRegisters; 4],
+    spipf: [&'a RegisterBlock; 4],
     read_blocked_region_count: u8,
     #[allow(dead_code)]
     write_blocked_region_count: u8,
@@ -45,7 +46,7 @@ impl<'a> Ast1060SpiMonitor<'a> {
     /// Create a new board-level Monitor with access to both SCU and SPIPF.
     pub fn new(
         scu: &'a Scu,
-        spipf: &'a mut [SpiMonitorRegisters; 4],
+        spipf: [&'a RegisterBlock; 4],
         read_blocked_region_count: u8,
         write_blocked_region_count: u8,
     ) -> Self {
@@ -59,23 +60,12 @@ impl<'a> Ast1060SpiMonitor<'a> {
 
     /// Get the register accessor for the specified monitor instance.
     #[inline]
-    fn regs(&self, instance: SpiMonitorId) -> &SpiMonitorRegisters {
+    fn regs(&self, instance: SpiMonitorId) -> &RegisterBlock {
         match instance {
-            SpiMonitorId::Spim0 => &self.spipf[0],
-            SpiMonitorId::Spim1 => &self.spipf[1],
-            SpiMonitorId::Spim2 => &self.spipf[2],
-            SpiMonitorId::Spim3 => &self.spipf[3],
-        }
-    }
-
-    /// Get mutable reference to register accessor (for write operations).
-    #[inline]
-    fn regs_mut(&mut self, instance: SpiMonitorId) -> &mut SpiMonitorRegisters {
-        match instance {
-            SpiMonitorId::Spim0 => &mut self.spipf[0],
-            SpiMonitorId::Spim1 => &mut self.spipf[1],
-            SpiMonitorId::Spim2 => &mut self.spipf[2],
-            SpiMonitorId::Spim3 => &mut self.spipf[3],
+            SpiMonitorId::Spim0 => self.spipf[0],
+            SpiMonitorId::Spim1 => self.spipf[1],
+            SpiMonitorId::Spim2 => self.spipf[2],
+            SpiMonitorId::Spim3 => self.spipf[3],
         }
     }
 
@@ -143,7 +133,7 @@ impl<'a> SpiMonitorControl for Ast1060SpiMonitor<'a> {
     }
 
     fn soft_reset(&mut self, instance: SpiMonitorId) -> BootResult<()> {
-        let regs = self.regs_mut(instance);
+        let regs = self.regs(instance);
         // Soft reset clears status/logs but preserves policy.
         // NON-BLOCKING TODO 1: Verify soft reset bit position from AST10x0 datasheet.
         // Current: uses bit 7 in SPIPF000 as placeholder. May need adjustment.
@@ -158,7 +148,7 @@ impl<'a> SpiMonitorControl for Ast1060SpiMonitor<'a> {
     }
 
     fn hardware_reset(&mut self, instance: SpiMonitorId) -> BootResult<()> {
-        let regs = self.regs_mut(instance);
+        let regs = self.regs(instance);
         // Full hardware reset of all state (SPIPF and related SCU registers).
         // NON-BLOCKING TODO 1: Verify hardware reset bit and sequence from AST10x0 datasheet.
         // Current: uses bit 8 in SPIPF000 as placeholder.
@@ -183,7 +173,7 @@ impl<'a> SpiMonitorControl for Ast1060SpiMonitor<'a> {
             return Err(BootError::InvalidAddress);
         }
 
-        let regs = self.regs_mut(instance);
+        let regs = self.regs(instance);
 
         // Address filtering in AST10x0 uses 16KB blocks (ACCESS_BLOCK_UNIT from aspeed-rust).
         // Each SPIPFWA register controls 32 blocks per register (32 * 16KB = 512KB per register).
@@ -237,7 +227,7 @@ impl<'a> SpiMonitorControl for Ast1060SpiMonitor<'a> {
             return Err(BootError::LockedOutFromMonitor);
         }
 
-        let regs = self.regs_mut(instance);
+        let regs = self.regs(instance);
         // Policy lock is controlled by SPIPF07C register.
         // From aspeed-rust: bit 0 is `wr_dis_of_spipfwa` (write disable for address tables).
         let mut lock_status = regs.read_lock_status();
