@@ -16,14 +16,14 @@
 //! matching the I2C tests.
 
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast1060_peripherals::Peripherals;
-use ast1060_peripherals::i3c::{HardwareCore, I3c, I3cConfig, I3cController, I3cGlobal};
-use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::i3c::{I3c, I3cConfig, I3cController, I3cGlobal};
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
-use target_common::{TargetInterface, declare_target};
+use target_common::{declare_target, TargetInterface};
 
 pub struct Target {}
 
