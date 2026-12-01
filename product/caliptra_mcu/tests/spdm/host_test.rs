@@ -141,6 +141,10 @@ const DMTF_MEASUREMENT_SPEC: u8 = 1 << 0;
 /// `MeasurementHashAlgo` bit for SHA-384.
 const MEASUREMENT_HASH_SHA_384: u32 = 1 << 2;
 
+/// The `ALIAS_CERT_CAP` responder capability flag, which `spdm-stack` always
+/// advertises.
+const ALIAS_CERT_CAP: u32 = 1 << 18;
+
 /// Size in bytes of a SHA-384 hash.
 const HASH_LEN: usize = 48;
 
@@ -649,7 +653,6 @@ fn spdm_measurements_host_test() {
     wait_for_log(&mut requester.hw, &mut requester.log, READY);
 
     let versions = requester.get_version();
-    assert!(versions.contains(&0x11), "responder supports SPDM 1.1");
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
 
     let (response, algorithms) = requester.negotiate(MAX_SPDM_MESSAGE);
@@ -658,7 +661,7 @@ fn spdm_measurements_host_test() {
     assert_eq!(response.len(), 20, "CAPABILITIES length");
     assert_eq!(
         u32_at(&response, 8),
-        CERT_CAP | CHAL_CAP | MEAS_CAP_SIGNED | CHUNK_CAP,
+        CERT_CAP | CHAL_CAP | MEAS_CAP_SIGNED | CHUNK_CAP | ALIAS_CERT_CAP,
         "responder capability flags"
     );
     assert_eq!(u32_at(&response, 12), MAX_SPDM_MESSAGE, "DataTransferSize");

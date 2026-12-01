@@ -4,7 +4,7 @@
 //! SPDM Responder test application.
 //!
 //! This application exercises the SPDM responder implementation using
-//! spdm-lib over the MCTP transport layer.
+//! spdm-stack over the MCTP transport layer.
 //!
 //! ## Test Flow
 //!
@@ -19,9 +19,8 @@
 use app_spdm_responder::handle;
 use openprot_mctp_api::stack::Stack;
 use openprot_mctp_client_ipc::IpcMctpClient;
-use openprot_spdm_transport_mctp::MctpSpdmTransport;
+use openprot_spdm_transport_mctp::pal::MctpPalTransport;
 use pw_status::Error;
-use spdm_lib::platform::transport::SpdmTransport;
 use userspace::{entry, syscall};
 
 #[entry]
@@ -54,11 +53,8 @@ fn run() -> Result<(), u32> {
 
     pw_log::info!("MCTP stack initialized with EID 8");
 
-    // Create SPDM transport in responder mode
-    let mut transport = MctpSpdmTransport::new_responder(&stack);
-
-    // Initialize transport (registers listener for SPDM message type)
-    transport.init_sequence().map_err(|_| {
+    // Create the SPDM responder transport (registers the SPDM listener)
+    let _transport = MctpPalTransport::new(&stack).map_err(|_| {
         pw_log::error!("Transport init failed");
         2u32
     })?;
@@ -66,13 +62,8 @@ fn run() -> Result<(), u32> {
     pw_log::info!("SPDM transport initialized");
 
     // For now, just verify we can initialize the transport.
-    // Full responder testing requires platform implementations for:
-    // - CertStore (certificate management)
-    // - Hash (SHA-384/512)
-    // - RNG (random number generation)
-    // - Evidence (measurements)
-    //
-    // TODO: Add stub implementations and exercise full SPDM flow.
+    // Full responder testing needs a SpdmPal implementation; see
+    // ../auth/mock_pal.rs for a mock that drives `SpdmStack::run`.
 
     pw_log::info!("SPDM responder initialization complete");
 

@@ -6,7 +6,7 @@
 // Two-process layout:
 //
 //   mctp_server     — MCTP channel handler (stub for testing)
-//   spdm_responder  — SPDM responder using spdm-lib
+//   spdm_responder  — SPDM responder using spdm-stack
 //
 // Memory map (AST10x0: 768 KB SRAM, no XIP):
 //   0x00000000 - 0x00000500  vector table (1280 B)

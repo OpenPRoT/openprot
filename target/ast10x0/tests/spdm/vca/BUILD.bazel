@@ -139,8 +139,7 @@ rust_app(
 rust_app(
     name = "spdm_requester",
     srcs = [
-        "mock_peer_cert_store.rs",
-        "mock_platform.rs",
+        "mock_requester.rs",
         "spdm_requester_main.rs",
     ],
     codegen_crate_name = "app_spdm_requester",
@@ -151,21 +150,21 @@ rust_app(
     deps = [
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
-        "//services/spdm/requester:spdm_requester_lib",
         "//services/spdm/transport-mctp:spdm_transport_mctp",
         "@pigweed//pw_kernel/syscall:syscall_user",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
-        "@rust_crates//:spdm-lib",
-        "@rust_crates//:zerocopy",
+        "@rust_crates//:spdm-errors",
+        "@rust_crates//:spdm-stack",
+        "@rust_crates//:spdm-traits",
     ],
 )
 
 rust_app(
     name = "spdm_responder",
     srcs = [
-        "mock_platform.rs",
+        "mock_pal.rs",
         "spdm_responder_main.rs",
     ],
     codegen_crate_name = "app_spdm_responder",
@@ -176,14 +175,15 @@ rust_app(
     deps = [
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
-        "//services/spdm/responder:spdm_responder_lib",
         "//services/spdm/transport-mctp:spdm_transport_mctp",
         "@pigweed//pw_kernel/syscall:syscall_user",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
-        "@rust_crates//:spdm-lib",
-        "@rust_crates//:zerocopy",
+        "@rust_crates//:spdm-crypto",
+        "@rust_crates//:spdm-errors",
+        "@rust_crates//:spdm-stack",
+        "@rust_crates//:spdm-traits",
     ],
 )
 

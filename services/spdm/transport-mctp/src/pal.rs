@@ -12,9 +12,10 @@
 use core::cell::{RefCell, RefMut};
 use core::marker::PhantomData;
 
-use openprot_mctp_api::stack::{Stack, StackListener, StackRespChannel};
-use openprot_mctp_api::{MctpClient, MctpListener, MctpRespChannel};
-use spdm_errors::{PalErrorCode, PalResult, SUBDOMAIN_MCTP, domain};
+use openprot_mctp_api::stack::{Stack, StackListener, StackReqChannel, StackRespChannel};
+use openprot_mctp_api::{MctpClient, MctpListener, MctpReqChannel, MctpRespChannel};
+use spdm_errors::{domain, PalErrorCode, PalResult, SUBDOMAIN_MCTP};
+use spdm_stack::requester::RequesterTransport;
 use spdm_traits::{Milliseconds, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport};
 
 /// MCTP message type for SPDM (DMTF DSP0236 §4.2.1).
@@ -139,5 +140,38 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MctpPalTransport<'s, C> {
             .map_err(|_| ERR_BUSY)?
             .send(msg)
             .map_err(|_| ERR_SEND)
+    }
+}
+
+/// MCTP-backed [`RequesterTransport`]: one request channel to a fixed
+/// responder EID. `send` and `recv` carry the raw SPDM message (no header).
+pub struct MctpRequesterTransport<'s, C: MctpClient> {
+    channel: StackReqChannel<'s, C>,
+}
+
+impl<'s, C: MctpClient> MctpRequesterTransport<'s, C> {
+    /// Open a request channel to `remote_eid` on `stack`.
+    pub fn new(stack: &'s Stack<C>, remote_eid: u8) -> PalResult<Self> {
+        let channel = stack.req(remote_eid, 0).map_err(|e| {
+            pw_log::error!("MctpRequesterTransport: req failed: {}", e.code as u32);
+            ERR_LISTEN
+        })?;
+        Ok(Self { channel })
+    }
+}
+
+impl<C: MctpClient> RequesterTransport for MctpRequesterTransport<'_, C> {
+    fn send(&mut self, msg: &[u8]) -> PalResult<()> {
+        self.channel
+            .send(MCTP_MSG_TYPE_SPDM, msg)
+            .map_err(|_| ERR_SEND)
+    }
+
+    fn recv(&mut self, buf: &mut [u8]) -> PalResult<usize> {
+        let (meta, payload) = self.channel.recv(buf).map_err(|_| ERR_RECV)?;
+        if meta.msg_type != MCTP_MSG_TYPE_SPDM {
+            return Err(ERR_MSG_TYPE);
+        }
+        Ok(payload.len())
     }
 }

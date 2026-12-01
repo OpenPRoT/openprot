@@ -3,14 +3,12 @@
 
 //! `SpdmPal` for the SPDM auth stress test responder.
 //!
-//! Throwaway mock, kept behaviourally identical to the legacy
-//! `mock_platform.rs` that the requester image still links: the same XOR
-//! "hash", the same constant cert chain / root hash / signature. Both images
-//! must keep computing the same fake digests.
+//! Throwaway mock: the XOR "hash", constant cert chain / root hash / signature
+//! match `mock_requester.rs`, so both images compute the same fake digests.
 //!
 //! The transport is the real MCTP binding; everything else is a mock. There is
 //! no heap: scratch comes from a small fixed pool, and the large-buffer and
-//! persistent allocators are unsupported (the test stops at CHALLENGE, so
+//! persistent allocators are unsupported (the test stops after MEASUREMENTS, so
 //! neither chunking nor sessions are exercised).
 
 use core::cell::RefMut;
@@ -30,12 +28,13 @@ use spdm_traits::{
     SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
 
-/// Returned by `recv_request` once `MAX_ROUNDS` CHALLENGE_AUTHs have been sent,
+/// Returned by `recv_request` once `MAX_ROUNDS` MEASUREMENTS have been sent,
 /// which makes `SpdmStack::run` return so the responder can finish the test.
 pub const DONE: PalErrorCode = PalErrorCode::new(domain::INTERNAL, 0x7F, 0x0001);
 
-/// SPDM response code for CHALLENGE_AUTH (the last message of each round).
-const RSP_CHALLENGE_AUTH: u8 = 0x03;
+/// SPDM response code for MEASUREMENTS (the last message of each round: the
+/// requester's `attest()` ends with GET_MEASUREMENTS).
+const RSP_MEASUREMENTS: u8 = 0x60;
 
 // ---------------------------------------------------------------------------
 // Allocator: fixed scratch slots, no heap
@@ -152,7 +151,7 @@ pub struct MockHashState {
 pub struct MockPal<'s, C: MctpClient> {
     transport: MctpPalTransport<'s, C>,
     slots: [RefCell<[u8; SLOT_SIZE]>; SLOTS],
-    /// CHALLENGE_AUTH responses sent so far.
+    /// MEASUREMENTS responses sent so far.
     rounds: Cell<u32>,
 }
 
@@ -219,7 +218,7 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MockPal<'s, C> {
     ) -> PalResult<()> {
         self.transport.send_response(io, kind, msg)?;
         // header_size() is 0, so msg[1] is the SPDM response code.
-        if msg.get(1) == Some(&RSP_CHALLENGE_AUTH) {
+        if msg.get(1) == Some(&RSP_MEASUREMENTS) {
             self.rounds.set(self.rounds.get() + 1);
         }
         Ok(())
@@ -300,8 +299,8 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
 impl<C: MctpClient> SpdmPalHash for MockPal<'_, C> {
     type State = MockHashState;
 
-    // The legacy mock ignored the `init` data argument (only `update` bytes
-    // counted). Keep that: the legacy requester recomputes the same digests.
+    // Ignore the `init` seed (only `update` bytes count), as `mock_requester.rs`
+    // does, so both sides compute the same digests.
     fn hash_init(
         &self,
         _io: &impl SpdmPalIo,
@@ -467,8 +466,8 @@ impl<C: MctpClient> SpdmPalCertStore for MockPal<'_, C> {
 
 // ---- measurements ----------------------------------------------------------
 
-// ponytail: the legacy mock exposed a PCR quote, which has no equivalent in the
-// indexed-block API; this test never sends GET_MEASUREMENTS, so expose none.
+// ponytail: no measurement blocks; GET_MEASUREMENTS answers with an empty,
+// signed record, which is all the round needs.
 impl<C: MctpClient> SpdmPalMeasurements for MockPal<'_, C> {
     fn measurement_info(&self) -> &[MeasurementInfo] {
         &[]
