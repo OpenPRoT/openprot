@@ -70,7 +70,7 @@ pub use types::{
 pub use device::{
     dispatch_i3c_irq, register_i3c_irq_handler, BusToken, HardwareClock, HardwareCore,
     HardwareFifo, HardwareInterface, HardwareRecovery, HardwareTarget, HardwareTransfer, I3c,
-    I3cBlock, IsrCtx, IsrRegs,
+    I3cRegisterBlock, IsrCtx, IsrRegs,
 };
 
 // The I3C global block shared by the buses

@@ -5,6 +5,7 @@
 
 use core::marker::PhantomData;
 
+use crate::block::Block;
 use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
 use crate::scu::Scu;
 use crate::spimonitor::block::SpiMonitorRegs;
@@ -16,7 +17,6 @@ use crate::spimonitor::types::{
 };
 use crate::tokens::{self, Owned};
 use ast1060_pac::spipf::RegisterBlock;
-use core::ops::Deref;
 
 /// Typestate: monitor is created but policy is not yet applied.
 pub struct Uninitialized;
@@ -25,14 +25,13 @@ pub struct Configured;
 /// Typestate: policy is locked and runtime-mutating APIs are unavailable.
 pub struct Locked;
 
-/// A SPI monitor register block: `ast1060_pac::Spipf`..`Spipf3`, or any type that derefs to it.
-pub trait SpimBlock: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> SpimBlock for T {}
+/// A SPI monitor's register block type.
+pub type SpimRegisterBlock = RegisterBlock;
 
 /// A monitor's ownership token. It knows which of the four monitors it is.
 pub trait SpimToken: Owned<Pac = Self::Block> {
     /// The monitor's PAC register block.
-    type Block: SpimBlock;
+    type Block: Block<SpimRegisterBlock>;
     /// The monitor this token owns.
     const CONTROLLER: SpiMonitorController;
 }
@@ -78,7 +77,7 @@ pub type LockedSpiMonitor<'s, C> = SpiMonitor<'s, C, Locked>;
 // Uninitialized state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: SpimBlock> SpiMonitor<'s, C, Uninitialized> {
+impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Uninitialized> {
     /// Take ownership of one monitor, proven by its token (`Peripherals::spipf` for SPIM0,
     /// `spipf1` for SPIM1, and so on).
     ///
@@ -216,7 +215,7 @@ impl<'s, C: SpimBlock> SpiMonitor<'s, C, Uninitialized> {
 // Configured state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: SpimBlock> SpiMonitor<'s, C, Configured> {
+impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
     /// Reset the SPIPF transaction parser while preserving programmed policy.
     ///
     /// Zephyr pulses this reset immediately before handing flash ownership
@@ -521,7 +520,7 @@ impl<'s, C: SpimBlock> SpiMonitor<'s, C, Configured> {
 // Locked state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: SpimBlock> SpiMonitor<'s, C, Locked> {
+impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Locked> {
     /// Select the external SPI mux routing in locked state.
     ///
     /// Available post-lock for mux ownership transitions at runtime (e.g., BMC boot-hold/release).
@@ -577,7 +576,7 @@ impl<'s, C: SpimBlock> SpiMonitor<'s, C, Locked> {
 // State-independent accessors
 // ---------------------------------------------------------------------------
 
-impl<C: SpimBlock, Mode> SpiMonitor<'_, C, Mode> {
+impl<C: Block<SpimRegisterBlock>, Mode> SpiMonitor<'_, C, Mode> {
     #[must_use]
     pub fn regs(&self) -> &RegisterBlock {
         &self.ctrl

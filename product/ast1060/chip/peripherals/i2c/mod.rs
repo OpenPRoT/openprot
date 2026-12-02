@@ -70,7 +70,7 @@ mod types;
 // Re-export public API
 pub use buses::{I2cBuses, I2C_BUS_COUNT};
 pub use constants::*;
-pub use device::{Buffer, Controller, I2c};
+pub use device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 pub use error::I2cError;
 pub use global::init_i2c_global;
 pub use slave::{SlaveBuffer, SlaveConfig, SlaveEvent};

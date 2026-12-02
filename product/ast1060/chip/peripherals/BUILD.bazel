@@ -9,6 +9,7 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "peripherals",
     srcs = [
+        "block.rs",
         "gpio/map.rs",
         "gpio/mod.rs",
         "hace/aes.rs",
@@ -125,6 +126,7 @@ rust_library(
 rust_test(
     name = "otp_test",
     srcs = [
+        "block.rs",
         "otp/common.rs",
         "otp/mod.rs",
     ],

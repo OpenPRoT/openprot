@@ -63,8 +63,9 @@
 //! # Ok::<(), aspeed_ddk::i2c_core::error::I2cError>(())
 //! ```
 
-use super::device::{Buffer, Controller, I2c};
+use super::device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 use super::error::I2cError;
+use crate::block::Block;
 use embedded_hal::i2c::{
     Error, ErrorKind, ErrorType, I2c as I2cTrait, NoAcknowledgeSource, Operation, SevenBitAddress,
 };
@@ -103,7 +104,9 @@ impl Error for I2cError {
 }
 
 /// Associates the `I2cError` type with `I2c` for embedded-hal trait implementations.
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> ErrorType for I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> ErrorType
+    for I2c<'_, C, B, Y>
+{
     type Error = I2cError;
 }
 
@@ -148,7 +151,9 @@ impl<C: Controller, B: Buffer, Y: FnMut(u32)> ErrorType for I2c<'_, C, B, Y> {
 /// i2c.write_read(0x52, &[0xA0], &mut buffer)?;
 /// # Ok::<(), aspeed_ddk::i2c_core::error::I2cError>(())
 /// ```
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cTrait<SevenBitAddress> for I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    I2cTrait<SevenBitAddress> for I2c<'_, C, B, Y>
+{
     /// Writes data to an I2C slave device.
     ///
     /// # Arguments
