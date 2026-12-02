@@ -162,6 +162,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitfield-struct"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ca6739863c590881f038d033a146c51ddae239186a4327014839fd864f44ed5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1421,7 +1432,7 @@ dependencies = [
  "aligned",
  "anyhow",
  "bitfield 0.14.0",
- "bitfield-struct",
+ "bitfield-struct 0.11.0",
  "bitflags",
  "byteorder",
  "cfg-if",
@@ -1476,7 +1487,11 @@ dependencies = [
  "sha2 0.10.9",
  "sha3",
  "smlang",
- "spdm-lib",
+ "spdm-codec",
+ "spdm-crypto",
+ "spdm-errors",
+ "spdm-stack",
+ "spdm-traits",
  "subtle",
  "syn 1.0.109",
  "syn 3.0.5",
@@ -1713,12 +1728,51 @@ dependencies = [
 ]
 
 [[package]]
-name = "spdm-lib"
+name = "spdm-codec"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#41d81717f5d2b4d6b004819a829ae015e44febce"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
 dependencies = [
- "bitfield 0.14.0",
+ "bitfield-struct 0.13.0",
+ "spdm-errors",
+ "spdm-traits",
  "zerocopy",
+]
+
+[[package]]
+name = "spdm-crypto"
+version = "0.1.0"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
+dependencies = [
+ "spdm-errors",
+]
+
+[[package]]
+name = "spdm-errors"
+version = "0.1.0"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
+
+[[package]]
+name = "spdm-stack"
+version = "0.1.0"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
+dependencies = [
+ "bitfield-struct 0.13.0",
+ "spdm-codec",
+ "spdm-crypto",
+ "spdm-errors",
+ "spdm-traits",
+ "subtle",
+ "zerocopy",
+ "zeroize",
+]
+
+[[package]]
+name = "spdm-traits"
+version = "0.1.0"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#8a2ae7740a63e950ed606a3d85dd4cfa4fbec52f"
+dependencies = [
+ "spdm-crypto",
+ "spdm-errors",
 ]
 
 [[package]]

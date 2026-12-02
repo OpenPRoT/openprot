@@ -54,7 +54,7 @@ rust_binary(
 )
 
 # ── SPDM Responder app ─────────────────────────────────────────────────────────
-# SPDM responder using spdm-lib; listens for SPDM requests over MCTP.
+# SPDM responder over spdm-stack; listens for SPDM requests over MCTP.
 
 rust_app(
     name = "spdm_responder",
@@ -66,12 +66,10 @@ rust_app(
     deps = [
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
-        "//services/spdm/responder:spdm_responder_lib",
         "//services/spdm/transport-mctp:spdm_transport_mctp",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
-        "@rust_crates//:spdm-lib",
     ],
 )
 

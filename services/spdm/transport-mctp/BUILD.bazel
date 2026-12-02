@@ -12,7 +12,9 @@ rust_library(
     deps = [
         "//services/mctp/api:mctp_api",
         "@pigweed//pw_log/rust:pw_log",
-        "@rust_crates//:spdm-lib",
+        "@rust_crates//:spdm-errors",
+        "@rust_crates//:spdm-stack",
+        "@rust_crates//:spdm-traits",
     ],
 )
 

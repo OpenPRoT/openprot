@@ -78,6 +78,10 @@ test:k_ast1060_evb --local_test_jobs=1
 test:k_ast1060_evb --run_under="//target/ast10x0/harness:test_runner "
 # Forward AST1060_EVB_PI_HOST from the user's shell into the test sandbox.
 test:k_ast1060_evb --test_env=AST1060_EVB_PI_HOST
+# Inside the sandbox root-owned files look owned by nobody, so ssh rejects the
+# systemd drop-in symlink /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+# ("Bad owner or permissions"). Hide that directory behind an empty tmpfs.
+test:k_ast1060_evb --sandbox_tmpfs_path=/etc/ssh/ssh_config.d
 # Excludes semihosting tests (qemu_only) which HardFault on hardware without a debugger.
 test:k_ast1060_evb --test_tag_filters=-integration,-do_not_build,-do_not_run_test,-kernel_doc_test,-qemu_only
 

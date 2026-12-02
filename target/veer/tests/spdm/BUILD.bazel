@@ -76,7 +76,6 @@ rust_process(
         "//hal/blocking",
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
-        "//services/spdm/responder:spdm_responder_lib",
         "//services/spdm/transport-mctp:spdm_transport_mctp",
         "//target/veer:config",
         "//target/veer/peripherals:dpe",
@@ -86,7 +85,10 @@ rust_process(
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
-        "@rust_crates//:spdm-lib",
+        "@rust_crates//:spdm-crypto",
+        "@rust_crates//:spdm-errors",
+        "@rust_crates//:spdm-stack",
+        "@rust_crates//:spdm-traits",
         "@rust_crates//:zerocopy",
     ],
 )
@@ -107,7 +109,7 @@ rust_binary_no_panics_test(
 )
 
 # TODO: add an app_no_panics_test for this image. The test would fail: the
-# app links panic paths from spdm-lib, //services/spdm/transport-mctp, the
+# app links panic paths from spdm-stack, //services/spdm/transport-mctp, the
 # MCTP server process and heapless.
 
 # The host is the SPDM requester. It drives the firmware through
