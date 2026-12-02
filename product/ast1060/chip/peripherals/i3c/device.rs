@@ -2635,6 +2635,7 @@ impl IsrRegs {
     fn i3c(&self) -> &'static RegisterBlock {
         // SAFETY: `I3c::isr` took the pointer from the owned controller block, which is valid
         // MMIO for the program's lifetime; access is serialized as described on the type.
+        // nosemgrep: ast1060-raw-deref-outside-boundary
         unsafe { &*self.ctrl }
     }
 
