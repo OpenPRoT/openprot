@@ -86,7 +86,7 @@ fn run_hace_aes_kats() -> Result<(), &'static str> {
             let outb = unsafe { &mut *core::ptr::addr_of_mut!(AES_OUT) };
             inb[..n].copy_from_slice($inp);
             outb[..n].fill(0);
-            let mut aes = AesCipher::from_device(&mut device);
+            let mut aes = AesCipher::new(&mut device);
             kat!(@call aes, $op, $key, $iv, inb, outb, n);
             check($name, &outb[..n], $expected)?;
         }};
@@ -178,7 +178,7 @@ fn run_hace_aes_kats() -> Result<(), &'static str> {
         for k in 0..17 {
             inb[k] = pat(k);
         }
-        let mut aes = AesCipher::from_device(&mut device);
+        let mut aes = AesCipher::new(&mut device);
         match aes.ecb_encrypt(&AES128_KEY, &inb[..17], &mut outb[..17]) {
             Err(HaceError::InvalidInput) => pw_log::info!("delta-A4 reject 17B: PASS"),
             _ => return Err(ERR_A4),
@@ -196,7 +196,7 @@ fn run_hace_aes_kats() -> Result<(), &'static str> {
         }
         // Encrypt AES_IN -> AES_OUT.
         {
-            let mut aes = AesCipher::from_device(&mut device);
+            let mut aes = AesCipher::new(&mut device);
             aes.cbc_encrypt(&AES256_KEY, &CBC_IV, &inb[..N], &mut ctb[..N])
                 .map_err(|_| ERR_AES_FAILED)?;
         }
@@ -204,7 +204,7 @@ fn run_hace_aes_kats() -> Result<(), &'static str> {
         {
             let inb = unsafe { &mut *core::ptr::addr_of_mut!(AES_IN) };
             let ctb = unsafe { &*core::ptr::addr_of!(AES_OUT) };
-            let mut aes = AesCipher::from_device(&mut device);
+            let mut aes = AesCipher::new(&mut device);
             aes.cbc_decrypt(&AES256_KEY, &CBC_IV, &ctb[..N], &mut inb[..N])
                 .map_err(|_| ERR_AES_FAILED)?;
             for k in 0..N {

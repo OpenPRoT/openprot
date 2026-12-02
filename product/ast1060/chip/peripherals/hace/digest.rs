@@ -108,7 +108,7 @@ impl<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> HaceDigest<'a, 's, T, Y> {
     ///
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the exclusive borrow
     /// is exclusive access to the engine for the lifetime of the returned [`HaceDigest`].
-    pub fn from_device(dev: &'a mut Hace<'s, Y>) -> Self {
+    pub fn new(dev: &'a mut Hace<'s, Y>) -> Self {
         // SAFETY: `dev` holds the sole pointer to this `.ram_nc` context (acquired once at
         // construction from the token), and the live `&'a mut Hace` gates it, so no other `&mut`
         // to it is live. The context is not part of `Hace`'s own memory, so holding both `&mut`
