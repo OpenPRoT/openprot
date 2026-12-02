@@ -9,8 +9,9 @@
 use ast10x0_peripherals::otp::common::{
     AspeedChipVersion, Logger, NoOpLogger, OtpError, StrapStatus,
 };
-use ast10x0_peripherals::otp::{OtpController, SecureBlock};
+use ast10x0_peripherals::otp::{OtpController, SecureRegisterBlock};
 use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Block;
 use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
@@ -39,7 +40,10 @@ fn otp_err_name(e: OtpError) -> &'static str {
 }
 
 /// OTPCFG in OTP memory (OTPCFG0-31).
-fn test_otp_read_conf<S: SecureBlock, L: Logger>(otp: &OtpController<S, L>, conf_reg: u32) -> bool {
+fn test_otp_read_conf<S: Block<SecureRegisterBlock>, L: Logger>(
+    otp: &OtpController<S, L>,
+    conf_reg: u32,
+) -> bool {
     pw_log::info!("########## test read OTPCFG ######");
 
     let mut data: [u32; 32] = [0; 32];
@@ -65,7 +69,7 @@ fn test_otp_read_conf<S: SecureBlock, L: Logger>(otp: &OtpController<S, L>, conf
     }
 }
 
-fn test_otp_read_strap<S: SecureBlock, L: Logger>(
+fn test_otp_read_strap<S: Block<SecureRegisterBlock>, L: Logger>(
     otp: &OtpController<S, L>,
     start: u32,
     count: u32,
@@ -104,7 +108,10 @@ fn test_otp_read_strap<S: SecureBlock, L: Logger>(
     }
 }
 
-fn test_otp_read_data<S: SecureBlock, L: Logger>(otp: &OtpController<S, L>, conf_reg: u32) -> bool {
+fn test_otp_read_data<S: Block<SecureRegisterBlock>, L: Logger>(
+    otp: &OtpController<S, L>,
+    conf_reg: u32,
+) -> bool {
     pw_log::info!("########## test read OTPDATA ######");
 
     let mut data: [u32; 32] = [0; 32];

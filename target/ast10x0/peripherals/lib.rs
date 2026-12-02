@@ -5,6 +5,7 @@
 #![feature(associated_type_defaults)]
 #![feature(adt_const_params)]
 
+pub mod block;
 pub mod gpio;
 pub mod hace;
 pub mod hal;
@@ -20,4 +21,5 @@ pub mod tokens;
 pub mod uart;
 pub mod wdt;
 
+pub use block::Block;
 pub use tokens::Peripherals;

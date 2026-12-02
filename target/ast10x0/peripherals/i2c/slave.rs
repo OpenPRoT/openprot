@@ -10,9 +10,10 @@ use super::I2cXferMode;
 
 use super::{
     constants,
-    device::{Buffer, Controller, I2c},
+    device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock},
     error::I2cError,
 };
+use crate::block::Block;
 
 /// Hardware buffer size (32 bytes / 8 DWORDs)
 const BUFFER_SIZE: usize = 32;
@@ -133,7 +134,7 @@ impl SlaveBuffer {
     }
 }
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     #[inline]
     fn slave_rx_len(&self) -> usize {
         if self.xfer_mode == I2cXferMode::DmaMode {

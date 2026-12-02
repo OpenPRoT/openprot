@@ -6,8 +6,10 @@ use openprot_hal_blocking::gpio_port::{
     GpioInterrupt, GpioPort, InterruptOperation, PinConfig, PinDirection, PinMask,
 };
 
-use super::device::{Sgpiom, SgpiomBlock};
+use super::device::Sgpiom;
 use super::types::{BankDevice, Error, InterruptMode, InterruptTrigger};
+use super::SgpiomRegisterBlock;
+use crate::block::Block;
 
 /// 32-bit pin mask for a single SGPIOM bank.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -62,7 +64,7 @@ pub struct SgpiomBankPort<B> {
     pub(super) dev: BankDevice,
 }
 
-impl<B: SgpiomBlock> SgpiomBankPort<B> {
+impl<B: Block<SgpiomRegisterBlock>> SgpiomBankPort<B> {
     /// Create a bank port from an owned `Sgpiom` and a `BankDevice` descriptor.
     ///
     /// Safe: the `Sgpiom` was built from the controller's token (or an explicitly owned block),
@@ -79,11 +81,11 @@ impl<B: SgpiomBlock> SgpiomBankPort<B> {
     }
 }
 
-impl<B: SgpiomBlock> GpioErrorType for SgpiomBankPort<B> {
+impl<B: Block<SgpiomRegisterBlock>> GpioErrorType for SgpiomBankPort<B> {
     type Error = Error;
 }
 
-impl<B: SgpiomBlock> GpioPort for SgpiomBankPort<B> {
+impl<B: Block<SgpiomRegisterBlock>> GpioPort for SgpiomBankPort<B> {
     type Config = PinConfig;
     type Mask = SgpiomMask;
 
@@ -133,7 +135,7 @@ impl<B: SgpiomBlock> GpioPort for SgpiomBankPort<B> {
     }
 }
 
-impl<B: SgpiomBlock> GpioInterrupt for SgpiomBankPort<B> {
+impl<B: Block<SgpiomRegisterBlock>> GpioInterrupt for SgpiomBankPort<B> {
     type Mask = SgpiomMask;
 
     /// Program interrupt sensitivity for the masked pins.
@@ -201,7 +203,7 @@ impl<B: SgpiomBlock> GpioInterrupt for SgpiomBankPort<B> {
     }
 }
 
-impl<B: SgpiomBlock> GpioBankPassthrough for SgpiomBankPort<B> {
+impl<B: Block<SgpiomRegisterBlock>> GpioBankPassthrough for SgpiomBankPort<B> {
     /// Sample current inputs for `mask` pins and write them to the output latch (one-shot).
     fn set_passthrough_mask(&mut self, mask: Self::Mask) -> Result<(), Self::Error> {
         self.dev.validate_mask(mask.0)?;

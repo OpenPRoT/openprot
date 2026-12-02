@@ -68,10 +68,13 @@ use super::types::{
 };
 
 use super::global::I3cGlobal;
+use crate::block::Block;
 use crate::scu::Scu;
 use crate::tokens::{self, Owned};
 use ast1060_pac::i3c::RegisterBlock;
-use core::ops::Deref;
+
+/// A controller's register block type.
+pub type I3cRegisterBlock = RegisterBlock;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // =============================================================================
@@ -776,10 +779,6 @@ pub fn i3c3_irq_handler() {
 // kernel ISR and an `unexpected_cfgs` lint, with no observable difference in
 // the deployed (feature-off) build.
 
-/// A controller register block: `ast1060_pac::I3c`..`I3c3`, or any type that derefs to it.
-pub trait I3cBlock: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> I3cBlock for T {}
-
 /// A bus's controller token. It knows which of the four buses it is.
 pub trait BusToken: Owned {
     /// Bus index (0..=3).
@@ -833,7 +832,7 @@ pub struct I3c<'s, C, Y: FnMut(u32) = fn(u32)> {
     xfer_faulted: AtomicBool,
 }
 
-impl<'s, C: I3cBlock> I3c<'s, C> {
+impl<'s, C: Block<I3cRegisterBlock>> I3c<'s, C> {
     /// Take ownership of one bus, proven by its controller token.
     ///
     /// The SCU and the I3C global block are lent for the driver's lifetime. The bus number
@@ -854,7 +853,7 @@ impl<'s, C: I3cBlock> I3c<'s, C> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> I3c<'s, C, Y> {
     /// Replace the cooperative yield hook, called between completion polls with a suggested
     /// wait window in nanoseconds. It may capture state.
     #[must_use]
@@ -923,7 +922,7 @@ where
     Err(PollError::Timeout)
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> I3c<'s, C, Y> {
     #[inline]
     fn ensure_xfer_ready(&self) -> Result<(), I3cDrvError> {
         if self.xfer_faulted.load(Ordering::Acquire) {
@@ -1069,7 +1068,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareCore for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareCore for I3c<'s, C, Y> {
     fn init(&mut self, config: &mut I3cConfig) -> Result<(), I3cError> {
         i3c_debug!(self.logger, "i3c init");
 
@@ -1237,7 +1236,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareCore for I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareClock for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareClock for I3c<'s, C, Y> {
     fn init_clock(&mut self, config: &mut I3cConfig) {
         // `unwrap_or` + `.max(1)` (not `.expect()` / raw divides) keep this
         // panic-free for the `no_panics` analysis: a missing/zero core clock
@@ -1351,7 +1350,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareClock for I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareFifo for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareFifo for I3c<'s, C, Y> {
     fn wr_tx_fifo(&mut self, bytes: &[u8]) {
         self.tx_fifo_write(bytes);
     }
@@ -1365,7 +1364,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareFifo for I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareRecovery for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareRecovery for I3c<'s, C, Y> {
     fn enter_sw_mode(&mut self) {
         self.enter_sw_mode();
     }
@@ -1395,7 +1394,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareRecovery for I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareTransfer for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareTransfer for I3c<'s, C, Y> {
     fn set_ibi_mdb(&mut self, mdb: u8) {
         self.write_ibi_mdb(mdb);
     }
@@ -2297,7 +2296,7 @@ impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareTransfer for I3c<'s, C, Y> {
     }
 }
 
-impl<'s, C: I3cBlock, Y: FnMut(u32)> HardwareTarget for I3c<'s, C, Y> {
+impl<'s, C: Block<I3cRegisterBlock>, Y: FnMut(u32)> HardwareTarget for I3c<'s, C, Y> {
     fn target_tx_write(&mut self, config: &I3cConfig, buf: &[u8]) -> Result<(), I3cDrvError> {
         self.ensure_xfer_ready()?;
         if !config.is_secondary {
@@ -2646,7 +2645,7 @@ impl IsrRegs {
     }
 }
 
-impl<C: I3cBlock, Y: FnMut(u32)> I3c<'_, C, Y> {
+impl<C: Block<I3cRegisterBlock>, Y: FnMut(u32)> I3c<'_, C, Y> {
     /// The handle the interrupt handler keeps for this bus.
     #[inline]
     pub(crate) fn isr(&self) -> IsrRegs {

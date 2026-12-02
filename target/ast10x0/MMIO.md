@@ -104,6 +104,12 @@ holds `&'s Scu` and the shared `&'s I3cGlobal`. The interrupt handler cannot hol
 borrow or a second owned block, so it keeps an `IsrRegs` handle: a pointer to the same
 controller block, taken from the owned block, with only the registers the handler needs.
 
+A driver generic over its block bounds it with the one `Block<RB>` trait (`peripherals/block.rs`),
+where `RB` is the PAC register block type, for example `Usart<U: Block<UartRegisterBlock>>`. The
+PAC peripheral from a token satisfies it, and so does any other type that derefs to the block
+(`mmio::Mmio<T>`, or a leaked fake in a host test). Each peripheral module exports its
+`*RegisterBlock` alias for the bound.
+
 The UART driver is generic over its block, `Usart<U>`. `Usart::new(p.uart)` takes the token
 and configures the port; `from_block(block)` wraps a block without writing any register, and
 `init()` configures one. Neither of its two users in the tree can hold the token, so both use

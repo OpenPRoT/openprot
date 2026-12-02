@@ -19,9 +19,10 @@ use embedded_hal::i2c::SevenBitAddress;
 use openprot_hal_blocking::i2c_hardware::slave::{I2cIsrEvent, I2cSlaveBuffer, I2cSlaveCore};
 use openprot_hal_blocking::i2c_hardware::I2cBusRecovery;
 
-use super::device::{Buffer, Controller, I2c};
+use super::device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 use super::error::I2cError;
 use super::slave::{SlaveConfig, SlaveEvent};
+use crate::block::Block;
 
 /// Driver `SlaveEvent` → HAL `I2cIsrEvent`. The notification path only acts on
 /// the data-received case; the rest map to their nearest HAL kind.
@@ -46,7 +47,9 @@ fn rx_len(ev: SlaveEvent) -> Option<usize> {
     }
 }
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cSlaveCore<SevenBitAddress> for I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    I2cSlaveCore<SevenBitAddress> for I2c<'_, C, B, Y>
+{
     fn configure_slave_address(&mut self, addr: SevenBitAddress) -> Result<(), Self::Error> {
         let cfg = SlaveConfig::new(addr)?;
         self.configure_slave(&cfg)
@@ -75,7 +78,9 @@ impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cSlaveCore<SevenBitAddress> for 
     }
 }
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cSlaveBuffer<SevenBitAddress> for I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    I2cSlaveBuffer<SevenBitAddress> for I2c<'_, C, B, Y>
+{
     fn read_slave_buffer(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
         self.slave_read(buffer)
     }
@@ -118,7 +123,7 @@ impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cSlaveBuffer<SevenBitAddress> fo
     }
 }
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Return the next slave event and rx length, if any.
     /// This exposes the full hardware event (ReadRequest, Stop, etc.) alongside
     /// the receive count, so the server-runtime can store the actual event kind
@@ -133,7 +138,9 @@ impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     }
 }
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2cBusRecovery for I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2cBusRecovery
+    for I2c<'_, C, B, Y>
+{
     fn recover_bus(&mut self) -> Result<(), Self::Error> {
         I2c::recover_bus(self)
     }

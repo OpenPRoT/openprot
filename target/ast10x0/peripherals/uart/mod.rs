@@ -1,10 +1,10 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::block::Block;
 use crate::tokens::Owned;
 use ast1060_pac::uart::RegisterBlock;
 use bitflags::bitflags;
-use core::ops::Deref;
 use embedded_hal_nb::serial as serial_nb;
 use embedded_io::{Read, Write};
 
@@ -107,10 +107,6 @@ pub type UartRegisterBlock = RegisterBlock;
 /// The UART5 (debug UART) register block's base address, from the PAC.
 pub const UART5_BASE: usize = <ast1060_pac::Uart as crate::scu::pins::PeriphAddr>::ADDR;
 
-/// A UART register block: `ast1060_pac::Uart`, or any type that derefs to it.
-pub trait UartBlock: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> UartBlock for T {}
-
 /// The AST10x0 UART, owned.
 ///
 /// `U` is the UART's register block, for example `ast1060_pac::Uart` (UART5, the debug UART).
@@ -119,7 +115,7 @@ pub struct Usart<U> {
     usart: U,
 }
 
-impl<U: UartBlock> embedded_io::ErrorType for Usart<U> {
+impl<U: Block<UartRegisterBlock>> embedded_io::ErrorType for Usart<U> {
     type Error = Error;
 }
 
@@ -140,11 +136,11 @@ impl serial_nb::Error for Error {
     }
 }
 
-impl<U: UartBlock> serial_nb::ErrorType for Usart<U> {
+impl<U: Block<UartRegisterBlock>> serial_nb::ErrorType for Usart<U> {
     type Error = Error;
 }
 
-impl<U: UartBlock> Write for Usart<U> {
+impl<U: Block<UartRegisterBlock>> Write for Usart<U> {
     fn flush(&mut self) -> Result<(), Error> {
         while !self.is_tx_idle() {}
         Ok(())
@@ -195,7 +191,7 @@ impl<U: UartBlock> Write for Usart<U> {
     }
 }
 
-impl<U: UartBlock> Read for Usart<U> {
+impl<U: Block<UartRegisterBlock>> Read for Usart<U> {
     fn read(&mut self, out: &mut [u8]) -> Result<usize, Self::Error> {
         if out.is_empty() {
             return Ok(0);
@@ -229,7 +225,7 @@ impl<U: UartBlock> Read for Usart<U> {
     }
 }
 
-impl<U: UartBlock> serial_nb::Write<u8> for Usart<U> {
+impl<U: Block<UartRegisterBlock>> serial_nb::Write<u8> for Usart<U> {
     fn write(&mut self, word: u8) -> nb::Result<(), Self::Error> {
         if !self.is_tx_full() {
             // This is unsafe because we can transmit 7, 8 or 9 bits but the
@@ -252,7 +248,7 @@ impl<U: UartBlock> serial_nb::Write<u8> for Usart<U> {
     }
 }
 
-impl<U: UartBlock> serial_nb::Read<u8> for Usart<U> {
+impl<U: Block<UartRegisterBlock>> serial_nb::Read<u8> for Usart<U> {
     fn read(&mut self) -> nb::Result<u8, Self::Error> {
         self.try_read_byte()
     }
@@ -263,7 +259,7 @@ pub enum Rate {
     MBaud1_5,
 }
 
-impl<U: UartBlock> Usart<U> {
+impl<U: Block<UartRegisterBlock>> Usart<U> {
     #[inline]
     fn try_read_byte(&self) -> nb::Result<u8, Error> {
         // Read LSR exactly once per byte so error bits and DR correspond to the same FIFO state.
