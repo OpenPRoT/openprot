@@ -19,7 +19,7 @@ struct Spim3Config;
 impl test_common::TestConfig for Spim3Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim2;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
-    type Token = tokens::Spipf2;
+    type Token = tokens::Spipf2Token;
 }
 
 struct Target;

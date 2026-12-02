@@ -8,7 +8,7 @@
 
 use super::pins::ScuMmio;
 use crate::hal::field_mux::RegisterAccess;
-use crate::tokens::Scu as ScuToken;
+use crate::tokens::ScuToken;
 use ast1060_pac as device;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -81,7 +81,7 @@ impl Scu {
     ///
     /// # Example
     /// ```rust,no_run
-    /// # use ast10x0_peripherals::scu::Scu;
+    /// # use ast1060_peripherals::scu::Scu;
     /// # fn example(scu: Scu) {
     /// scu.unlock_and_lock_after(|scu| {
     ///     let mut bits = scu.regs().scu0f0().read().bits();

@@ -36,19 +36,19 @@ pub trait SpimToken: Owned<Pac = Self::Block> {
     const CONTROLLER: SpiMonitorController;
 }
 
-impl SpimToken for tokens::Spipf {
+impl SpimToken for tokens::SpipfToken {
     type Block = ast1060_pac::Spipf;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim0;
 }
-impl SpimToken for tokens::Spipf1 {
+impl SpimToken for tokens::Spipf1Token {
     type Block = ast1060_pac::Spipf1;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim1;
 }
-impl SpimToken for tokens::Spipf2 {
+impl SpimToken for tokens::Spipf2Token {
     type Block = ast1060_pac::Spipf2;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
 }
-impl SpimToken for tokens::Spipf3 {
+impl SpimToken for tokens::Spipf3Token {
     type Block = ast1060_pac::Spipf3;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim3;
 }

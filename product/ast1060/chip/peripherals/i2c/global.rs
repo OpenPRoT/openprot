@@ -49,7 +49,7 @@
 //! 0x22 : 99.21kHz  : 2.77MHz                     : 5.76us (Standard-mode)
 //! ```
 
-use crate::tokens::I2cglobal;
+use crate::tokens::I2cglobalToken;
 
 /// Configure I2C global registers (one-time init, after SCU setup).
 ///
@@ -58,7 +58,7 @@ use crate::tokens::I2cglobal;
 /// # Precondition
 /// - The SCU has enabled the I2C clock and deasserted reset.
 /// - The I2C controller clock is already enabled by the board layer.
-pub fn init_i2c_global(i2cg: I2cglobal) {
+pub fn init_i2c_global(i2cg: I2cglobalToken) {
     let i2cg = i2cg.into_pac();
 
     // Configure global settings

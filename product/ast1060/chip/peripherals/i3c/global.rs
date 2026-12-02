@@ -7,7 +7,7 @@
 //! the SCU is, so build one [`I3cGlobal`] from its token and lend it as `&I3cGlobal` to every
 //! [`I3c`](super::device::I3c) driver.
 
-use crate::tokens::I3cglobal as I3cglobalToken;
+use crate::tokens::I3cglobalToken;
 use ast1060_pac::i3cglobal::RegisterBlock;
 
 /// The I3C global register block. Lend it to each bus driver as `&I3cGlobal`.
