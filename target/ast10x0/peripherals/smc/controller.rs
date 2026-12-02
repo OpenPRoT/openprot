@@ -216,13 +216,13 @@ pub trait SmcToken: Owned {
     const CONTROLLER: SmcController;
 }
 
-impl SmcToken for tokens::Fmc {
+impl SmcToken for tokens::FmcToken {
     const CONTROLLER: SmcController = SmcController::Fmc;
 }
-impl SmcToken for tokens::Spi {
+impl SmcToken for tokens::SpiToken {
     const CONTROLLER: SmcController = SmcController::Spi1;
 }
-impl SmcToken for tokens::Spi1 {
+impl SmcToken for tokens::Spi1Token {
     const CONTROLLER: SmcController = SmcController::Spi2;
 }
 

@@ -785,16 +785,16 @@ pub trait BusToken: Owned {
     const BUS: u8;
 }
 
-impl BusToken for tokens::I3c {
+impl BusToken for tokens::I3cToken {
     const BUS: u8 = 0;
 }
-impl BusToken for tokens::I3c1 {
+impl BusToken for tokens::I3c1Token {
     const BUS: u8 = 1;
 }
-impl BusToken for tokens::I3c2 {
+impl BusToken for tokens::I3c2Token {
     const BUS: u8 = 2;
 }
-impl BusToken for tokens::I3c3 {
+impl BusToken for tokens::I3c3Token {
     const BUS: u8 = 3;
 }
 

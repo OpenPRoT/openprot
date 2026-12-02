@@ -16,7 +16,7 @@ use ast10x0_peripherals::spimonitor::{
     SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorRegs, SpiMonitorState,
     SpimRegisterBlock, SpimToken,
 };
-use ast10x0_peripherals::tokens::Scu as ScuToken;
+use ast10x0_peripherals::tokens::ScuToken;
 use ast10x0_peripherals::Block;
 
 pub const PROTECTED_LENGTH: u32 = 0x0010_0000;
