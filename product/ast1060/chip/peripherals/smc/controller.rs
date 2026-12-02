@@ -675,6 +675,13 @@ pub struct Cs<'a> {
     /// Shared register access: MMIO writes go through `&self`, so a shared
     /// borrow suffices. Kept disjoint from `state` so the handle can stay free
     /// of the controller's `SmcInstance` type parameter.
+    ///
+    /// Dynamic dispatch, on purpose: the FMC and SPI blocks are different PAC types, and a
+    /// generic here would spread a type parameter into `SpiTransaction`, the flash backend and
+    /// the tests. Measured on the AST1060 EVB (DWT cycle counter, 20k `read_config()` calls),
+    /// a register access costs about 25 cycles through the vtable against about 6 direct. The
+    /// 19 extra cycles (about 100 ns at 200 MHz) times the 10 or so accesses of a DMA kick-off
+    /// or an IRQ completion is about 1 microsecond, noise next to the flash transfer itself.
     regs: &'a dyn SmcRegs,
     /// Exclusive borrow of the controller's operation state; this is what makes
     /// the handle exclusive (only one `Cs` can exist at a time) and lets DMA
