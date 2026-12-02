@@ -8,7 +8,7 @@
 
 use super::constants::DEFAULT_POLL_BUDGET;
 use super::context::{acquire_crypto_ctx, acquire_shared_ctx, CryptoContext, HashContext};
-use crate::scu::{ClockRegisterHalf, Scu, ScuRegisterHalf};
+use crate::scu::Scu;
 use crate::tokens::HaceToken;
 use core::marker::PhantomData;
 
@@ -90,16 +90,8 @@ impl<'s> Hace<'s> {
     /// The caller must own the HACE engine, so this value is the sole holder of the engine's
     /// contexts (the single-instance contract).
     unsafe fn init(regs: ast1060_pac::Hace, scu: &'s Scu) -> Self {
-        // SCU080 bit 13 = StopYCLKForHACE. Write bit 13 to SCU084 to clear the
-        // clock-stop bit and enable the HACE YCLK before touching any HACE registers.
-        scu.unlock_and_lock_after(|scu| {
-            scu.ungate_clock_mask(ClockRegisterHalf::Lower, 1 << 13);
-            // SCU040 bit 4 = HACE reset. Write bit 4 to SCU044 to deassert reset and
-            // bring the HACE out of reset before accessing any HACE registers. Without
-            // this, the AHB bus hangs on the first HACE register read when the ROM
-            // bootloader (UART/fwspick mode) leaves HACE in reset.
-            scu.deassert_reset_mask(ScuRegisterHalf::Lower, 1 << 4);
-        });
+        // The clock and reset must be up before any HACE register is touched.
+        scu.enable_hace();
 
         let hace = Self {
             regs,

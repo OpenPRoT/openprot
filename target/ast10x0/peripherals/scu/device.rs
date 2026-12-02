@@ -51,6 +51,21 @@ impl Scu {
         }
     }
 
+    /// SCU004 and SCU014: the chip revision, decoded.
+    #[must_use]
+    pub fn chip_version(&self) -> crate::otp::common::AspeedChipVersion {
+        crate::otp::decode_chip_version(
+            self.regs.scu004().read().bits(),
+            self.regs.scu014().read().bits(),
+        )
+    }
+
+    /// SCU004: the hardware revision ID field.
+    #[must_use]
+    pub fn hw_rev_id(&self) -> u32 {
+        self.regs.scu004().read().hw_rev_id().bits().into()
+    }
+
     #[inline]
     pub fn regs(&self) -> &device::scu::RegisterBlock {
         &self.regs
