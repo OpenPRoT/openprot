@@ -6,10 +6,7 @@
 //!
 //! The host takes the place of the SoC agent and writes the registers of a
 //! mailbox itself ([`start`] and [`finish`]). The hardware model's
-//! `mailbox_execute` reaches only mailbox 0. It also goes on when the lock
-//! register reads 1, which means that the lock is held, so on the VCK190 it
-//! loses a command that it starts while the hardware is clearing the SRAM
-//! after the command before.
+//! `mailbox_execute` reaches only mailbox 0.
 //!
 //! On the emulator and on the VCK190 the hardware model reaches the
 //! mailboxes with the AXI user of the MCU, so the MCI does not raise its
