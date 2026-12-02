@@ -25,7 +25,7 @@
 //! does subsystem bring-up (pin-mux / SCU clock+reset / `init_i2c_global`)
 //! **and then eagerly calls [`init_bus`] for every wired bus** (DMA buses
 //! included — `init_hardware()` does not touch the DMA buffer). The server
-//! therefore opens each bus with the cheap no-init [`I2c::from_registers`]
+//! therefore opens each bus with the cheap no-init [`I2c::from_blocks`]
 //! path; `new()` is no longer used.
 //!
 //! DMA exception: the non-cached SRAM transfer buffer cannot live in a
@@ -106,9 +106,9 @@ impl Ast1060I2cBackend {
             self.master_dma_buf.as_deref_mut(),
             self.slave_dma_buf.as_deref_mut(),
         ) {
-            I2c::from_registers_with_dma(ctrl, buff, &self.config, m, s, spin as Yield)
+            I2c::from_blocks_with_dma(ctrl, buff, &self.config, m, s, spin as Yield)
         } else {
-            I2c::from_registers(ctrl, buff, &self.config, spin as Yield)
+            I2c::from_blocks(ctrl, buff, &self.config, spin as Yield)
         }
     }
 }
@@ -280,13 +280,13 @@ pub unsafe fn init_bus(bus: u8, config: &I2cConfig) -> Result<(), I2cError> {
     // SAFETY: PAC pointers for the same controller `bus`, valid for the program; caller
     // upholds exclusive access and prior subsystem init.
     let (ctrl, buff) = unsafe { (Mmio::from_ptr(regs), Mmio::from_ptr(buff)) };
-    let mut i2c = I2c::from_registers(ctrl, buff, config, spin as Yield);
+    let mut i2c = I2c::from_blocks(ctrl, buff, config, spin as Yield);
     i2c.init_hardware(config)
 }
 
 /// Open a BufferMode controller the board has already initialized.
 ///
-/// Cheap no-init wrap ([`I2c::from_registers`]): [`init_bus`] (called
+/// Cheap no-init wrap ([`I2c::from_blocks`]): [`init_bus`] (called
 /// by the board for this bus) already did the per-controller register
 /// config. Returns the bare [`I2c`], which already satisfies
 /// `embedded_hal::i2c::I2c<SevenBitAddress>` — the server is generic over that
@@ -325,7 +325,7 @@ pub unsafe fn open_bus(bus: u8, config: &I2cConfig) -> Result<BusDriver, I2cErro
 /// Open a DmaMode controller the board has already initialized, attaching a
 /// caller-owned non-cached SRAM transfer buffer.
 ///
-/// Same no-init wrap as [`open_bus`] ([`I2c::from_registers_with_dma`]);
+/// Same no-init wrap as [`open_bus`] ([`I2c::from_blocks_with_dma`]);
 /// the only addition is the DMA buffer, which **cannot** live in the
 /// `&'static` board descriptor and so is owned by the server binary (one
 /// `#[link_section = ".ram_nc"]` buffer per DMA bus).

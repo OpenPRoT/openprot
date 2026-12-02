@@ -56,7 +56,7 @@ pub struct Hace<'s, Y: FnMut(u32) = fn(u32)> {
     // MMIO handles must not cross threads or be shared by reference.
     _not_send_sync: PhantomData<*const ()>,
     /// Sole pointer to the section-placed [`HashContext`]. Reborrowed as a
-    /// transient `&mut` through `&mut self` by each operation's `from_device`;
+    /// transient `&mut` through `&mut self` by each operation's `new`;
     /// never aliased outside the engine owner.
     pub(crate) ctx: *mut HashContext,
     /// Sole pointer to the section-placed [`CryptoContext`] (AES path). Same
