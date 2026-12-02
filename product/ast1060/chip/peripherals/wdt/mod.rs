@@ -26,14 +26,13 @@ mod types;
 
 pub use types::{ResetMode, WdtConfig, WdtError, WDT_CLOCK_HZ};
 
+use crate::block::Block;
 use crate::tokens::Owned;
 use ast1060_pac::wdt::RegisterBlock;
-use core::ops::Deref;
-use types::RESTART_MAGIC;
 
-/// A watchdog register block: `ast1060_pac::Wdt`..`Wdt3`, or any type that derefs to it.
-pub trait WdtBlock: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> WdtBlock for T {}
+/// A watchdog's register block type.
+pub type WdtRegisterBlock = RegisterBlock;
+use types::RESTART_MAGIC;
 
 /// Blocking AST10x0 watchdog driver bound to one watchdog instance.
 ///
@@ -43,7 +42,7 @@ pub struct Watchdog<W> {
     regs: W,
 }
 
-impl<W: WdtBlock> Watchdog<W> {
+impl<W: Block<WdtRegisterBlock>> Watchdog<W> {
     /// Take ownership of one watchdog, proven by its token (`Peripherals::wdt` for WDT0,
     /// `wdt1`..`wdt3` for the others).
     #[must_use]

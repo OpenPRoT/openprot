@@ -30,13 +30,14 @@
 
 use super::{
     constants,
-    device::{Buffer, Controller, I2c},
+    device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock},
     dma::ArmedDma,
     error::I2cError,
     types::I2cXferMode,
 };
+use crate::block::Block;
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Write bytes to an I2C device
     pub fn write(&mut self, addr: u8, bytes: &[u8]) -> Result<(), I2cError> {
         if bytes.is_empty() {

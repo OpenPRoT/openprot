@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use ast1060_pac::sgpiom::RegisterBlock;
-use core::ops::Deref;
 
+use super::SgpiomRegisterBlock;
+use crate::block::Block;
 use crate::tokens::Owned;
 
 use super::types::{
@@ -23,10 +24,6 @@ pub struct SgpiomBankState {
     pub int_status: u32,
 }
 
-/// A serial-GPIO register block: `ast1060_pac::Sgpiom`, or any type that derefs to it.
-pub trait SgpiomBlock: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> SgpiomBlock for T {}
-
 /// The SGPIOM controller, owned.
 ///
 /// `B` is the controller's register block, for example `ast1060_pac::Sgpiom`. Build it from the
@@ -35,7 +32,7 @@ pub struct Sgpiom<B> {
     block: B,
 }
 
-impl<B: SgpiomBlock> Sgpiom<B> {
+impl<B: Block<SgpiomRegisterBlock>> Sgpiom<B> {
     /// Take ownership of the SGPIOM, proven by its token (`Peripherals::sgpiom`).
     #[must_use]
     pub fn new<T>(token: T) -> Self

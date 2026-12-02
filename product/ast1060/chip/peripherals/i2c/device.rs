@@ -10,17 +10,15 @@
 use super::timing::configure_timing;
 use super::types::{I2cConfig, I2cXferMode};
 use super::{constants, error::I2cError};
+use crate::block::Block;
 use crate::tokens::Owned;
 use ast1060_pac::{i2c::RegisterBlock, i2cbuff::RegisterBlock as BuffRegisterBlock};
-use core::ops::Deref;
 
-/// A controller register block: `ast1060_pac::I2c`..`I2c13`, or any type that derefs to it.
-pub trait Controller: Deref<Target = RegisterBlock> {}
-impl<T: Deref<Target = RegisterBlock>> Controller for T {}
+/// The controller register block type of one bus.
+pub type I2cRegisterBlock = RegisterBlock;
 
-/// A buffer register block: `ast1060_pac::I2cbuff`..`I2cbuff13`, or any type that derefs to it.
-pub trait Buffer: Deref<Target = BuffRegisterBlock> {}
-impl<T: Deref<Target = BuffRegisterBlock>> Buffer for T {}
+/// The buffer register block type of one bus.
+pub type I2cBuffRegisterBlock = BuffRegisterBlock;
 
 /// Main I2C hardware abstraction.
 ///
@@ -69,7 +67,9 @@ pub struct I2c<'a, C, B, Y: FnMut(u32)> {
     pub(crate) yield_ns: Y,
 }
 
-impl<'a, C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'a, C, B, Y> {
+impl<'a, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    I2c<'a, C, B, Y>
+{
     /// Take ownership of one bus, proven by its controller and buffer tokens, and initialize
     /// the hardware.
     ///

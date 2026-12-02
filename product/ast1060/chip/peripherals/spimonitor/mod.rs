@@ -14,8 +14,8 @@ pub mod types;
 pub use block::SpiMonitorRegs;
 pub use commands::{descriptor as command_descriptor, table_value as command_table_value};
 pub use controller::{
-    Configured, ConfiguredSpiMonitor, Locked, LockedSpiMonitor, SpiMonitor, SpimBlock, SpimToken,
-    UninitSpiMonitor, Uninitialized,
+    Configured, ConfiguredSpiMonitor, Locked, LockedSpiMonitor, SpiMonitor, SpimRegisterBlock,
+    SpimToken, UninitSpiMonitor, Uninitialized,
 };
 pub use policy::{SpiMonitorPolicy, MAX_CMD_SLOTS, MAX_REGION_SLOTS};
 pub use traits::SpiMonitorControl;
