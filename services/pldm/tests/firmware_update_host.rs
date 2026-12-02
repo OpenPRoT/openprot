@@ -31,12 +31,18 @@ use openprot_orchestrator_sm::Event;
 use openprot_pldm_service::firmware_device::{FirmwareDevice, RunTerminusResult};
 use openprot_pldm_service::{MctpPldmTransport, PldmServiceError};
 use pldm_common::codec::{PldmCodec, PldmCodecWithLifetime};
+use pldm_common::message::firmware_update::activate_pending_component_image::{
+    PendingComponent, PendingComponentResult,
+};
 use pldm_common::message::firmware_update::apply_complete::{ApplyCompleteResponse, ApplyResult};
 use pldm_common::message::firmware_update::get_fw_params::FirmwareParameters;
 use pldm_common::message::firmware_update::get_status::{
     GetStatusRequest, GetStatusResponse, ProgressPercent,
 };
 use pldm_common::message::firmware_update::pass_component::PassComponentTableRequest;
+use pldm_common::message::firmware_update::request_cancel::{
+    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
+};
 use pldm_common::message::firmware_update::request_fw_data::{
     RequestFirmwareDataRequest, RequestFirmwareDataResponse, MAX_TRANSFER_SIZE,
 };
@@ -45,6 +51,9 @@ use pldm_common::message::firmware_update::transfer_complete::{
     TransferCompleteResponse, TransferResult,
 };
 use pldm_common::message::firmware_update::update_component::UpdateComponentRequest;
+use pldm_common::message::firmware_update::update_security_revision::{
+    SecurityRevisionComponent, SecurityRevisionResult,
+};
 use pldm_common::message::firmware_update::verify_complete::{
     VerifyCompleteResponse, VerifyResult,
 };
@@ -57,15 +66,6 @@ use pldm_common::protocol::firmware_update::{
     PLDM_FWUP_IMAGE_SET_VER_STR_MAX_LEN,
 };
 use pldm_common::util::fw_component::FirmwareComponent;
-use pldm_common::message::firmware_update::activate_pending_component_image::{
-    PendingComponent, PendingComponentResult,
-};
-use pldm_common::message::firmware_update::request_cancel::{
-    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
-};
-use pldm_common::message::firmware_update::update_security_revision::{
-    SecurityRevisionComponent, SecurityRevisionResult,
-};
 use pldm_interface::firmware_device::fd_ops::{ComponentOperation, FdOps, FdOpsError};
 
 mod common;
