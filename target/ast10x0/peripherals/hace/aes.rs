@@ -31,7 +31,7 @@ pub const AES_BLOCK: usize = 16;
 
 /// Borrow-arbitrated AES operation over HACE.
 ///
-/// Created via [`AesCipher::from_device`]. The retained `&mut` borrow prevents
+/// Created via [`AesCipher::new`]. The retained `&mut` borrow prevents
 /// overlapping AES/digest/HMAC operations.
 pub struct AesCipher<'a, 's, Y: FnMut(u32)> {
     /// The engine owner; the exclusive borrow is the arbiter.
@@ -44,7 +44,7 @@ impl<'a, 's, Y: FnMut(u32)> AesCipher<'a, 's, Y> {
     ///
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the exclusive borrow
     /// is exclusive access to the engine for the returned lifetime.
-    pub fn from_device(dev: &'a mut Hace<'s, Y>) -> Self {
+    pub fn new(dev: &'a mut Hace<'s, Y>) -> Self {
         // SAFETY: single-owner `Hace` + exclusive live borrow gate access; the context is not
         // part of `Hace`'s own memory, so holding both `&mut` does not alias.
         // nosemgrep: ast10x0-raw-deref-outside-boundary
@@ -311,7 +311,7 @@ macro_rules! cipher_init {
                 nonce: &Self::Nonce,
             ) -> Result<Self::CipherContext<'a>, Self::Error> {
                 // The skin's exclusive borrow is reborrowed for this op.
-                let core = AesCipher::from_device(&mut *self.dev);
+                let core = AesCipher::new(&mut *self.dev);
                 Ok(AesOp {
                     core,
                     key: key.clone(),

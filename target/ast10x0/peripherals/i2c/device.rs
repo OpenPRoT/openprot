@@ -111,7 +111,7 @@ impl<'a, C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'a, C, B, Y> {
         TC: Owned<Pac = C>,
         TB: Owned<Pac = B>,
     {
-        Self::from_registers(ctrl.release(), buff.release(), config, yield_ns)
+        Self::from_blocks(ctrl.release(), buff.release(), config, yield_ns)
     }
 
     /// Like [`new`](Self::new), and attach separate master and slave DMA buffers.
@@ -178,7 +178,7 @@ impl<'a, C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'a, C, B, Y> {
     /// For code that owns its register blocks by other means, such as the userspace I2C
     /// backend, which maps them by grant. Kernel code should use the token constructors.
     #[must_use]
-    pub fn from_registers(ctrl: C, buff: B, config: &I2cConfig, yield_ns: Y) -> Self {
+    pub fn from_blocks(ctrl: C, buff: B, config: &I2cConfig, yield_ns: Y) -> Self {
         Self {
             ctrl,
             buff,
@@ -197,10 +197,10 @@ impl<'a, C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'a, C, B, Y> {
         }
     }
 
-    /// Like [`from_registers`](Self::from_registers), and attach separate master and slave DMA
+    /// Like [`from_blocks`](Self::from_blocks), and attach separate master and slave DMA
     /// buffers.
     #[must_use]
-    pub fn from_registers_with_dma(
+    pub fn from_blocks_with_dma(
         ctrl: C,
         buff: B,
         config: &I2cConfig,
@@ -208,7 +208,7 @@ impl<'a, C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'a, C, B, Y> {
         slave_dma_buf: &'a mut [u8],
         yield_ns: Y,
     ) -> Self {
-        let mut i2c = Self::from_registers(ctrl, buff, config, yield_ns);
+        let mut i2c = Self::from_blocks(ctrl, buff, config, yield_ns);
         i2c.master_dma_buf = Some(master_dma_buf);
         i2c.slave_dma_buf = Some(slave_dma_buf);
         i2c
