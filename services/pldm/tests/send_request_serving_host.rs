@@ -397,7 +397,9 @@ fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
         let mut buf = [0u8; 8];
         let mut cmd_buf = [0u8; 64];
         buf[1..5].copy_from_slice(b"ping");
-        match requester.send_request_serving(
+        // Rejecting a truncated response outright is also acceptable, so only
+        // an `Ok` length is checked.
+        if let Ok(n) = requester.send_request_serving(
             UA_EID,
             4,
             &mut buf,
@@ -407,13 +409,11 @@ fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
             || 0,
             |_, _, _| Ok(0),
         ) {
-            Ok(n) => assert!(
-                1 + n <= buf.len(),
+            assert!(
+                n < buf.len(),
                 "returned length {n} exceeds the {} bytes that fit in buf[1..]",
                 buf.len() - 1
-            ),
-            // Rejecting a truncated response outright is also acceptable.
-            Err(_) => {}
+            );
         }
     });
 }
