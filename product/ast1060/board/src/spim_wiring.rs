@@ -362,13 +362,13 @@ const fn update_bit(value: u32, mask: u32, set: bool) -> u32 {
 /// # Errors
 /// Any [`SpimWiringError`], for an invalid controller or route, a rejected SCU instance, or a
 /// SPIPF programming or lock failure.
-pub fn apply_spim_wiring<'s, T: SpimToken>(
-    scu: &'s Scu,
+pub fn apply_spim_wiring<T: SpimToken>(
+    scu: &Scu,
     token: T,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
-) -> Result<LockedSpiMonitor<'s, T::Block>, SpimWiringError> {
+) -> Result<LockedSpiMonitor<T::Block>, SpimWiringError> {
     apply_spim_wiring_with_log(scu, token, controller_id, wiring, policy, None)
 }
 
@@ -379,14 +379,14 @@ pub fn apply_spim_wiring<'s, T: SpimToken>(
 ///
 /// # Errors
 /// Any [`SpimWiringError`], as for [`apply_spim_wiring`].
-pub fn apply_spim_wiring_with_log<'s, T: SpimToken>(
-    scu: &'s Scu,
+pub fn apply_spim_wiring_with_log<T: SpimToken>(
+    scu: &Scu,
     token: T,
     controller_id: SmcController,
     wiring: SpimWiring,
     policy: &SpiMonitorPolicy,
     log_buffer: Option<&'static mut [u32]>,
-) -> Result<LockedSpiMonitor<'s, T::Block>, SpimWiringError> {
+) -> Result<LockedSpiMonitor<T::Block>, SpimWiringError> {
     let monitor_controller = match wiring.instance {
         SpiMonitorInstance::Spim0 => SpiMonitorController::Spim0,
         SpiMonitorInstance::Spim1 => SpiMonitorController::Spim1,
@@ -410,7 +410,7 @@ pub fn apply_spim_wiring_with_log<'s, T: SpimToken>(
     scu.set_spim_miso_multi_func(wiring.instance, wiring.miso_multi_func);
     scu.set_spim_filter(wiring.instance, true);
 
-    let monitor = SpiMonitor::new(token, scu);
+    let monitor = SpiMonitor::new(token);
     let configured = monitor.apply_policy(policy)?;
     if let Some(buffer) = log_buffer {
         configured.configure_log(buffer)?;
