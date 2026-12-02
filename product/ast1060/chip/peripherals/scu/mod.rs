@@ -6,6 +6,8 @@
 pub mod cache;
 pub mod clock;
 pub mod device;
+pub mod hace;
+pub mod i3c;
 pub mod pinctrl;
 pub mod pinmux;
 pub mod pins;

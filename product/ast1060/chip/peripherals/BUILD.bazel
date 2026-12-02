@@ -58,6 +58,8 @@ rust_library(
         "scu/cache.rs",
         "scu/clock.rs",
         "scu/device.rs",
+        "scu/hace.rs",
+        "scu/i3c.rs",
         "scu/mod.rs",
         "scu/pinctrl.rs",
         "scu/pinmux.rs",

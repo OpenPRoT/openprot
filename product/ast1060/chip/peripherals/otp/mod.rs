@@ -10,8 +10,6 @@ use embedded_hal::delay::DelayNs;
 // The token constructor reaches the rest of the HAL; the host unit-test crate compiles this file
 // alone, without it.
 #[cfg(not(test))]
-use crate::scu::Scu;
-#[cfg(not(test))]
 use crate::tokens::Owned;
 
 // The host unit-test crate compiles this file alone, so it takes `Block` from the shared file.
@@ -54,7 +52,7 @@ pub enum OtpSoak {
 
 /// OTP controller. `S` is the secure-boot register block that owns the OTP registers, for
 /// example `ast1060_pac::Secure`. Build it from the block's token:
-/// `OtpController::new(p.secure, &scu, logger)`.
+/// `OtpController::new(p.secure, scu.chip_version(), logger)`.
 pub struct OtpController<S, L: Logger> {
     sb: S,
     chip_version: AspeedChipVersion,
@@ -207,7 +205,7 @@ pub static REGION_INFO: &[RegionInfo] = &[
 // INVARIANT: REGION_INFO must stay ordered by AspeedOtpRegion discriminant; code indexes it by `region as usize`.
 
 /// Decode the chip revision from the SCU's two revision registers (`scu004`, `scu014`).
-fn decode_chip_version(revid0: u32, revid1: u32) -> AspeedChipVersion {
+pub(crate) fn decode_chip_version(revid0: u32, revid1: u32) -> AspeedChipVersion {
     if revid0 == ID0_AST1060A1 && revid1 == ID1_AST1060A1 {
         return AspeedChipVersion::Ast1060A1;
     } else if revid0 == ID0_AST1060A2 && revid1 == ID1_AST1060A2
@@ -223,15 +221,12 @@ impl<S: Block<SecureRegisterBlock>, L: Logger> OtpController<S, L> {
     /// Take ownership of the OTP registers, proven by the secure block's token
     /// (`Peripherals::secure`).
     ///
-    /// The SCU is only read, once, for the chip revision, so it is lent for the call and not
-    /// kept.
-    pub fn new<T>(secure: T, scu: &Scu, logger: L) -> Self
+    /// `chip_version` is the chip revision, from `Scu::chip_version()`. Taking it as an
+    /// argument keeps the controller from depending on the SCU.
+    pub fn new<T>(secure: T, chip_version: AspeedChipVersion, logger: L) -> Self
     where
         T: Owned<Pac = S>,
     {
-        let regs = scu.regs();
-        let chip_version =
-            decode_chip_version(regs.scu004().read().bits(), regs.scu014().read().bits());
         Self::from_block(secure.release(), chip_version, logger)
     }
 }
@@ -248,7 +243,7 @@ impl<S: Block<SecureRegisterBlock>, L: Logger> OtpController<S, L> {
         }
     }
 
-    /// The chip revision, read from the SCU when the controller was built.
+    /// The chip revision the controller was built with.
     pub fn chip_version(&self) -> AspeedChipVersion {
         self.chip_version
     }

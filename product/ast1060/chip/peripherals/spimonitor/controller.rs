@@ -6,14 +6,12 @@
 use core::marker::PhantomData;
 
 use crate::block::Block;
-use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
-use crate::scu::Scu;
 use crate::spimonitor::block::SpiMonitorRegs;
 use crate::spimonitor::commands::{fixed_slot, table_value, LOCKED as COMMAND_LOCKED};
 use crate::spimonitor::policy::{SpiMonitorPolicy, MAX_REGION_SLOTS};
 use crate::spimonitor::types::{
-    ExtMuxSel, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, Result,
-    SpiMonitorController, SpiMonitorError, SpiMonitorState, ViolationLogEntry,
+    LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, Result, SpiMonitorController,
+    SpiMonitorError, SpiMonitorState, ViolationLogEntry,
 };
 use crate::tokens::{self, Owned};
 use ast1060_pac::spipf::RegisterBlock;
@@ -56,41 +54,38 @@ impl SpimToken for tokens::Spipf3Token {
 /// Generic SPI monitor instance with typestate-enforced lifecycle.
 ///
 /// `C` is the monitor's register block, for example `ast1060_pac::Spipf`. Build it from the
-/// monitor's token: `SpiMonitor::new(p.spipf, &scu)`.
-pub struct SpiMonitor<'s, C, Mode> {
+/// monitor's token: `SpiMonitor::new(p.spipf)`.
+pub struct SpiMonitor<C, Mode> {
     /// This monitor's register block, through the PAC peripheral its token owned.
     ctrl: C,
     controller: SpiMonitorController,
-    /// The SCU, lent by the caller, for the external-mux routing.
-    scu: &'s Scu,
     _mode: PhantomData<fn() -> Mode>,
 }
 
 /// Ergonomic alias for an uninitialized SPI monitor handle.
-pub type UninitSpiMonitor<'s, C> = SpiMonitor<'s, C, Uninitialized>;
+pub type UninitSpiMonitor<C> = SpiMonitor<C, Uninitialized>;
 /// Ergonomic alias for a configured-but-unlocked SPI monitor handle.
-pub type ConfiguredSpiMonitor<'s, C> = SpiMonitor<'s, C, Configured>;
+pub type ConfiguredSpiMonitor<C> = SpiMonitor<C, Configured>;
 /// Ergonomic alias for a locked SPI monitor handle.
-pub type LockedSpiMonitor<'s, C> = SpiMonitor<'s, C, Locked>;
+pub type LockedSpiMonitor<C> = SpiMonitor<C, Locked>;
 
 // ---------------------------------------------------------------------------
 // Uninitialized state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Uninitialized> {
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Uninitialized> {
     /// Take ownership of one monitor, proven by its token (`Peripherals::spipf` for SPIM0,
     /// `spipf1` for SPIM1, and so on).
     ///
-    /// The SCU is lent for the monitor's lifetime. The monitor number comes from the token.
+    /// The monitor number comes from the token.
     #[must_use]
-    pub fn new<T>(token: T, scu: &'s Scu) -> Self
+    pub fn new<T>(token: T) -> Self
     where
         T: SpimToken<Block = C>,
     {
         Self {
             ctrl: token.release(),
             controller: T::CONTROLLER,
-            scu,
             _mode: PhantomData,
         }
     }
@@ -101,7 +96,7 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Uninitialized> {
     /// Returns `Err(InvalidSlot)` if `allow_command_count` exceeds the command
     /// table length. Returns `Err(InvalidRegion)` if `region_count` exceeds
     /// `MAX_REGION_SLOTS`.
-    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<'s, C, Configured>> {
+    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<C, Configured>> {
         if policy.allow_command_count > policy.allow_commands.len() {
             return Err(SpiMonitorError::InvalidSlot);
         }
@@ -192,7 +187,6 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Uninitialized> {
         Ok(SpiMonitor {
             ctrl: self.ctrl,
             controller: self.controller,
-            scu: self.scu,
             _mode: PhantomData,
         })
     }
@@ -215,7 +209,7 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Uninitialized> {
 // Configured state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Configured> {
     /// Reset the SPIPF transaction parser while preserving programmed policy.
     ///
     /// Zephyr pulses this reset immediately before handing flash ownership
@@ -370,46 +364,6 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
         });
     }
 
-    /// Select the external SPI mux routing.
-    ///
-    /// Mirrors Zephyr's `spim_ext_mux_config`. Platform code maps `Sel0`/`Sel1`
-    /// to ROT vs BMC/PCH roles.
-    ///
-    /// Correctly uses SCU0F0 register (ext_mux_select_sig_of_spipfN bits)
-    /// for each SPIPF instance, following the aspeed-rust pattern.
-    pub fn set_ext_mux(&self, sel: ExtMuxSel) {
-        use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
-
-        let mux_sel = match sel {
-            ExtMuxSel::Sel0 => ScuExtMuxSelect::Mux0,
-            ExtMuxSel::Sel1 => ScuExtMuxSelect::Mux1,
-        };
-
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-
-        self.scu.set_spim_ext_mux(instance, mux_sel);
-    }
-
-    /// Query the current external SPI mux selection.
-    #[must_use]
-    pub fn get_ext_mux(&self) -> ExtMuxSel {
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        match self.scu.get_spim_ext_mux(instance) {
-            ScuExtMuxSelect::Mux0 => ExtMuxSel::Sel0,
-            ScuExtMuxSelect::Mux1 => ExtMuxSel::Sel1,
-        }
-    }
-
     /// Drain violation log entries into `buf`. Returns the filled slice.
     ///
     /// Available in `Configured` state for diagnostic use during bring-up.
@@ -475,7 +429,7 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
     /// - Write-disable SPIPFWA/SPIPFRA (address filter tables)
     /// - Lock all command table entries
     /// - Write-disable SPIPF000, SPIPF004, SPIPF010, SPIPF014
-    pub fn lock(self) -> Result<SpiMonitor<'s, C, Locked>> {
+    pub fn lock(self) -> Result<SpiMonitor<C, Locked>> {
         for slot in 0..COMMAND_TABLE_SLOTS {
             let value = self.ctrl.read_allow_cmd_slot(slot);
             self.ctrl.write_allow_cmd_slot(slot, value | COMMAND_LOCKED);
@@ -505,7 +459,6 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
         Ok(SpiMonitor {
             ctrl: self.ctrl,
             controller: self.controller,
-            scu: self.scu,
             _mode: PhantomData,
         })
     }
@@ -520,40 +473,7 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Configured> {
 // Locked state
 // ---------------------------------------------------------------------------
 
-impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Locked> {
-    /// Select the external SPI mux routing in locked state.
-    ///
-    /// Available post-lock for mux ownership transitions at runtime (e.g., BMC boot-hold/release).
-    /// Uses SCU0F0 register following the aspeed-rust pattern.
-    pub fn set_ext_mux(&self, sel: ExtMuxSel) {
-        let mux = match sel {
-            ExtMuxSel::Sel0 => ScuExtMuxSelect::Mux0,
-            ExtMuxSel::Sel1 => ScuExtMuxSelect::Mux1,
-        };
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        self.scu.set_spim_ext_mux(instance, mux);
-    }
-
-    /// Query the current external SPI mux selection in locked state.
-    #[must_use]
-    pub fn get_ext_mux(&self) -> ExtMuxSel {
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        match self.scu.get_spim_ext_mux(instance) {
-            ScuExtMuxSelect::Mux0 => ExtMuxSel::Sel0,
-            ScuExtMuxSelect::Mux1 => ExtMuxSel::Sel1,
-        }
-    }
-
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Locked> {
     /// Drain violation log entries into `buf`. Returns the filled slice.
     ///
     /// Caller is responsible for synchronization and log-pointer reset.
@@ -576,7 +496,7 @@ impl<'s, C: Block<SpimRegisterBlock>> SpiMonitor<'s, C, Locked> {
 // State-independent accessors
 // ---------------------------------------------------------------------------
 
-impl<C: Block<SpimRegisterBlock>, Mode> SpiMonitor<'_, C, Mode> {
+impl<C: Block<SpimRegisterBlock>, Mode> SpiMonitor<C, Mode> {
     #[must_use]
     pub fn regs(&self) -> &RegisterBlock {
         &self.ctrl
