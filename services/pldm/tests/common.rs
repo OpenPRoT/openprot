@@ -164,3 +164,13 @@ impl<S: Sender, const N: usize, F: FnMut()> MctpClient for DirectClientWithPump<
         let _ = self.server.borrow_mut().unbind(handle);
     }
 }
+
+/// Milliseconds since the first call: a monotonic clock for the mock
+/// `FdOps::now`. A clock that stands still would disable the FD's T1 timeout
+/// and its retries.
+pub fn now_millis() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    u64::try_from(START.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
