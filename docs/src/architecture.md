@@ -4,6 +4,57 @@ openprot is a `no_std` Rust firmware project for Platform Root-of-Trust
 devices, organized as a Bazel module so that HAL traits, OS-abstraction
 traits, OS-agnostic services, and target-specific glue can stay decoupled.
 
+## Terminology
+
+- **Product**: This is the ultimate umbrella term for which we will construct a
+  firmware bundle, that is, it is where the specific processor, memory map,
+  board, features, configuration, etc., are finally combined. For two things to
+  be the same product, they should be able to run the same firmware binary. This
+  could be a single chip, a family of chips, a board, or a family of boards.
+  This combines the Pigweed **target** along with all of the details for the
+  final firmware build. Examples: AST1060 QEMU, Earlgrey Verilator, Caliptra MCU
+  Test FPGA, Caliptra MCU Emulator.
+- **Product class**: Useful to talk about groups of products, like Caliptra MCU
+  implementations, though not something we will build specific firmware for.
+- **Chip**: this is the SoC that a product uses, that is, collecting together
+  the processor architecture (rv32imc, Cortex-M4F, etc.), interrupt controller,
+  internal I2C/I3C controllers and targets, and all other internal components,
+  the memory map, interrupt assignments, I2C/I3C addresses, etc., may
+  not be static. This corresponds roughly to a Pigweed **target**. For example:
+  AST1060 chip, Earlgrey 1.0 chip, Caliptra MCU 2.2 VeeR. Drivers might be
+  chip-specific but rarely should be product-specific (though might be
+  configured differently per product or product class).
+
+Use "product" where you might say "board", "system" or "platform". Use "chip"
+where you might say "SoC", "CPU", "processor" or "MCU".
+
+"Platform" and "target" are not used on their own for a product or a chip.
+They are used with the name of the project that defines them, as in "Pigweed
+target" or "Bazel platform".
+
+"Target", "platform", "board" and "SoC" are used in these cases:
+
+- Pigweed's kernel build names: the `:target` binary, `target.rs`,
+  `target_common`, `declare_target!`, `target_codegen` and
+  `target_linker_script`.
+- Bazel's vocabulary: build target, `target_compatible_with`, `platform()`,
+  `--platforms`, and the `platform` input of `release.yml`, which takes a
+  Bazel platform label.
+- Rust target triples and Cargo's `target/` output directory.
+- "Target" as the I2C and I3C bus role.
+- "Platform" as the system the PRoT protects: Platform Root of Trust, Platform
+  Level Data Model, and the chapters under `docs/src/specification/`.
+- "Board" for a physical circuit board, such as the AST1060 test harness board
+  or the VCK190.
+- "SoC" as a description of what a chip is.
+- The `:platform` target and the `platforms` package in
+  `third_party/caliptra/`, which follow the naming in caliptra-mcu-sw.
+
+The top-level `target/` and `platform/` directories and the sections below do
+not follow these rules yet.
+[#702](https://github.com/OpenPRoT/openprot/issues/702) tracks the work to
+apply them.
+
 ## Repository layout
 
 ```
@@ -117,27 +168,6 @@ The veer target builds on Pigweed's microkernel and runtime crates:
 For a concrete cross-process example, see
 [`design/pw-kernel-ipc.md`](./design/pw-kernel-ipc.md) and
 [`target/veer/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer/ipc).
-
-## Terminology
-
-- **Product**: This is the ultimate umbrella term for which we will construct a
-  firmware bundle, that is, it is where the specific processor, memory map,
-  board, features, configuration, etc., are finally combined. For two things to
-  be the same product, they should be able to run the same firmware binary. This
-  could be a single chip, a family of chips, a board, or a family of boards.
-  This combines the Pigweed **target** along with all of the details for the
-  final firmware build. Examples: AST1060 QEMU, Earlgrey Verilator, Caliptra MCU
-  Test FPGA, Caliptra MCU Emulator.
-- **Product class**: Useful to talk about groups of products, like Caliptra MCU
-  implementations, though not something we will build specific firmware for.
-- **Chip**: this is the SoC that a product uses, that is, collecting together
-  the processor architecture (rv32imc, Cortex-M4F, etc.), interrupt controller,
-  internal I2C/I3C controllers and targets, and all other internal components,
-  the memory map, interrupt assignments, I2C/I3C addresses, etc., may
-  not be static. This corresponds roughly to a Pigweed **target**. For example:
-  AST1060 chip, Earlgrey 1.0 chip, Caliptra MCU 2.2 VeeR. Drivers might be
-  chip-specific but rarely should be product-specific (though might be
-  configured differently per product or product class).
 
 ## Targets
 
