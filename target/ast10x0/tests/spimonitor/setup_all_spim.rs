@@ -179,8 +179,8 @@ macro_rules! runtime_debug {
 fn recover_bmc_path<B1: Block<SpimRegisterBlock>, B2: Block<SpimRegisterBlock>>(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
-    spim1: &ConfiguredSpiMonitor<'_, B1>,
-    spim2: &ConfiguredSpiMonitor<'_, B2>,
+    spim1: &ConfiguredSpiMonitor<B1>,
+    spim2: &ConfiguredSpiMonitor<B2>,
 ) {
     runtime_debug!("BMC recovery: asserting BMC reset");
     if !set_bmc_resets(scu, true) {
@@ -258,10 +258,10 @@ fn monitor_spim_violations<
 >(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
-    spim1: &ConfiguredSpiMonitor<'_, B1>,
-    spim2: &ConfiguredSpiMonitor<'_, B2>,
-    spim3: &LockedSpiMonitor<'_, B3>,
-    spim4: &LockedSpiMonitor<'_, B4>,
+    spim1: &ConfiguredSpiMonitor<B1>,
+    spim2: &ConfiguredSpiMonitor<B2>,
+    spim3: &LockedSpiMonitor<B3>,
+    spim4: &LockedSpiMonitor<B4>,
 ) -> ! {
     let monitors = [
         (1u32, spim1.regs(), &SPIM1_LOG),
@@ -496,7 +496,6 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM1 ===");
     test_common::configure_wiring::<Spim1Config>(&scu)?;
     let spim1 = test_common::initialize_monitor_with_policy::<Spim1Config>(
-        &scu,
         p.spipf,
         log_buffer(&SPIM1_LOG),
         &policy,
@@ -508,7 +507,6 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM2 ===");
     test_common::configure_wiring::<Spim2Config>(&scu)?;
     let spim2 = test_common::initialize_monitor_with_policy::<Spim2Config>(
-        &scu,
         p.spipf1,
         log_buffer(&SPIM2_LOG),
         &policy,
@@ -520,7 +518,6 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM3 ===");
     test_common::configure_wiring::<Spim3Config>(&scu)?;
     let spim3 = test_common::initialize_monitor_with_policy::<Spim3Config>(
-        &scu,
         p.spipf2,
         log_buffer(&SPIM3_LOG),
         &policy,
@@ -533,7 +530,6 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM4 ===");
     test_common::configure_wiring::<Spim4Config>(&scu)?;
     let spim4 = test_common::initialize_monitor_with_policy::<Spim4Config>(
-        &scu,
         p.spipf3,
         log_buffer(&SPIM4_LOG),
         &policy,

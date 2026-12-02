@@ -142,9 +142,8 @@ fn run_otp_read_test() -> bool {
         pw_log::error!("peripherals already taken (FAIL)");
         return false;
     };
-    // The SCU is only read, once, for the chip revision.
     let scu = Scu::new(p.scu);
-    let otp = OtpController::new(p.secure, &scu, NoOpLogger);
+    let otp = OtpController::new(p.secure, scu.chip_version(), NoOpLogger);
     pw_log::info!("=== AST10x0 OTP read-only test ===");
 
     let version = otp.chip_version();

@@ -130,16 +130,16 @@ userspace and wraps the block it was granted in `mmio::Mmio` (`Sgpiom::from_bloc
 I2C and flash backends use it too.
 
 The OTP controller is generic over its secure block, `OtpController<S, L>`, with
-`OtpController::new(p.secure, &scu, logger)`. The SCU is only read once, for the chip
-revision, so it is lent for the call and not kept. Host unit tests build the controller
+`OtpController::new(p.secure, scu.chip_version(), logger)`. The caller reads the chip revision
+from the SCU, so the controller does not depend on it. Host unit tests build the controller
 over a leaked fake block with `from_block`, since `&'static` block references also deref to
 the block; the token constructor is compiled out of that test crate, which builds `otp/mod.rs`
 alone.
 
 The SPI monitor has four blocks that share one PAC type, `spipf::RegisterBlock`, so
 `SpiMonitorRegs` (`spimonitor/block.rs`) is implemented once for it.
-`SpiMonitor::new(p.spipf, &scu)` consumes the monitor's token, and the monitor number comes
-from the token (`SpimToken`). `SpiMonitor<'s, C, Mode>` keeps the typestate and lends its block
+`SpiMonitor::new(p.spipf)` consumes the monitor's token, and the monitor number comes
+from the token (`SpimToken`). `SpiMonitor<C, Mode>` keeps the typestate and lends its block
 through `regs()`, so register methods work in any state. `apply_spim_wiring` takes the
 monitor's token and rejects one that is not the token for `wiring.instance`.
 
@@ -155,8 +155,12 @@ raw-pointer `Mmio<T>` type.
 
 The SCU (pinmux, clocks, resets, write-protect unlock) is shared by many
 drivers. There is one `Scu`, built from the token with `Scu::new`, and drivers
-that need it hold `&'s Scu` (`Hace`, `I3c`, `SpiMonitor`, `SpiTransaction`)
-or take `&Scu` as an argument. So a driver's type carries the lifetime of the
+that need it hold `&'s Scu` (`Hace`, `I3c`) or take `&Scu` as an argument
+(`SpiTransaction`, the board's wiring helpers). The SPI monitor and the OTP controller do not
+hold it: the caller passes what the SCU provides (`Scu::chip_version()`), or calls the SCU
+itself for external-mux routing. The SCU register steps a driver needs (`Scu::enable_hace`,
+`Scu::i3c_core_reset_assert` and its siblings) are methods on `Scu`, next to the rest of the
+SCU code. So a driver's type carries the lifetime of the
 SCU borrow, and the SCU cannot be borrowed `&mut` while a driver holds it. Interrupt
 handlers cannot hold the borrow (it is not `'static`), so the I3C interrupt
 handle does not use the SCU. The shared-access design is tracked in #757.
