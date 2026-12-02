@@ -51,13 +51,13 @@ mod assert_not_sync {
 }
 
 macro_rules! peripherals {
-    ($($field:ident: $Token:ident),* $(,)?) => {
+    ($($field:ident: $Pac:ident => $Token:ident),* $(,)?) => {
         $(
-            #[doc = concat!("Ownership token for the `ast1060_pac::", stringify!($Token), "` peripheral.")]
+            #[doc = concat!("Ownership token for the `ast1060_pac::", stringify!($Pac), "` peripheral.")]
             ///
             /// Zero-sized. Not `Clone` or `Copy`, and only [`Peripherals`] can create it.
             #[derive(Debug)]
-            pub struct $Token(ast1060_pac::$Token);
+            pub struct $Token(ast1060_pac::$Pac);
 
             // The ownership model assumes a peripheral cannot be shared between threads.
             const _: fn() = || {
@@ -72,18 +72,18 @@ macro_rules! peripherals {
                 /// Same contract as [`Peripherals::steal`], for this one peripheral.
                 pub(crate) unsafe fn steal() -> Self {
                     // SAFETY: the caller upholds the ownership contract above.
-                    Self(unsafe { ast1060_pac::$Token::steal() })
+                    Self(unsafe { ast1060_pac::$Pac::steal() })
                 }
 
                 /// Give up the token for the PAC peripheral it owns. Crate-private: only a
                 /// driver that has consumed the token may reach the registers.
-                pub(crate) fn into_pac(self) -> ast1060_pac::$Token {
+                pub(crate) fn into_pac(self) -> ast1060_pac::$Pac {
                     self.0
                 }
             }
 
             impl owned::Owned for $Token {
-                type Pac = ast1060_pac::$Token;
+                type Pac = ast1060_pac::$Pac;
 
                 fn release(self) -> Self::Pac {
                     self.0
@@ -94,7 +94,7 @@ macro_rules! peripherals {
         /// One ownership token per AST10x0 peripheral.
         pub struct Peripherals {
             $(
-                #[doc = concat!("Token for `", stringify!($Token), "`.")]
+                #[doc = concat!("Token for `", stringify!($Pac), "`.")]
                 pub $field: $Token,
             )*
         }
@@ -138,72 +138,72 @@ macro_rules! peripherals {
 }
 
 peripherals! {
-    spi: Spi,
-    spi1: Spi1,
-    i3cglobal: I3cglobal,
-    i3c: I3c,
-    i3c1: I3c1,
-    i3c2: I3c2,
-    i3c3: I3c3,
-    gpio: Gpio,
-    sgpiom: Sgpiom,
-    scu: Scu,
-    uart: Uart,
-    uartdma: Uartdma,
-    i2c: I2c,
-    i2c1: I2c1,
-    i2c2: I2c2,
-    i2c3: I2c3,
-    i2c4: I2c4,
-    i2c5: I2c5,
-    i2c6: I2c6,
-    i2c7: I2c7,
-    i2c8: I2c8,
-    i2c9: I2c9,
-    i2c10: I2c10,
-    i2c11: I2c11,
-    i2c12: I2c12,
-    i2c13: I2c13,
-    i2cglobal: I2cglobal,
-    i2cbuff: I2cbuff,
-    i2cbuff1: I2cbuff1,
-    i2cbuff2: I2cbuff2,
-    i2cbuff3: I2cbuff3,
-    i2cbuff4: I2cbuff4,
-    i2cbuff5: I2cbuff5,
-    i2cbuff6: I2cbuff6,
-    i2cbuff7: I2cbuff7,
-    i2cbuff8: I2cbuff8,
-    i2cbuff9: I2cbuff9,
-    i2cbuff10: I2cbuff10,
-    i2cbuff11: I2cbuff11,
-    i2cbuff12: I2cbuff12,
-    i2cbuff13: I2cbuff13,
-    hace: Hace,
-    secure: Secure,
-    i2cfilter: I2cfilter,
-    i2c_filter_thr: I2cFilterThr,
-    i2c_filter_thr1: I2cFilterThr1,
-    i2c_filter_thr2: I2cFilterThr2,
-    i2c_filter_thr3: I2cFilterThr3,
-    spipf: Spipf,
-    spipf1: Spipf1,
-    spipf2: Spipf2,
-    spipf3: Spipf3,
-    wdt: Wdt,
-    wdt1: Wdt1,
-    wdt2: Wdt2,
-    wdt3: Wdt3,
-    fmc: Fmc,
-    timer: Timer,
-    timer1: Timer1,
-    timer2: Timer2,
-    timer3: Timer3,
-    timer4: Timer4,
-    timer5: Timer5,
-    timer6: Timer6,
-    timer7: Timer7,
-    timerg: Timerg,
+    spi: Spi => SpiToken,
+    spi1: Spi1 => Spi1Token,
+    i3cglobal: I3cglobal => I3cglobalToken,
+    i3c: I3c => I3cToken,
+    i3c1: I3c1 => I3c1Token,
+    i3c2: I3c2 => I3c2Token,
+    i3c3: I3c3 => I3c3Token,
+    gpio: Gpio => GpioToken,
+    sgpiom: Sgpiom => SgpiomToken,
+    scu: Scu => ScuToken,
+    uart: Uart => UartToken,
+    uartdma: Uartdma => UartdmaToken,
+    i2c: I2c => I2cToken,
+    i2c1: I2c1 => I2c1Token,
+    i2c2: I2c2 => I2c2Token,
+    i2c3: I2c3 => I2c3Token,
+    i2c4: I2c4 => I2c4Token,
+    i2c5: I2c5 => I2c5Token,
+    i2c6: I2c6 => I2c6Token,
+    i2c7: I2c7 => I2c7Token,
+    i2c8: I2c8 => I2c8Token,
+    i2c9: I2c9 => I2c9Token,
+    i2c10: I2c10 => I2c10Token,
+    i2c11: I2c11 => I2c11Token,
+    i2c12: I2c12 => I2c12Token,
+    i2c13: I2c13 => I2c13Token,
+    i2cglobal: I2cglobal => I2cglobalToken,
+    i2cbuff: I2cbuff => I2cbuffToken,
+    i2cbuff1: I2cbuff1 => I2cbuff1Token,
+    i2cbuff2: I2cbuff2 => I2cbuff2Token,
+    i2cbuff3: I2cbuff3 => I2cbuff3Token,
+    i2cbuff4: I2cbuff4 => I2cbuff4Token,
+    i2cbuff5: I2cbuff5 => I2cbuff5Token,
+    i2cbuff6: I2cbuff6 => I2cbuff6Token,
+    i2cbuff7: I2cbuff7 => I2cbuff7Token,
+    i2cbuff8: I2cbuff8 => I2cbuff8Token,
+    i2cbuff9: I2cbuff9 => I2cbuff9Token,
+    i2cbuff10: I2cbuff10 => I2cbuff10Token,
+    i2cbuff11: I2cbuff11 => I2cbuff11Token,
+    i2cbuff12: I2cbuff12 => I2cbuff12Token,
+    i2cbuff13: I2cbuff13 => I2cbuff13Token,
+    hace: Hace => HaceToken,
+    secure: Secure => SecureToken,
+    i2cfilter: I2cfilter => I2cfilterToken,
+    i2c_filter_thr: I2cFilterThr => I2cFilterThrToken,
+    i2c_filter_thr1: I2cFilterThr1 => I2cFilterThr1Token,
+    i2c_filter_thr2: I2cFilterThr2 => I2cFilterThr2Token,
+    i2c_filter_thr3: I2cFilterThr3 => I2cFilterThr3Token,
+    spipf: Spipf => SpipfToken,
+    spipf1: Spipf1 => Spipf1Token,
+    spipf2: Spipf2 => Spipf2Token,
+    spipf3: Spipf3 => Spipf3Token,
+    wdt: Wdt => WdtToken,
+    wdt1: Wdt1 => Wdt1Token,
+    wdt2: Wdt2 => Wdt2Token,
+    wdt3: Wdt3 => Wdt3Token,
+    fmc: Fmc => FmcToken,
+    timer: Timer => TimerToken,
+    timer1: Timer1 => Timer1Token,
+    timer2: Timer2 => Timer2Token,
+    timer3: Timer3 => Timer3Token,
+    timer4: Timer4 => Timer4Token,
+    timer5: Timer5 => Timer5Token,
+    timer6: Timer6 => Timer6Token,
+    timer7: Timer7 => Timer7Token,
+    timerg: Timerg => TimergToken,
 }
 
 #[cfg(test)]

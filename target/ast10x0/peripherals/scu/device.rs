@@ -8,7 +8,7 @@
 
 use super::pins::ScuMmio;
 use crate::hal::field_mux::RegisterAccess;
-use crate::tokens::Scu as ScuToken;
+use crate::tokens::ScuToken;
 use ast1060_pac as device;
 use core::sync::atomic::{AtomicU32, Ordering};
 

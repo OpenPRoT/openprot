@@ -68,7 +68,7 @@ The target form is one owned token per peripheral (`Peripherals::take()` guarded
 by an atomic flag, `unsafe steal()` as the escape hatch), as in embassy-stm32,
 embassy-nrf and esp-hal. `ast10x0_peripherals::Peripherals` (`peripherals/tokens.rs`)
 provides it: `Peripherals::take()` returns one zero-sized token per `ast1060_pac`
-peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. Each token
+peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. A token type is named after its PAC peripheral with a `Token` suffix (`HaceToken`, `I2c2Token`), so it never clashes with the driver it feeds. Each token
 wraps the PAC peripheral and hands it over only inside the crate (`into_pac()`), so
 a driver's `new(token, ..)` consumes the token and keeps the PAC peripheral. Only
 these HALs take a token so far (#756): HACE (`Hace::new`), the SCU (`Scu::new`), the kernel
