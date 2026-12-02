@@ -6,6 +6,8 @@ use core::arch::global_asm;
 
 use arch_riscv::Arch;
 use kernel::{self as _};
+use kernel_config::MCI_BASE;
+use veer_wdt::Wdt;
 
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
@@ -20,8 +22,28 @@ pub unsafe extern "C" fn pw_assert_HandleFailure() -> ! {
     }
 }
 
+/// Stops the MCU if the watchdog has raised its NMI. On the emulator and the
+/// FPGA it first reports a failure to the host, as [`exit`] does.
+///
+/// The caliptra-mcu-sw ROM points the NMI vector at its own entry and locks
+/// it. After the NMI the ROM runs again and jumps to the image that is in
+/// MCU SRAM. The image is not loaded again, so its `.data` section holds the
+/// values of the run that the watchdog ended. The MCI has recorded the NMI in
+/// `HW_ERROR_FATAL`, and it stays recorded while the MCU is stopped here.
+fn stop_after_watchdog_nmi() {
+    // SAFETY: this code runs in machine mode, which can access the MCI
+    // registers, and no other code of the image runs before the kernel
+    // starts.
+    let wdt = unsafe { Wdt::new(MCI_BASE) };
+    if wdt.timer2_expired() {
+        exit(1);
+    }
+}
+
 #[riscv_rt::entry]
 fn main() -> ! {
+    stop_after_watchdog_nmi();
+
     kernel::static_init_state!(static mut INIT_STATE: InitKernelState<Arch>);
 
     // SAFETY: `main` is only executed once, so we never generate more than one

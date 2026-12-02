@@ -17,14 +17,21 @@
 //!   to the SoC and stops the MCU.
 //!
 //! The image does not enable the interrupt for ECC errors in the MCU
-//! mailboxes or for the watchdog: it does not use the mailboxes, and it stops
-//! the watchdog.
+//! mailboxes, which it does not use, or for the timeouts of the watchdog.
+//!
+//! The ROM leaves the watchdog running. The bootstrap thread restarts it
+//! every [`WATCHDOG_RESTART_INTERVAL`] and does not change its periods, so
+//! the timer 1 period that the ROM sets has to be longer than the interval.
+//! If the image does not restart the watchdog in time, the watchdog raises
+//! the NMI, and the MCU stops: see `stop_after_watchdog_nmi` in
+//! `target/veer/entry.rs`.
 
 #![no_std]
 #![no_main]
 
 use arch_riscv::Arch;
 use kernel::interrupt_controller::InterruptController as _;
+use kernel::Arch as _;
 use target_common::{declare_target, TargetInterface};
 use veer_handoff::Handoff;
 use veer_mci::{AggregatedErrors, ErrorEvents, Events, Mci, Milestones, Notifications};
@@ -53,16 +60,9 @@ const FATAL_AGGREGATED_ERRORS: AggregatedErrors =
 /// pending and word 1 the [`FATAL_AGGREGATED_ERRORS`].
 const FATAL_HARDWARE_ERROR: u32 = 0xf000_0001;
 
-/// Sets up the hardware. It runs in the kernel's bootstrap thread, before any
-/// service starts.
-fn init_hardware() {
-    // SAFETY: this code runs in the kernel, which can access the MCI
-    // registers, and no other code in this image uses the watchdog.
-    let mut wdt = unsafe { Wdt::new(kernel_config::MCI_BASE) };
-    // The ROM leaves the watchdog running, and this image has no code that
-    // restarts it.
-    wdt.stop();
-}
+/// How often the bootstrap thread restarts the watchdog.
+const WATCHDOG_RESTART_INTERVAL: kernel::Duration<<Arch as kernel::Arch>::Clock> =
+    kernel::Duration::from_secs(1);
 
 /// Logs what the ROM recorded about this boot in its handoff table.
 fn log_handoff() {
@@ -166,6 +166,10 @@ pub fn mci_interrupt_handler<K: kernel::Kernel>(_kernel: K) {
     // interrupt, and no other code in this image writes the registers of the
     // driver.
     let mut mci = unsafe { Mci::new(kernel_config::MCI_BASE) };
+    // SAFETY: as for the MCI driver. The bootstrap thread also uses the
+    // watchdog. It does not run while this handler runs, and the handler
+    // does not return once it has used the watchdog.
+    let mut wdt = unsafe { Wdt::new(kernel_config::MCI_BASE) };
 
     let errors = mci.pending_errors() & FATAL_ERRORS;
     let aggregated = mci.pending_aggregated_fatal_errors() & FATAL_AGGREGATED_ERRORS;
@@ -174,6 +178,10 @@ pub fn mci_interrupt_handler<K: kernel::Kernel>(_kernel: K) {
         // code is. The handler does not acknowledge the events.
         mci.set_fw_extended_error_info(&[errors.bits(), aggregated.bits(), 0, 0, 0, 0, 0, 0]);
         mci.set_fw_error_fatal(FATAL_HARDWARE_ERROR);
+        // The image stops here, and nothing restarts the watchdog. With the
+        // watchdog stopped, its NMI does not make the ROM start the image
+        // again.
+        wdt.stop();
     } else if mci
         .pending_notifications()
         .contains(Notifications::CPTRA_MCU_RESET_REQUEST)
@@ -181,6 +189,9 @@ pub fn mci_interrupt_handler<K: kernel::Kernel>(_kernel: K) {
         // The request must not be pending when the next image enables the
         // interrupt.
         mci.acknowledge_notifications(Notifications::CPTRA_MCU_RESET_REQUEST);
+        // The ROM does not restart the watchdog on its way to the next
+        // image, so it gets a whole period.
+        wdt.restart();
         mci.request_mcu_reset();
     } else {
         return;
@@ -199,13 +210,24 @@ impl TargetInterface for Target {
     const NAME: &'static str = "OpenPRoT Caliptra MCU Runtime";
 
     fn main() -> ! {
-        init_hardware();
         log_handoff();
         init_mci();
+        // SAFETY: this code runs in the kernel, which can access the MCI
+        // registers. The only other code in this image that uses the
+        // watchdog is `mci_interrupt_handler`, in the cases in which it does
+        // not return.
+        let mut wdt = unsafe { Wdt::new(kernel_config::MCI_BASE) };
+        if !wdt.is_enabled() {
+            pw_log::warn!("The ROM left the watchdog stopped");
+        }
         pw_log::info!("OpenPRoT Caliptra MCU runtime: kernel started");
-        // The bootstrap thread has nothing left to do.
         loop {
-            let _ = kernel::sleep_until(Arch, kernel::Instant::MAX);
+            wdt.restart();
+            let deadline = Arch
+                .now()
+                .checked_add_duration(WATCHDOG_RESTART_INTERVAL)
+                .unwrap_or(kernel::Instant::MAX);
+            let _ = kernel::sleep_until(Arch, deadline);
         }
     }
 }

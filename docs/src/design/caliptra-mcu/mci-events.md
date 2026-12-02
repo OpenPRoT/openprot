@@ -108,7 +108,8 @@ for the MCI interrupt:
    `FW_EXTENDED_ERROR_INFO`.
 2. Writes the code `0xf000_0001` to `FW_ERROR_FATAL`. This write asserts
    `mci_error_fatal`, if the hardware has not asserted it already.
-3. Spins with interrupts off and does not return.
+3. Stops the watchdog, which nothing restarts from here on.
+4. Spins with interrupts off and does not return.
 
 The handler does not log, because the thread that it interrupted may be
 using the console. It does not acknowledge the events. After a warm reset
@@ -117,10 +118,10 @@ they are still pending, and the image logs them when it starts.
 The SoC can read the code and the details. The image runs again only after
 the SoC resets or power-cycles the subsystem.
 
-When Caliptra requests an MCU reset, the handler acknowledges the request
-and writes the `RESET_REQUEST` register of the MCI to ask for the reset.
-Caliptra makes this request when it is about to replace the image in MCU
-SRAM.
+When Caliptra requests an MCU reset, the handler acknowledges the request,
+restarts the watchdog and writes the `RESET_REQUEST` register of the MCI to
+ask for the reset. Caliptra makes this request when it is about to replace
+the image in MCU SRAM.
 
 ### Fatal error codes
 
@@ -150,8 +151,8 @@ image leaves the interrupt for the event off.
 The image stops on `INTERNAL` because the MCI defines it as an error of the
 MCI itself, although this revision of the hardware never raises it. The
 image does not enable the mailbox errors because it does not use the MCU
-mailboxes. It does not enable the watchdog events because it disables the
-watchdog that the ROM starts.
+mailboxes. It does not enable the watchdog events: see
+[Watchdog and non-maskable interrupt](#watchdog-and-non-maskable-interrupt).
 
 ## Aggregated errors
 
@@ -223,14 +224,29 @@ assert `mci_error_fatal`: the reset value of `internal_hw_error_fatal_mask`
 masks no bit. The image learns of them only from the record, which it logs
 when it next starts.
 
-## Non-maskable interrupt
+## Watchdog and non-maskable interrupt
+
+The ROM starts the watchdog before it starts the image, and the image does
+not change the periods of the timers. The kernel's bootstrap thread restarts
+the watchdog once a second, so the timer 1 period that the ROM sets has to
+be longer than a second. Depending on how it boots, the caliptra-mcu-sw ROM
+sets 800 million clock cycles or a period from its straps.
+
+The image restarts the watchdog once more before it asks for an MCU reset,
+because the ROM does not restart it on its way to the next image.
 
 The watchdog raises the MCU's non-maskable interrupt when timer 2 times out
-in cascade mode, in which timer 2 runs after timer 1 has timed out. The
-image has no handler for it. The NMI vector points into the ROM, and the ROM
-locks the vector before it starts the image. This page does not cover what
-the ROM does with the interrupt. The image disables the watchdog when it
-starts, so the watchdog does not raise the interrupt while the image runs.
+in cascade mode, in which timer 2 runs after timer 1 has timed out. The MCI
+records the interrupt in `HW_ERROR_FATAL`. The image has no handler for the
+interrupt: the NMI vector points at the entry of the ROM, and the ROM locks
+the vector before it starts the image. On the VCK190, the ROM runs again
+after the interrupt and jumps to the image that is in MCU SRAM, which it
+does not load again.
+
+The entry code of the image (`target/veer/entry.rs`) reads the status of the
+watchdog before the kernel starts. If timer 2 has timed out, the entry code
+spins and the kernel does not start. The image runs again only after the SoC
+resets or power-cycles the subsystem.
 
 ## Notifications
 
