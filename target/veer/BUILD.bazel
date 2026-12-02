@@ -90,6 +90,7 @@ rust_library(
     visibility = [":__subpackages__"],
     deps = [
         ":config",
+        "//target/veer/peripherals:wdt",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/lib/memory_config",

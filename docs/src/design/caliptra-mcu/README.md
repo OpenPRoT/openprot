@@ -25,10 +25,10 @@ runtime image is
 [`target/veer/runtime/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer/runtime),
 a system image for `pw_kernel` (see
 [Pigweed Integration Overview](../pigweed-overview.md)). Before any userspace
-service starts, its kernel disables the watchdog that the ROM started, reads
-the table of boot information that the ROM hands off, and sets up the
-interrupt of the MCI (Manufacturer Control Interface), the block that holds
-the MCU's control and status registers.
+service starts, its kernel reads the table of boot information that the ROM
+hands off and sets up the interrupt of the MCI (Manufacturer Control
+Interface), the block that holds the MCU's control and status registers. The
+kernel then restarts the watchdog that the ROM started once a second.
 
 ## Documents
 
