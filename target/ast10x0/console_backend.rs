@@ -7,15 +7,11 @@
 
 #![no_std]
 
-use ast1060_pac as device;
 use ast10x0_peripherals::mmio::Mmio;
-use ast10x0_peripherals::uart::Usart;
+use ast10x0_peripherals::uart::{UartRegisterBlock, Usart, UART5_BASE};
 use embedded_io::Write;
 use kernel::sync::spinlock::SpinLock;
 use pw_status::{Error, Result};
-
-/// MMIO base address of UART5 on the AST10x0 SoC (AST1060 TRM §28, Table 28-1).
-const UART5_BASE: *const device::uart::RegisterBlock = 0x7e78_4000 as *const _;
 
 // Global console lock to serialize UART register access.
 static UART_LOCK: SpinLock<arch_arm_cortex_m::Arch, ()> = SpinLock::new(());
@@ -29,6 +25,10 @@ pub fn console_backend_write_all(buf: &[u8]) -> Result<()> {
     // SAFETY: the kernel console is the only kernel user of UART5, and `UART_LOCK` serializes
     // access. The console is called from the kernel's logging path before and apart from any
     // owner of the UART's token, so it wraps the block's fixed address instead.
-    let mut uart = Usart::from_block(unsafe { Mmio::from_ptr(UART5_BASE) });
+    let mut uart = Usart::from_block(unsafe {
+        Mmio::from_ptr(core::ptr::with_exposed_provenance::<UartRegisterBlock>(
+            UART5_BASE,
+        ))
+    });
     uart.write_all(buf).map_err(|_| Error::DataLoss)
 }

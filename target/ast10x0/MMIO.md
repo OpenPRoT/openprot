@@ -12,7 +12,10 @@ Registers are accessed through `ast1060_pac`, an svd2rust-style PAC pinned in
 `third_party/ast1060-pac/versions.bzl`. The boundary is the per-peripheral
 `registers.rs` under `peripherals/<peripheral>/`. Only those files may call
 `Pac::ptr()`, use `Pac::PTR`, dereference a register-block pointer, or use
-volatile accesses. Everything above them uses the safe methods.
+volatile accesses. Everything above them uses the safe methods. No peripheral
+has a `registers.rs` today, since each wrapper moved to a token-owned driver
+(below). The form stays as the boundary for a peripheral that cannot hold a
+token, and the example below shows it.
 
 A peripheral that has moved to ownership tokens (see Ownership) has no
 `registers.rs`. Its PAC peripheral is created in one place,
@@ -20,15 +23,21 @@ A peripheral that has moved to ownership tokens (see Ownership) has no
 PAC's safe `Deref`, with no raw pointer. HACE is the first: `hace/device.rs`
 holds `ast1060_pac::Hace` and implements the typed register methods on `Hace`.
 
+A few raw-pointer dereferences remain outside the boundary, each one marked
+`// nosemgrep: ast10x0-raw-deref-outside-boundary` with a `// SAFETY:` comment: the shared
+`mmio::Mmio<T>` (`peripherals/mmio.rs`), the I3C interrupt handler's `IsrRegs`, the I2C DMA
+teardown guard, the HACE DMA context buffers, and the SGPIOM register the PAC has no accessor
+for. A new one needs the same marker, so it is visible in review.
+
 ```rust
-// peripherals/gpio/registers.rs  (the boundary)
-pub struct GpioRegisters {
+// peripherals/<peripheral>/registers.rs  (the boundary; illustrative)
+pub struct PeriphRegisters {
     base: *const device::gpio::RegisterBlock,
     // MMIO handles must not cross threads or be shared by reference.
     _not_send_sync: PhantomData<*const ()>,
 }
 
-impl GpioRegisters {
+impl PeriphRegisters {
     /// Set the direction bit for `pin`.
     pub fn set_output(&self, pin: u8) {
         // ... safe typed access over self.regs() ...
@@ -50,7 +59,7 @@ Specific to this target:
   method instead of calling `regs().xxx().write(|w| unsafe { w.bits(..) })`
   from a driver. Inside `registers.rs`, `bits()` closures are the normal way to
   write.
-- The wrapper is `!Send + !Sync` (`PhantomData<*const ()>`), as `GpioRegisters`
+- The wrapper is `!Send + !Sync` (`PhantomData<*const ()>`), as the example
   does. A token-owned driver such as `Scu` gets this from the PAC peripheral it holds.
 
 ## Ownership
@@ -62,13 +71,15 @@ provides it: `Peripherals::take()` returns one zero-sized token per `ast1060_pac
 peripheral, once, and `unsafe Peripherals::steal()` is the escape hatch. Each token
 wraps the PAC peripheral and hands it over only inside the crate (`into_pac()`), so
 a driver's `new(token, ..)` consumes the token and keeps the PAC peripheral. Only
-HACE (`Hace::new`), the SCU (`Scu::new`) and the kernel side of I2C (`I2c::new`, `I2cBuses`
-and `init_i2c_global`) I3C (`I3c::new`), the kernel side of the SMC (`FmcUninit::new`, `SpiUninit::new`) the SPI monitor (`SpiMonitor::new`) the OTP controller (`OtpController::new`) the SGPIOM (`Sgpiom::new`) the watchdogs (`Watchdog::new`) and the UART (`Usart::new`) take a token so far
-(#756); the other HALs still use the legacy constructors. Until a peripheral has a
-token:
+these HALs take a token so far (#756): HACE (`Hace::new`), the SCU (`Scu::new`), the kernel
+side of I2C (`I2c::new`, `I2cBuses`, `init_i2c_global`), I3C (`I3c::new`), the kernel side of
+the SMC (`FmcUninit::new`, `SpiUninit::new`), the SPI monitor (`SpiMonitor::new`), the OTP
+controller (`OtpController::new`), the SGPIOM (`Sgpiom::new`), the watchdogs
+(`Watchdog::new`) and the UART (`Usart::new`). The other HALs, GPIO among them, and the
+userspace owners still use their own constructors. Until a peripheral has a token:
 
-- Calling an existing `unsafe` wrapper constructor (`new_global*()`,
-  `Backend::new()`) is allowed when a `// SAFETY:` comment names who owns the
+- Calling an existing `unsafe` constructor (`FmcController::new()`,
+  `SwmbxCtrl::new_with_regions()`) is allowed when a `// SAFETY:` comment names who owns the
   peripheral.
 - Do not define a new `pub unsafe fn new*()` constructor on a HAL or driver
   outside `registers.rs`, whatever its name.
@@ -144,6 +155,10 @@ SCU borrow, and the SCU cannot be borrowed `&mut` while a driver holds it. Inter
 handlers cannot hold the borrow (it is not `'static`), so the I3C interrupt
 handle does not use the SCU. The shared-access design is tracked in #757.
 
+Lending `&Scu` and `&I3cGlobal`, and the safe `Ast10x0Board::init`, rely on the PAC peripheral
+types being `!Sync`, so a reference cannot reach another thread. `tokens.rs` asserts this for
+every token at compile time, so a PAC update that makes one `Sync` fails the build.
+
 ## Invariants specific to AST10x0
 
 - **Hardware protocol.** SCU write-protected registers need the unlock key
@@ -158,19 +173,19 @@ reached through `addr_of_mut!`, and `NVIC::unmask`.
 
 ## Patterns in use today
 
-Only the HACE tests (`hace_aes`, `hace_sha256`) call `Peripherals::take()`. HACE has
-no `unsafe` constructor left. Elsewhere ownership is a
+Tests of the migrated peripherals call `Peripherals::take()`, and those drivers have no
+`unsafe` constructor left. Elsewhere (GPIO, the userspace owners) ownership is a
 `# Safety` comment at each call site. The patterns found, best to worst:
 
 | # | Pattern | Example | Verdict |
 |---|---------|---------|---------|
-| 1 | Register wrapper: `!Send + !Sync` struct over `*const RegisterBlock`, `unsafe fn new_global()`, safe `regs()` | `gpio/registers.rs` | Boundary form. Keep. The `unsafe` constructor is legacy. |
+| 1 | Register wrapper: `!Send + !Sync` struct over `*const RegisterBlock`, `unsafe` constructor, safe `regs()` | none left | Boundary form for a peripheral that cannot hold a token. The `unsafe` constructor is legacy. |
 | 1a | Token-owned driver: holds the PAC peripheral from its token, safe `Deref` to the register block, `new(token, ..)` | `hace/device.rs`, `scu/device.rs`, `i2c/device.rs`, `i3c/device.rs`, `smc/controller.rs`, `spimonitor/controller.rs`, `otp/mod.rs`, `sgpiom/device.rs`, `wdt/mod.rs`, `uart/mod.rs` | Target form. |
 | 2 | Inline `unsafe { &*Pac::ptr() }` in driver code | `gpio/mod.rs` (about 14 times), `i2c/types.rs`, `i2c/global.rs`, `scu/routing.rs`, `board/src/spim_wiring.rs` | Violation. |
 | 3 | `Pac::steal()` | `entry.rs` (`jtag_init`) | Allowed only as the early-boot exception above. |
 | 4 | Const pointer such as `&*Secure::PTR` | none left | Violation. |
 | 5 | Index-to-`ptr()` table | `backend/i2c/src/lib.rs` | Violation, legacy. |
-| 6 | Raw `read_volatile` / `write_volatile` or hard-coded address casts | `smc/controller.rs`, `pfr/swmbx_ctrl.rs`, `console_backend.rs` (`0x7e78_4000 as *const _`), `backend/usart/src/lib.rs` | Violation, legacy. |
+| 6 | Raw `read_volatile` / `write_volatile` or hard-coded address casts | `smc/controller.rs` (flash windows), `pfr/swmbx_ctrl.rs` | Violation, legacy. |
 | 7 | `ptr()` in tests | `tests/**/target.rs` | Violation, legacy. See the enforcement section. |
 
 ### Bad and good
@@ -184,7 +199,7 @@ pub fn into_pull_down_input(self) -> Pin<Input<PullDown>> {
 }
 
 // Good: the driver calls a safe method. The unsafe lives once, in registers.rs.
-pub fn into_pull_down_input(self, regs: &GpioRegisters) -> Pin<Input<PullDown>> {
+pub fn into_pull_down_input(self, regs: &PeriphRegisters) -> Pin<Input<PullDown>> {
     regs.set_input(PIN);
     Pin { _mode: PhantomData }
 }
@@ -192,7 +207,7 @@ pub fn into_pull_down_input(self, regs: &GpioRegisters) -> Pin<Input<PullDown>> 
 
 ```rust
 // Bad: constructor that asks the caller to promise exclusivity.
-let sgpiom = unsafe { Sgpiom::new_global() };
+let flash = unsafe { FmcController::new() }?;
 
 // Good (target form): ownership is proven by moving the token in.
 let scu = Scu::new(peripherals.scu);
@@ -204,7 +219,8 @@ let dev = Hace::new(peripherals.hace, &scu);
 The Semgrep rule [`mmio.semgrep.yml`](mmio.semgrep.yml) flags `Pac::ptr()`,
 `Pac::PTR`, `Pac::steal()`, `read_volatile` / `write_volatile`, hard-coded
 address casts (`0x... as *const T`), and `pub unsafe fn new*` outside
-`registers.rs` and `tokens.rs`. The
+`registers.rs` and `tokens.rs`. A second rule flags `unsafe { &*ptr }` and `unsafe { &mut *ptr }`
+reborrows there; the sanctioned sites listed under Boundary carry a `nosemgrep` marker. The
 [`ast10x0-mmio.yml`](../../.github/workflows/ast10x0-mmio.yml) workflow runs it
 on pull requests that change `target/ast10x0/`. It compares against the base
 commit, so only violations the pull request introduces fail, including new lines
@@ -224,8 +240,11 @@ Run it before pushing, from the repository root. The root `.semgrepignore` skips
 
 ```console
 semgrep --config target/ast10x0/mmio.semgrep.yml --error \
-  --x-ignore-semgrepignore-files --baseline-commit origin/main target/ast10x0
+  --x-ignore-semgrepignore-files --baseline-commit <upstream>/main target/ast10x0
 ```
+
+Use the remote that points at `OpenPRoT/openprot`, not a fork's `main`, which can be behind and
+report violations the pull request did not add.
 
 ## Adding or changing a peripheral
 

@@ -47,6 +47,7 @@ impl<'a, 's, Y: FnMut(u32)> AesCipher<'a, 's, Y> {
     pub fn from_device(dev: &'a mut Hace<'s, Y>) -> Self {
         // SAFETY: single-owner `Hace` + exclusive live borrow gate access; the context is not
         // part of `Hace`'s own memory, so holding both `&mut` does not alias.
+        // nosemgrep: ast10x0-raw-deref-outside-boundary
         let ctx: &'a mut CryptoContext = unsafe { &mut *dev.crypto_ctx };
         Self { dev, ctx }
     }

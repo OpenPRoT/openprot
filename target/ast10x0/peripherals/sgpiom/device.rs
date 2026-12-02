@@ -146,6 +146,7 @@ impl<B: SgpiomBlock> Sgpiom<B> {
                 // SAFETY: the pointer is taken from the owned register block, which is valid
                 // MMIO, and +0x7c lies inside the mapped 0x100-byte SGPIOM register file. A
                 // 32-bit register of the `gpio578` layout is what lives there.
+                // nosemgrep: ast10x0-raw-deref-outside-boundary
                 let latch = unsafe { &*base.add(0x7c).cast::<ast1060_pac::sgpiom::Gpio578>() };
                 latch.read().bits()
             }

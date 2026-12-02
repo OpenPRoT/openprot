@@ -104,6 +104,9 @@ bitflags! {
 /// the block it was granted in an [`Mmio`](crate::mmio::Mmio).
 pub type UartRegisterBlock = RegisterBlock;
 
+/// The UART5 (debug UART) register block's base address, from the PAC.
+pub const UART5_BASE: usize = <ast1060_pac::Uart as crate::scu::pins::PeriphAddr>::ADDR;
+
 /// A UART register block: `ast1060_pac::Uart`, or any type that derefs to it.
 pub trait UartBlock: Deref<Target = RegisterBlock> {}
 impl<T: Deref<Target = RegisterBlock>> UartBlock for T {}

@@ -43,6 +43,7 @@ impl<T: 'static> Deref for Mmio<T> {
     #[inline]
     fn deref(&self) -> &T {
         // SAFETY: `from_ptr` guarantees a valid, mapped block for the program's lifetime.
+        // nosemgrep: ast10x0-raw-deref-outside-boundary
         unsafe { &*self.0 }
     }
 }

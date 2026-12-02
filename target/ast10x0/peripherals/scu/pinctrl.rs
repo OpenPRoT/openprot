@@ -1097,11 +1097,10 @@ impl Scu {
     ///
     /// # Example
     /// ```no_run
-    /// # use ast10x0_peripherals::scu::{Scu, pinctrl};
-    /// # unsafe {
-    /// let scu = Scu::new_global();
+    /// # use ast10x0_peripherals::{scu::{Scu, pinctrl}, Peripherals};
+    /// let p = Peripherals::take().unwrap();
+    /// let scu = Scu::new(p.scu);
     /// scu.apply_pinctrl_group(&[pinctrl::CLR_PIN_SCU41C_0]);
-    /// # }
     /// ```
     pub fn apply_pinctrl_group(&self, pins: &[PinctrlPin]) {
         self.unlock_and_lock_after(|scu| {
