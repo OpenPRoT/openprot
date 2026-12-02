@@ -6,7 +6,7 @@
 //! refuses a response from the device.
 
 use crate::command::RecoveryCommand;
-use crate::regs::{ProtocolError, PROT_CAP_MAGIC};
+use crate::regs::{ProtocolError, UndefinedRecoveryState, PROT_CAP_MAGIC};
 
 /// Why the device refuses an access from the Recovery Agent.
 ///
@@ -102,9 +102,16 @@ pub enum ResponseError {
     ProtCapMajorVersionMismatch(u8),
     /// The state bits of `RECOVERY_STATUS` held the value the variant holds,
     /// which the spec does not define.
-    /// [`RecoveryStatus::state`](crate::regs::RecoveryStatus::state) returns
-    /// the bits as `Err`, and the Recovery Agent builds the variant from them.
-    UndefinedRecoveryState(u8),
+    UndefinedRecoveryState(UndefinedRecoveryState),
+}
+
+/// [`RecoveryStatus::state`](crate::regs::RecoveryStatus::state) returns
+/// [`UndefinedRecoveryState`], so a function that returns `ResponseError`
+/// converts the result with `?`.
+impl From<UndefinedRecoveryState> for ResponseError {
+    fn from(state: UndefinedRecoveryState) -> Self {
+        Self::UndefinedRecoveryState(state)
+    }
 }
 
 impl ResponseError {
@@ -150,7 +157,8 @@ impl core::fmt::Display for ResponseError {
             Self::ProtCapMajorVersionMismatch(major) => {
                 write!(f, "{command:?} response carries major version {major}")
             }
-            Self::UndefinedRecoveryState(bits) => {
+            Self::UndefinedRecoveryState(state) => {
+                let bits = state.get();
                 write!(f, "{command:?} response holds state 0x{bits:x}")
             }
         }
@@ -161,7 +169,10 @@ impl core::error::Error for ResponseError {}
 
 #[cfg(test)]
 mod tests {
+    use zerocopy::FromBytes;
+
     use super::*;
+    use crate::regs::RecoveryStatus;
 
     #[test]
     fn response_error_names_the_command_and_the_refused_bytes() {
@@ -180,8 +191,9 @@ mod tests {
             next_major.to_string(),
             "ProtCap response carries major version 2"
         );
-        // State 0x4, which section 9.2 does not define.
-        let undefined_state = ResponseError::UndefinedRecoveryState(0x4);
+        // State 0x4, which section 9.2 does not define, with image index 0.
+        let status = RecoveryStatus::read_from_bytes(&[0x4, 0x00]).unwrap();
+        let undefined_state = ResponseError::from(status.state().unwrap_err());
         assert_eq!(undefined_state.command(), RecoveryCommand::RecoveryStatus);
         assert_eq!(
             undefined_state.to_string(),
