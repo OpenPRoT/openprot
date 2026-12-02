@@ -9,7 +9,7 @@ mod hal_impl;
 mod types;
 
 pub use controller::SgpiomController;
-pub use device::{Sgpiom, SgpiomBankState, SgpiomBlock};
+pub use device::{Sgpiom, SgpiomBankState};
 pub use hal_impl::{SgpiomBankPort, SgpiomMask};
 /// The SGPIOM register block type, for code that names it, such as a userspace server that
 /// wraps the block it was granted in an [`Mmio`](crate::mmio::Mmio).

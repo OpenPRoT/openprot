@@ -14,9 +14,10 @@ use ast10x0_peripherals::scu::{
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, SpiMonitor,
     SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorRegs, SpiMonitorState,
-    SpimBlock, SpimToken,
+    SpimRegisterBlock, SpimToken,
 };
 use ast10x0_peripherals::tokens::Scu as ScuToken;
+use ast10x0_peripherals::Block;
 
 pub const PROTECTED_LENGTH: u32 = 0x0010_0000;
 const LOG_RAM_BYTES: usize = 0x200;
@@ -171,7 +172,7 @@ pub fn initialize_monitor_with_policy<'s, C: TestConfig>(
 }
 
 #[allow(dead_code)]
-pub fn dump_policy<B: SpimBlock>(
+pub fn dump_policy<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
     write_protected_length: u32,
 ) -> Result<(), TestError> {
@@ -196,7 +197,7 @@ pub fn dump_policy<B: SpimBlock>(
 }
 
 #[allow(dead_code)]
-pub fn validate_filtering<B: SpimBlock>(
+pub fn validate_filtering<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     test_check!(
@@ -208,7 +209,7 @@ pub fn validate_filtering<B: SpimBlock>(
 }
 
 #[allow(dead_code)]
-pub fn validate_one_mib_write_protection<B: SpimBlock>(
+pub fn validate_one_mib_write_protection<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     test_check!(
@@ -232,13 +233,13 @@ pub fn validate_one_mib_write_protection<B: SpimBlock>(
 }
 
 #[allow(dead_code)]
-pub fn lock_monitor<'s, B: SpimBlock>(
+pub fn lock_monitor<'s, B: Block<SpimRegisterBlock>>(
     configured: ConfiguredSpiMonitor<'s, B>,
 ) -> Result<ast10x0_peripherals::spimonitor::LockedSpiMonitor<'s, B>, TestError> {
     Ok(configured.lock()?)
 }
 
-fn test_passthrough_control<B: SpimBlock>(
+fn test_passthrough_control<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     pw_log::info!("START: passthrough control readback");
@@ -261,7 +262,7 @@ fn test_passthrough_control<B: SpimBlock>(
     Ok(())
 }
 
-fn test_command_policy<B: SpimBlock>(
+fn test_command_policy<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     pw_log::info!("START: command table add and remove");
@@ -286,7 +287,7 @@ fn test_command_policy<B: SpimBlock>(
     Ok(())
 }
 
-fn test_address_policy<B: SpimBlock>(
+fn test_address_policy<B: Block<SpimRegisterBlock>>(
     configured: &ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     pw_log::info!("START: protected and unprotected address policy");
@@ -302,7 +303,7 @@ fn test_address_policy<B: SpimBlock>(
     Ok(())
 }
 
-fn test_policy_locking<B: SpimBlock>(
+fn test_policy_locking<B: Block<SpimRegisterBlock>>(
     configured: ConfiguredSpiMonitor<'_, B>,
 ) -> Result<(), TestError> {
     pw_log::info!("START: policy locking and readback");

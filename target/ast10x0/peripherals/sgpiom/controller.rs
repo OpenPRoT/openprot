@@ -3,8 +3,9 @@
 
 use openprot_hal_blocking::gpio_port::GpioErrorKind;
 
-use super::device::SgpiomBlock;
 use super::hal_impl::SgpiomBankPort;
+use super::SgpiomRegisterBlock;
+use crate::block::Block;
 
 /// Concrete SGPIOM controller owning up to `N` child bank ports (US-01, US-05).
 ///
@@ -15,7 +16,7 @@ pub struct SgpiomController<const N: usize, B> {
     banks: [Option<SgpiomBankPort<B>>; N],
 }
 
-impl<const N: usize, B: SgpiomBlock> SgpiomController<N, B> {
+impl<const N: usize, B: Block<SgpiomRegisterBlock>> SgpiomController<N, B> {
     /// Construct from an array of optional bank instances.
     pub fn new(banks: [Option<SgpiomBankPort<B>>; N]) -> Self {
         Self { banks }

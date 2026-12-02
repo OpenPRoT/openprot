@@ -15,11 +15,12 @@
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i2c::{
-    Buffer, ClockConfig, Controller, I2c, I2cConfig, I2cSpeed, I2cXferMode, SlaveConfig, SlaveEvent,
+    ClockConfig, I2c, I2cBuffRegisterBlock, I2cConfig, I2cRegisterBlock, I2cSpeed, I2cXferMode,
+    SlaveConfig, SlaveEvent,
 };
 use ast10x0_peripherals::scu::pinctrl;
 use ast10x0_peripherals::scu::Scu;
-use ast10x0_peripherals::Peripherals;
+use ast10x0_peripherals::{Block, Peripherals};
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -45,7 +46,7 @@ fn i2c2_config() -> I2cConfig {
 }
 
 /// Poll handle_slave_interrupt until an event arrives or the budget runs out.
-fn wait_event<C: Controller, B: Buffer, Y: FnMut(u32)>(
+fn wait_event<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>(
     slave: &mut I2c<'_, C, B, Y>,
     max_polls: u32,
 ) -> Option<SlaveEvent> {

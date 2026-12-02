@@ -24,9 +24,10 @@
 //! adapter.process_events()?;
 //! ```
 
-use super::device::{Buffer, Controller, I2c};
+use super::device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 use super::error::I2cError;
 use super::slave::{SlaveConfig, SlaveEvent};
+use crate::block::Block;
 
 /// Internal hardware buffer for adapter operations
 const ADAPTER_BUFFER_SIZE: usize = 32;
@@ -55,7 +56,9 @@ pub struct TargetAdapter<'a, T, C, B, Y: FnMut(u32)> {
     in_transaction: bool,
 }
 
-impl<'a, T, C: Controller, B: Buffer, Y: FnMut(u32)> TargetAdapter<'a, T, C, B, Y> {
+impl<'a, T, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    TargetAdapter<'a, T, C, B, Y>
+{
     /// Create a new target adapter.
     ///
     /// # Arguments
@@ -104,7 +107,8 @@ impl<'a, T, C: Controller, B: Buffer, Y: FnMut(u32)> TargetAdapter<'a, T, C, B, 
     }
 }
 
-impl<'a, T, C: Controller, B: Buffer, Y: FnMut(u32)> TargetAdapter<'a, T, C, B, Y>
+impl<'a, T, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    TargetAdapter<'a, T, C, B, Y>
 where
     T: TargetCallbacks,
 {

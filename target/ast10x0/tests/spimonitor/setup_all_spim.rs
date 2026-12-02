@@ -24,9 +24,9 @@ use ast10x0_peripherals::smc::{
 };
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockedSpiMonitor, PrivilegeDirection, PrivilegeOp, SpiMonitorController,
-    SpiMonitorPolicy, SpiMonitorRegs, SpimBlock, ViolationLogEntry,
+    SpiMonitorPolicy, SpiMonitorRegs, SpimRegisterBlock, ViolationLogEntry,
 };
-use ast10x0_peripherals::{tokens, Peripherals};
+use ast10x0_peripherals::{tokens, Block, Peripherals};
 use target_common::{declare_target, TargetInterface};
 use test_common::TestConfig;
 use {console_backend as _, entry as _};
@@ -176,7 +176,7 @@ macro_rules! runtime_debug {
     };
 }
 
-fn recover_bmc_path<B1: SpimBlock, B2: SpimBlock>(
+fn recover_bmc_path<B1: Block<SpimRegisterBlock>, B2: Block<SpimRegisterBlock>>(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
     spim1: &ConfiguredSpiMonitor<'_, B1>,
@@ -250,7 +250,12 @@ fn recover_bmc_path<B1: SpimBlock, B2: SpimBlock>(
     }
 }
 
-fn monitor_spim_violations<B1: SpimBlock, B2: SpimBlock, B3: SpimBlock, B4: SpimBlock>(
+fn monitor_spim_violations<
+    B1: Block<SpimRegisterBlock>,
+    B2: Block<SpimRegisterBlock>,
+    B3: Block<SpimRegisterBlock>,
+    B4: Block<SpimRegisterBlock>,
+>(
     scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
     spim1: &ConfiguredSpiMonitor<'_, B1>,

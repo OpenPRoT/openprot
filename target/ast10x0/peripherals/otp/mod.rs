@@ -5,7 +5,6 @@ use self::common::{
     AspeedChipVersion, AspeedOtpRegion, Logger, OtpError, SessionInfo, StrapStatus,
 };
 use core::fmt::Write;
-use core::ops::Deref;
 use embedded_hal::delay::DelayNs;
 
 // The token constructor reaches the rest of the HAL; the host unit-test crate compiles this file
@@ -15,11 +14,19 @@ use crate::scu::Scu;
 #[cfg(not(test))]
 use crate::tokens::Owned;
 
+// The host unit-test crate compiles this file alone, so it takes `Block` from the shared file.
+#[cfg(not(test))]
+use crate::block::Block;
+#[cfg(test)]
+#[path = "../block.rs"]
+mod block;
+#[cfg(test)]
+use block::Block;
+
 type SbRegBlock = ast1060_pac::secure::RegisterBlock;
 
-/// A secure-boot register block: `ast1060_pac::Secure`, or any type that derefs to it.
-pub trait SecureBlock: Deref<Target = SbRegBlock> {}
-impl<T: Deref<Target = SbRegBlock>> SecureBlock for T {}
+/// The secure-boot controller's register block type.
+pub type SecureRegisterBlock = SbRegBlock;
 
 pub mod common;
 
@@ -212,7 +219,7 @@ fn decode_chip_version(revid0: u32, revid1: u32) -> AspeedChipVersion {
 }
 
 #[cfg(not(test))]
-impl<S: SecureBlock, L: Logger> OtpController<S, L> {
+impl<S: Block<SecureRegisterBlock>, L: Logger> OtpController<S, L> {
     /// Take ownership of the OTP registers, proven by the secure block's token
     /// (`Peripherals::secure`).
     ///
@@ -229,7 +236,7 @@ impl<S: SecureBlock, L: Logger> OtpController<S, L> {
     }
 }
 
-impl<S: SecureBlock, L: Logger> OtpController<S, L> {
+impl<S: Block<SecureRegisterBlock>, L: Logger> OtpController<S, L> {
     /// Build the controller over a secure block that is not reached through a token, with a
     /// chip revision the caller already knows. Kernel code should use `new`.
     pub fn from_block(sb: S, chip_version: AspeedChipVersion, logger: L) -> Self {

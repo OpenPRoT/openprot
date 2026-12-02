@@ -5,11 +5,12 @@
 
 use super::{
     constants,
-    device::{Buffer, Controller, I2c},
+    device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock},
     error::I2cError,
 };
+use crate::block::Block;
 
-impl<C: Controller, B: Buffer, Y: FnMut(u32)> I2c<'_, C, B, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Recover the I2C bus from stuck condition
     pub fn recover_bus(&mut self) -> Result<(), I2cError> {
         // Disable master and slave functionality
