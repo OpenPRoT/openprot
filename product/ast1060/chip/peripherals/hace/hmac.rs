@@ -12,7 +12,7 @@
 //!
 //! One-shot, like the authoritative model (goal.md §1.7: "HMAC — NOT
 //! streaming"). Each sub-hash runs through the verified public [`HaceDigest`]
-//! path (`Hace` → `from_device` → `DigestInit`), on the caller's [`Hace`],
+//! path (`Hace` → `new` → `DigestInit`), on the caller's [`Hace`],
 //! reborrowed from the controller's exclusive borrow.
 //!
 //! Key reduction always copies the raw key bytes through a `.ram_nc` staging
@@ -78,7 +78,7 @@ static HMAC_NC: HmacNcBufs = HmacNcBufs {
 /// exactly the digest path the KAT suite covers.
 macro_rules! one_shot {
     ($inner:ty, $algo:expr, $dev:expr, $input:expr) => {{
-        let mut dd = HaceDigest::<$inner, _>::from_device(&mut *$dev);
+        let mut dd = HaceDigest::<$inner, _>::new(&mut *$dev);
         let mut op = dd.init($algo)?;
         op.update($input)?;
         op.finalize()?
@@ -132,7 +132,7 @@ impl<'d, 's, Y: FnMut(u32)> HaceHmac<'d, 's, Y> {
     /// Safe: a `Hace` can only be built from the HACE ownership token, so the
     /// exclusive borrow is exclusive access to the engine and to the HMAC
     /// buffers for the lifetime of this controller and its operations.
-    pub fn from_device(dev: &'d mut Hace<'s, Y>) -> Self {
+    pub fn new(dev: &'d mut Hace<'s, Y>) -> Self {
         Self { dev }
     }
 }
@@ -265,7 +265,7 @@ macro_rules! hmac_variant {
                 // Feed ipad and msg via two update() calls — both sourced from
                 // HMAC_NC (.ram_nc), so DMA-safe without any extra copy.
                 let inner = {
-                    let mut dd = HaceDigest::<$inner, _>::from_device(&mut *dev);
+                    let mut dd = HaceDigest::<$inner, _>::new(&mut *dev);
                     let mut op = dd.init($algo)?;
                     // SAFETY: HMAC_NC is exclusively owned by this operation.
                     let ipad = unsafe { &*HMAC_NC.ipad.get() };
@@ -277,7 +277,7 @@ macro_rules! hmac_variant {
                 let inner_bytes = inner.as_bytes();
 
                 // outer = H(K0^opad ‖ inner)
-                let mut dd = HaceDigest::<$inner, _>::from_device(dev);
+                let mut dd = HaceDigest::<$inner, _>::new(dev);
                 let mut op = dd.init($algo)?;
                 // SAFETY: HMAC_NC is exclusively owned by this operation.
                 let opad = unsafe { &*HMAC_NC.opad.get() };

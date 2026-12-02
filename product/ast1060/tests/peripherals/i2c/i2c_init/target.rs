@@ -388,7 +388,7 @@ type Bus1 = (ast1060_pac::I2c1, ast1060_pac::I2cbuff1);
 fn run_init_case(regs: Bus1, name: &str, config: I2cConfig) -> Result<Bus1, &'static str> {
     pw_log::info!("Instantiating controller 1 in {} mode", name as &str);
 
-    let mut i2c = I2c::from_registers(regs.0, regs.1, &config, |_| core::hint::spin_loop());
+    let mut i2c = I2c::from_blocks(regs.0, regs.1, &config, |_| core::hint::spin_loop());
     let result = i2c.init_hardware(&config);
 
     match result {
@@ -415,7 +415,7 @@ fn run_init_case_dma(regs: Bus1, name: &str, config: I2cConfig) -> Result<(), &'
     let mut master_dma_buf = [0u8; 64];
     let mut slave_dma_buf = [0u8; 64];
 
-    let mut i2c = I2c::from_registers_with_dma(
+    let mut i2c = I2c::from_blocks_with_dma(
         regs.0,
         regs.1,
         &config,
