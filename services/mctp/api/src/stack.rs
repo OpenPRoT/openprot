@@ -207,6 +207,15 @@ pub enum ReqEvent<'f, 'l, C: MctpClient> {
 }
 
 impl<C: MctpClient> StackReqChannel<'_, C> {
+    /// Change the timeout used by later receives on this channel.
+    ///
+    /// Lets a caller that waits in several steps (for example, serving commands
+    /// while a response is outstanding) spend one overall budget instead of
+    /// restarting the full timeout at every step. `0` blocks indefinitely.
+    pub fn set_timeout(&mut self, timeout_millis: u32) {
+        self.timeout = timeout_millis;
+    }
+
     /// Wait for the response to the request already sent on this channel
     /// *or* for a message on `listener`, whichever comes first.
     ///

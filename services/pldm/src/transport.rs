@@ -21,7 +21,9 @@
 //! transparently.
 
 use openprot_mctp_api::stack::{ReqEvent, StackListener};
-use openprot_mctp_api::{MctpClient, MctpListener, MctpReqChannel, MctpRespChannel, Stack};
+use openprot_mctp_api::{
+    MctpClient, MctpError, MctpListener, MctpReqChannel, MctpRespChannel, ResponseCode, Stack,
+};
 use pldm_common::util::mctp_transport::MCTP_PLDM_MSG_TYPE;
 
 use crate::error::{PldmMemError, PldmServiceError};
@@ -307,7 +309,12 @@ impl<C: MctpClient> MctpPldmTransport<C> {
     /// framing, same "return 0 for no response" rule), and then the wait
     /// resumes: the request stays outstanding until its response arrives.
     ///
-    /// `timeout_millis` bounds each wait (0 blocks indefinitely). `listener`
+    /// `timeout_millis` bounds the *whole* call, not each wait (0 blocks
+    /// indefinitely): serving a command does not restart it, so a peer that
+    /// keeps sending commands cannot hold the call open past the timeout.
+    /// `now_millis` is a monotonic clock in milliseconds, used to measure the
+    /// time left after each command. When the budget is spent the call fails
+    /// with a `TimedOut` MCTP error, as if nothing had arrived. `listener`
     /// may come from another transport, but its client must talk to the same
     /// MCTP server as this one.
     ///
@@ -324,6 +331,7 @@ impl<C: MctpClient> MctpPldmTransport<C> {
         timeout_millis: u32,
         listener: &StackListener<'_, Cl>,
         cmd_buf: &mut [u8],
+        mut now_millis: impl FnMut() -> u64,
         mut handler: F,
     ) -> Result<usize, PldmServiceError>
     where
@@ -351,7 +359,21 @@ impl<C: MctpClient> MctpPldmTransport<C> {
             .send(MCTP_PLDM_MSG_TYPE, req_payload)
             .map_err(PldmServiceError::Mctp)?;
 
+        let start = now_millis();
         loop {
+            // Spend what is left of the overall budget on this wait, so a
+            // served command does not restart it.
+            if timeout_millis != 0 {
+                let elapsed = now_millis().saturating_sub(start);
+                let remaining = u64::from(timeout_millis).saturating_sub(elapsed);
+                if remaining == 0 {
+                    return Err(PldmServiceError::Mctp(MctpError::from_code(
+                        ResponseCode::TimedOut,
+                    )));
+                }
+                // `remaining` is at most `timeout_millis`, so it fits.
+                req_channel.set_timeout(u32::try_from(remaining).unwrap_or(timeout_millis));
+            }
             // The request is already sent, so `buf` is free to receive into.
             let recv_buf = buf
                 .get_mut(1..)
@@ -360,7 +382,9 @@ impl<C: MctpClient> MctpPldmTransport<C> {
                 .recv_or_command(listener, recv_buf)
                 .map_err(PldmServiceError::Mctp)?
             {
-                ReqEvent::Response(meta, _) => return Ok(meta.payload_size),
+                // The length of what was received, not `meta.payload_size`: the
+                // latter is the on-wire length and can exceed what fit in `buf`.
+                ReqEvent::Response(_, response) => return Ok(response.len()),
                 ReqEvent::Command(meta, payload, resp_channel) => {
                     // Move the command out of `buf` (the response will land
                     // there) into `cmd_buf[1..]` and serve it as a normal
@@ -370,13 +394,7 @@ impl<C: MctpClient> MctpPldmTransport<C> {
                         .get_mut(1..1 + n)
                         .ok_or(PldmServiceError::PldmMem(PldmMemError::BufferTooSmall))?;
                     dst.copy_from_slice(payload);
-                    Self::answer_command(
-                        resp_channel,
-                        cmd_buf,
-                        meta.payload_size,
-                        meta.remote_eid,
-                        &mut handler,
-                    )?;
+                    Self::answer_command(resp_channel, cmd_buf, n, meta.remote_eid, &mut handler)?;
                 }
             }
         }

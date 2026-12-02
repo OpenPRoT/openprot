@@ -124,6 +124,8 @@ pub enum RunTerminusResult {
 /// the Update Agent over MCTP through `responder_transport` (inbound UA
 /// commands) and `requester_transport` (outbound FD-initiated requests).
 pub struct FirmwareDevice<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> {
+    /// Kept for its clock: bounds the wait for a response while commands are served.
+    ops: &'a O,
     cmd_interface: CmdInterface<'a, O>,
     responder_transport: MctpPldmTransport<Cr>,
     requester_transport: MctpPldmTransport<Cq>,
@@ -147,6 +149,7 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
         requester_transport: MctpPldmTransport<Cq>,
     ) -> Self {
         FirmwareDevice {
+            ops: fdops,
             cmd_interface: CmdInterface::new(
                 protocol_capabilities,
                 FirmwareDeviceContext::new(fdops),
@@ -170,6 +173,7 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
     /// checker see they are disjoint.
     #[allow(clippy::too_many_arguments)]
     fn run_once_inner(
+        ops: &O,
         cmd_interface: &mut CmdInterface<'_, O>,
         requester_transport: &MctpPldmTransport<Cq>,
         responder_transport: &MctpPldmTransport<Cr>,
@@ -204,6 +208,7 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
                 requester_timeout_millis,
                 listener,
                 buf,
+                || ops.now(),
                 |framed_buf, _req_total_len, source_eid| {
                     if source_eid != remote_eid {
                         return Ok(0);
@@ -356,6 +361,7 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
         while should_continue() {
             // Field-by-field, not `&mut self` — see `run_once_inner`'s doc.
             if let Err(e) = Self::run_once_inner(
+                self.ops,
                 &mut self.cmd_interface,
                 &self.requester_transport,
                 &self.responder_transport,
