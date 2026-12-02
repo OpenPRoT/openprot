@@ -14,8 +14,11 @@
         // immediately after, and its MPU region needs a 32KB-aligned start.
         flash_start_address: 0x00000500,
         flash_size_bytes: 64256,
-        ram_start_address: 0x00040500,
-        ram_size_bytes: 131072,
+        // Kernel RAM starts right after the app's flash and ends where the app's 64KB RAM
+        // (64KB-aligned for its MPU region) starts, which is the top of the cached SRAM
+        // window (0x000A0000): 0x00018000 - 0x00090000, then app RAM to 0x000A0000.
+        ram_start_address: 0x00018000,
+        ram_size_bytes: 491520,
     },
     apps: [
         {
