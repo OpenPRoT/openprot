@@ -182,6 +182,7 @@ impl<S: Sender, const N: usize, F: FnMut()> MctpClient for DirectClientWithPump<
 /// Milliseconds since the first call: a monotonic clock for the mock
 /// `FdOps::now`. A clock that stands still would disable the FD's T1 timeout
 /// and its retries.
+#[allow(dead_code)]
 pub fn now_millis() -> u64 {
     use std::sync::OnceLock;
     use std::time::Instant;

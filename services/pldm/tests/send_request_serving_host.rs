@@ -124,6 +124,7 @@ fn response_only_returns_without_calling_the_handler() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |_, _, _| {
                     calls.set(calls.get() + 1);
                     Ok(0)
@@ -178,6 +179,7 @@ fn a_command_while_waiting_is_answered_then_the_response_still_arrives() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |framed, total, source_eid| {
                     // Framed like `respond_once`: type byte, then the command.
                     assert_eq!(framed[0], PLDM);
@@ -238,6 +240,7 @@ fn a_command_the_handler_declines_gets_no_response() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |_, _, _| Ok(0),
             )
             .unwrap();
@@ -276,6 +279,7 @@ fn response_wins_over_a_waiting_command_which_stays_queued() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |_, _, _| {
                     calls.set(calls.get() + 1);
                     Ok(0)
@@ -325,6 +329,7 @@ fn a_handler_error_is_returned() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |_, _, _| {
                     Err(PldmServiceError::PldmMem(
                         openprot_pldm_service::error::PldmMemError::BufferTooSmall,
@@ -356,6 +361,7 @@ fn nothing_arriving_times_out() {
                 0,
                 &listener,
                 &mut cmd_buf,
+                || 0,
                 |_, _, _| Ok(0),
             )
             .unwrap_err();
@@ -363,5 +369,180 @@ fn nothing_arriving_times_out() {
             PldmServiceError::Mctp(e) => assert!(e.is_timeout()),
             other => panic!("expected a timeout, got {other:?}"),
         }
+    });
+}
+
+/// A response longer than `buf` is truncated by the MCTP client. The length
+/// returned must not claim more bytes than were copied into `buf[1..]`
+/// (PR #717 review: `send_request_serving` returned `meta.payload_size`, the
+/// on-wire length, instead of the length of the slice actually received).
+#[test]
+fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
+    world_with(|w| {
+        let pump = || {
+            deliver(w.fd_to_ua, w.ua);
+            ua_answers(
+                w.ua,
+                w.ua_listener,
+                w.ua_to_fd,
+                w.fd,
+                b"a-response-longer-than-the-buffer",
+            );
+        };
+        let requester = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, pump));
+        let responder = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, || {}));
+        let listener = responder.responder_listener(0).unwrap();
+
+        // 1 framing byte + 7 bytes of room for the response.
+        let mut buf = [0u8; 8];
+        let mut cmd_buf = [0u8; 64];
+        buf[1..5].copy_from_slice(b"ping");
+        match requester.send_request_serving(
+            UA_EID,
+            4,
+            &mut buf,
+            0,
+            &listener,
+            &mut cmd_buf,
+            || 0,
+            |_, _, _| Ok(0),
+        ) {
+            Ok(n) => assert!(
+                1 + n <= buf.len(),
+                "returned length {n} exceeds the {} bytes that fit in buf[1..]",
+                buf.len() - 1
+            ),
+            // Rejecting a truncated response outright is also acceptable.
+            Err(_) => {}
+        }
+    });
+}
+
+/// A command longer than `buf` is truncated when received. The handler must be
+/// told the length that was actually copied into `cmd_buf`, not the on-wire
+/// length, or it reads stale bytes as part of the command (PR #717 review,
+/// command branch of `send_request_serving`).
+#[test]
+fn an_oversized_command_is_not_handed_to_the_handler_with_its_full_length() {
+    world_with(|w| {
+        let step = Cell::new(0u32);
+        let pump = || {
+            match step.get() {
+                0 => {
+                    deliver(w.fd_to_ua, w.ua);
+                    ua_sends_command(w.ua, w.ua_to_fd, w.fd, b"a-command-longer-than-the-buffer");
+                }
+                _ => ua_answers(w.ua, w.ua_listener, w.ua_to_fd, w.fd, b"ok"),
+            }
+            step.set(step.get() + 1);
+        };
+        let requester = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, pump));
+        let responder = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, || {}));
+        let listener = responder.responder_listener(0).unwrap();
+
+        // `buf[1..]` has room for 7 bytes; `cmd_buf` is large enough for the
+        // whole command, so only the receive truncates it.
+        let mut buf = [0u8; 8];
+        let mut cmd_buf = [0xAAu8; 64];
+        buf[1..5].copy_from_slice(b"ping");
+        let reported = Cell::new(None::<usize>);
+        let _ = requester.send_request_serving(
+            UA_EID,
+            4,
+            &mut buf,
+            0,
+            &listener,
+            &mut cmd_buf,
+            || 0,
+            |_, total, _| {
+                reported.set(Some(total));
+                Ok(0)
+            },
+        );
+        let total = reported.get().expect("the handler should have been called");
+        assert!(
+            total <= 8,
+            "handler was told the command is {total} bytes, but only 7 were received"
+        );
+    });
+}
+
+/// A peer that keeps sending commands but never answers must not hold the call
+/// open past `timeout_millis`: serving a command does not restart the wait
+/// (PR #717 review). The fake clock advances 20 ms per wait.
+#[test]
+fn a_chatty_peer_cannot_hold_the_wait_open_past_the_timeout() {
+    world_with(|w| {
+        let clock = Cell::new(0u64);
+        let pump = || {
+            deliver(w.fd_to_ua, w.ua);
+            ua_sends_command(w.ua, w.ua_to_fd, w.fd, b"get-tid");
+            clock.set(clock.get() + 20);
+            assert!(clock.get() < 1000, "the wait never ended");
+        };
+        let requester = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, pump));
+        let responder = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, || {}));
+        let listener = responder.responder_listener(0).unwrap();
+
+        let mut buf = [0u8; 64];
+        let mut cmd_buf = [0u8; 64];
+        buf[1..5].copy_from_slice(b"ping");
+        let err = requester
+            .send_request_serving(
+                UA_EID,
+                4,
+                &mut buf,
+                50,
+                &listener,
+                &mut cmd_buf,
+                || clock.get(),
+                |_, _, _| Ok(0),
+            )
+            .unwrap_err();
+        match err {
+            PldmServiceError::Mctp(e) => assert!(e.is_timeout()),
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+    });
+}
+
+/// The overall budget does not get in the way of a response that arrives in
+/// time after a command has been served.
+#[test]
+fn a_response_within_the_budget_still_completes_after_a_command() {
+    world_with(|w| {
+        let clock = Cell::new(0u64);
+        let step = Cell::new(0u32);
+        let pump = || {
+            match step.get() {
+                0 => {
+                    deliver(w.fd_to_ua, w.ua);
+                    ua_sends_command(w.ua, w.ua_to_fd, w.fd, b"get-tid");
+                }
+                _ => ua_answers(w.ua, w.ua_listener, w.ua_to_fd, w.fd, b"the-response"),
+            }
+            step.set(step.get() + 1);
+            clock.set(clock.get() + 20);
+        };
+        let requester = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, pump));
+        let responder = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, || {}));
+        let listener = responder.responder_listener(0).unwrap();
+
+        let mut buf = [0u8; 64];
+        let mut cmd_buf = [0u8; 64];
+        buf[1..5].copy_from_slice(b"ping");
+        let n = requester
+            .send_request_serving(
+                UA_EID,
+                4,
+                &mut buf,
+                1000,
+                &listener,
+                &mut cmd_buf,
+                || clock.get(),
+                |_, _, _| Ok(0),
+            )
+            .unwrap();
+        assert_eq!(&buf[1..1 + n], b"the-response");
     });
 }
