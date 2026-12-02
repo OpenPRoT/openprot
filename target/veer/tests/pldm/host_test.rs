@@ -66,6 +66,9 @@ const MAX_REPLY_PACKET: usize = 254;
 /// Logged by the control responder once its listener is armed.
 const CONTROL_READY: &str = "mctp control: responder ready";
 
+/// Logged by the firmware device when its service stops on an error.
+const SERVICE_STOPPED: &str = "pldm fd: service stopped";
+
 const TIMEOUT_SECS: u64 = 300;
 
 /// Time to let the target drain one write before the next. The tests that
@@ -93,6 +96,7 @@ const TRANSFER_COMPLETE: u8 = 0x16;
 const VERIFY_COMPLETE: u8 = 0x17;
 const APPLY_COMPLETE: u8 = 0x18;
 const ACTIVATE_FIRMWARE: u8 = 0x1a;
+const GET_STATUS: u8 = 0x1b;
 
 /// The completion code of a command that succeeded.
 const SUCCESS: u8 = 0;
@@ -185,6 +189,24 @@ fn step_for(hw: &mut impl McuHwModel, log: &mut String, gap: Duration) {
         }
         (start.elapsed() >= gap && m.cycle_count() - c0 >= MIN_GAP_CYCLES)
             || m.mci_fw_fatal_error().is_some()
+    });
+
+    assert_eq!(hw.mci_fw_fatal_error(), None, "firmware hit a fatal error");
+}
+
+/// The cycles of the model in one second of the target's clock: the emulator
+/// build's `SYSTEM_CLOCK_HZ` is 1 MHz (`target/veer/config.rs`).
+const CYCLES_PER_SEC: u64 = 1_000_000;
+
+/// Step the model until its cycle count reaches `cycle`.
+fn step_to_cycle(hw: &mut impl McuHwModel, log: &mut String, cycle: u64) {
+    hw.step_until(|m| {
+        let out = m.output().take(usize::MAX);
+        if !out.is_empty() {
+            print!("{out}");
+            log.push_str(&out);
+        }
+        m.cycle_count() >= cycle || m.mci_fw_fatal_error().is_some()
     });
 
     assert_eq!(hw.mci_fw_fatal_error(), None, "firmware hit a fatal error");
@@ -507,6 +529,13 @@ impl<M: McuHwModel> UpdateAgent<M> {
     /// `UpdateComponent` for `component`, then the requests that the device
     /// sends until it has transferred, verified and applied the component.
     fn update_component(&mut self, component: &Component) {
+        self.start_update_component(component);
+        self.transfer_component(component);
+    }
+
+    /// Send `UpdateComponent` for `component` and check that the device will
+    /// update it. The device then starts to request the component's data.
+    fn start_update_component(&mut self, component: &Component) {
         let mut payload = component.classification.to_le_bytes().to_vec();
         payload.extend_from_slice(&component.identifier.to_le_bytes());
         payload.push(0);
@@ -526,7 +555,11 @@ impl<M: McuHwModel> UpdateAgent<M> {
             "the device will update {}",
             component.name
         );
+    }
 
+    /// Answer the device's requests until the transfer, the verify and the
+    /// apply of `component` are done.
+    fn transfer_component(&mut self, component: &Component) {
         let mut sent = 0usize;
         let mut transferred = false;
         let mut verified = false;
@@ -587,8 +620,9 @@ impl<M: McuHwModel> UpdateAgent<M> {
     }
 }
 
-#[test]
-fn pldm_firmware_update_host_test() {
+/// Boot the model and return the update agent, with the firmware device ready
+/// for its first command, and the components of the update.
+fn boot_update_agent() -> (UpdateAgent<impl McuHwModel>, [Component; 2]) {
     // A free port for the model's I3C socket.
     let i3c_port = TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
@@ -634,7 +668,7 @@ fn pldm_firmware_update_host_test() {
     wait_for_log(&mut hw, &mut log, READY);
     wait_for_log(&mut hw, &mut log, CONTROL_READY);
 
-    let mut agent = UpdateAgent {
+    let agent = UpdateAgent {
         hw,
         stream,
         log,
@@ -642,6 +676,13 @@ fn pldm_firmware_update_host_test() {
         tag: 0,
         instance: 0,
     };
+
+    (agent, components)
+}
+
+#[test]
+fn pldm_firmware_update_host_test() {
+    let (mut agent, components) = boot_update_agent();
 
     agent.query_device_identifiers();
     agent.get_firmware_parameters();
@@ -664,4 +705,52 @@ fn pldm_firmware_update_host_test() {
         .expect("the updated image did not exit with PASS");
     println!("pldm host: the updated image ran");
     drop(agent.stream);
+}
+
+/// The device must give up on a request the update agent never answers, even
+/// when the agent keeps sending it commands. The device answers each command,
+/// and answering one must not restart the wait: the request's timeout is
+/// 30 s of the target's clock (`REQUEST_TIMEOUT_MS` in `fd.rs`).
+///
+/// The agent asks `GetStatus` at 8, 16 and 24 s and never answers the
+/// device's `RequestFirmwareData`. If each command restarted the wait, the
+/// device would first give up at 54 s. Within the budget it gives up at 30 s,
+/// so at 36 s its log shows that the service stopped.
+#[test]
+fn pldm_fd_gives_up_on_a_request_that_a_chatty_agent_never_answers() {
+    let (mut agent, components) = boot_update_agent();
+
+    agent.query_device_identifiers();
+    agent.get_firmware_parameters();
+    agent.request_update(components.len() as u16);
+    agent.pass_component(&components[0], TRANSFER_START);
+    agent.pass_component(&components[1], TRANSFER_END);
+    agent.start_update_component(&components[0]);
+
+    // The device asks for the first part of the manifest. The agent does not
+    // answer, and the device's wait starts now.
+    let request = agent.device_request();
+    assert_eq!(request.command, REQUEST_FIRMWARE_DATA, "the first request");
+    let start = agent.hw.cycle_count();
+
+    for second in [8, 16, 24] {
+        step_to_cycle(
+            &mut agent.hw,
+            &mut agent.log,
+            start + second * CYCLES_PER_SEC,
+        );
+        // The device answers a command while it waits.
+        let response = agent.request(GET_STATUS, &[]);
+        assert_eq!(response[0], SUCCESS, "GetStatus at {second} s");
+        assert!(
+            !agent.log.contains(SERVICE_STOPPED),
+            "the device gave up before its timeout, at {second} s"
+        );
+    }
+
+    step_to_cycle(&mut agent.hw, &mut agent.log, start + 36 * CYCLES_PER_SEC);
+    assert!(
+        agent.log.contains(SERVICE_STOPPED),
+        "the device kept waiting for an answer past its 30 s timeout"
+    );
 }
