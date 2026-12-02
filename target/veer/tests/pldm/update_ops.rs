@@ -46,6 +46,15 @@ use pldm_common::protocol::firmware_update::{
     FwUpdateCompletionCode, PldmFdTime, PldmFirmwareString, PldmFirmwareVersion,
 };
 use pldm_common::util::fw_component::FirmwareComponent;
+use pldm_common::message::firmware_update::activate_pending_component_image::{
+    PendingComponent, PendingComponentResult,
+};
+use pldm_common::message::firmware_update::request_cancel::{
+    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
+};
+use pldm_common::message::firmware_update::update_security_revision::{
+    SecurityRevisionComponent, SecurityRevisionResult,
+};
 use pldm_interface::firmware_device::fd_ops::{ComponentOperation, FdOps, FdOpsError};
 use pldm_update_ids::{
     ACTIVE_COMPARISON_STAMP, ACTIVE_VERSION, DEVICE_UUID, MANIFEST_CLASSIFICATION,
@@ -541,5 +550,36 @@ impl FdOps for UpdateOps<'_> {
 
     fn now(&self) -> PldmFdTime {
         now_ms()
+    }
+
+    fn handle_pending_component(
+        &self,
+        _component: &PendingComponent,
+        _fw_params: &FirmwareParameters,
+    ) -> Result<PendingComponentResult, FdOpsError> {
+        Ok(PendingComponentResult::NotPermitted)
+    }
+
+    fn get_non_functional_component_info(
+        &self,
+    ) -> Result<
+        (
+            NonFunctioningComponentIndication,
+            NonFunctioningComponentBitmap,
+        ),
+        FdOpsError,
+    > {
+        Ok((
+            NonFunctioningComponentIndication::ComponentsFunctioning,
+            NonFunctioningComponentBitmap::new(0),
+        ))
+    }
+
+    fn update_security_revision(
+        &self,
+        _component: &SecurityRevisionComponent,
+        _fw_params: &FirmwareParameters,
+    ) -> Result<SecurityRevisionResult, FdOpsError> {
+        Ok(SecurityRevisionResult::NotPermitted)
     }
 }
