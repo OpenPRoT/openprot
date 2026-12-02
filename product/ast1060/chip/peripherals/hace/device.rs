@@ -9,7 +9,7 @@
 use super::constants::DEFAULT_POLL_BUDGET;
 use super::context::{acquire_crypto_ctx, acquire_shared_ctx, CryptoContext, HashContext};
 use crate::scu::{ClockRegisterHalf, Scu, ScuRegisterHalf};
-use crate::tokens::Hace as HaceToken;
+use crate::tokens::HaceToken;
 use core::marker::PhantomData;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

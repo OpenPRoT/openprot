@@ -39,25 +39,25 @@ struct Spim4Config;
 impl test_common::TestConfig for Spim1Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim0;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim0;
-    type Token = tokens::Spipf;
+    type Token = tokens::SpipfToken;
 }
 
 impl test_common::TestConfig for Spim2Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim1;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim1;
-    type Token = tokens::Spipf1;
+    type Token = tokens::Spipf1Token;
 }
 
 impl test_common::TestConfig for Spim3Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim2;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
-    type Token = tokens::Spipf2;
+    type Token = tokens::Spipf2Token;
 }
 
 impl test_common::TestConfig for Spim4Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim3;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim3;
-    type Token = tokens::Spipf3;
+    type Token = tokens::Spipf3Token;
 }
 
 #[repr(align(16))]

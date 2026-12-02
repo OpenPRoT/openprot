@@ -41,33 +41,33 @@ where
 /// buffer tokens of all 14 buses out of a [`Peripherals`](crate::Peripherals).
 pub struct I2cBuses {
     #[doc(hidden)]
-    pub b0: Option<(tokens::I2c, tokens::I2cbuff)>,
+    pub b0: Option<(tokens::I2cToken, tokens::I2cbuffToken)>,
     #[doc(hidden)]
-    pub b1: Option<(tokens::I2c1, tokens::I2cbuff1)>,
+    pub b1: Option<(tokens::I2c1Token, tokens::I2cbuff1Token)>,
     #[doc(hidden)]
-    pub b2: Option<(tokens::I2c2, tokens::I2cbuff2)>,
+    pub b2: Option<(tokens::I2c2Token, tokens::I2cbuff2Token)>,
     #[doc(hidden)]
-    pub b3: Option<(tokens::I2c3, tokens::I2cbuff3)>,
+    pub b3: Option<(tokens::I2c3Token, tokens::I2cbuff3Token)>,
     #[doc(hidden)]
-    pub b4: Option<(tokens::I2c4, tokens::I2cbuff4)>,
+    pub b4: Option<(tokens::I2c4Token, tokens::I2cbuff4Token)>,
     #[doc(hidden)]
-    pub b5: Option<(tokens::I2c5, tokens::I2cbuff5)>,
+    pub b5: Option<(tokens::I2c5Token, tokens::I2cbuff5Token)>,
     #[doc(hidden)]
-    pub b6: Option<(tokens::I2c6, tokens::I2cbuff6)>,
+    pub b6: Option<(tokens::I2c6Token, tokens::I2cbuff6Token)>,
     #[doc(hidden)]
-    pub b7: Option<(tokens::I2c7, tokens::I2cbuff7)>,
+    pub b7: Option<(tokens::I2c7Token, tokens::I2cbuff7Token)>,
     #[doc(hidden)]
-    pub b8: Option<(tokens::I2c8, tokens::I2cbuff8)>,
+    pub b8: Option<(tokens::I2c8Token, tokens::I2cbuff8Token)>,
     #[doc(hidden)]
-    pub b9: Option<(tokens::I2c9, tokens::I2cbuff9)>,
+    pub b9: Option<(tokens::I2c9Token, tokens::I2cbuff9Token)>,
     #[doc(hidden)]
-    pub b10: Option<(tokens::I2c10, tokens::I2cbuff10)>,
+    pub b10: Option<(tokens::I2c10Token, tokens::I2cbuff10Token)>,
     #[doc(hidden)]
-    pub b11: Option<(tokens::I2c11, tokens::I2cbuff11)>,
+    pub b11: Option<(tokens::I2c11Token, tokens::I2cbuff11Token)>,
     #[doc(hidden)]
-    pub b12: Option<(tokens::I2c12, tokens::I2cbuff12)>,
+    pub b12: Option<(tokens::I2c12Token, tokens::I2cbuff12Token)>,
     #[doc(hidden)]
-    pub b13: Option<(tokens::I2c13, tokens::I2cbuff13)>,
+    pub b13: Option<(tokens::I2c13Token, tokens::I2cbuff13Token)>,
 }
 
 impl I2cBuses {

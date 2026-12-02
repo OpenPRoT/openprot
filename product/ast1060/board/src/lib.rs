@@ -14,7 +14,7 @@
 use ast1060_peripherals::i2c::{init_i2c_global, I2cBuses};
 use ast1060_peripherals::scu::{ClockRegisterHalf, ScuRegisterHalf};
 use ast1060_peripherals::scu::{PinctrlPin, Scu};
-use ast1060_peripherals::tokens::I2cglobal;
+use ast1060_peripherals::tokens::I2cglobalToken;
 
 pub mod spi_monitor;
 pub mod spim_wiring;
@@ -108,7 +108,7 @@ impl Ast10x0Board {
     /// # Errors
     /// Returns the first per-controller init failure, or `Invalid` if a wired bus was
     /// already brought up or does not exist.
-    pub fn init_i2c(&self, global: I2cglobal, buses: &mut I2cBuses) -> Result<(), I2cError> {
+    pub fn init_i2c(&self, global: I2cglobalToken, buses: &mut I2cBuses) -> Result<(), I2cError> {
         init_i2c_global(global);
 
         // Eagerly bring up every wired controller.
