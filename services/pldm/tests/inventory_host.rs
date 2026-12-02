@@ -13,6 +13,9 @@ use openprot_mctp_server::Server;
 use openprot_pldm_service::firmware_device::FirmwareDevice;
 use openprot_pldm_service::MctpPldmTransport;
 use pldm_common::codec::PldmCodec;
+use pldm_common::message::firmware_update::activate_pending_component_image::{
+    PendingComponent, PendingComponentResult,
+};
 use pldm_common::message::firmware_update::apply_complete::ApplyResult;
 use pldm_common::message::firmware_update::get_fw_params::{
     FirmwareParameters, GetFirmwareParametersRequest, GetFirmwareParametersResponse,
@@ -21,7 +24,13 @@ use pldm_common::message::firmware_update::get_status::ProgressPercent;
 use pldm_common::message::firmware_update::query_devid::{
     QueryDeviceIdentifiersRequest, QueryDeviceIdentifiersResponse,
 };
+use pldm_common::message::firmware_update::request_cancel::{
+    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
+};
 use pldm_common::message::firmware_update::transfer_complete::TransferResult;
+use pldm_common::message::firmware_update::update_security_revision::{
+    SecurityRevisionComponent, SecurityRevisionResult,
+};
 use pldm_common::message::firmware_update::verify_complete::VerifyResult;
 use pldm_common::protocol::base::{PldmBaseCompletionCode, PldmMsgType};
 use pldm_common::protocol::firmware_update::{
@@ -30,15 +39,6 @@ use pldm_common::protocol::firmware_update::{
     PldmFirmwareString, PldmFirmwareVersion,
 };
 use pldm_common::util::fw_component::FirmwareComponent;
-use pldm_common::message::firmware_update::activate_pending_component_image::{
-    PendingComponent, PendingComponentResult,
-};
-use pldm_common::message::firmware_update::request_cancel::{
-    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
-};
-use pldm_common::message::firmware_update::update_security_revision::{
-    SecurityRevisionComponent, SecurityRevisionResult,
-};
 use pldm_interface::firmware_device::fd_ops::{ComponentOperation, FdOps, FdOpsError};
 
 mod common;

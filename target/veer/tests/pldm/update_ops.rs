@@ -33,11 +33,20 @@ use caliptra_auth_man_types::{
 };
 use openprot_hal_blocking::digest::owned::{DigestInit, DigestOp};
 use openprot_hal_blocking::digest::Sha2_384;
+use pldm_common::message::firmware_update::activate_pending_component_image::{
+    PendingComponent, PendingComponentResult,
+};
 use pldm_common::message::firmware_update::apply_complete::ApplyResult;
 use pldm_common::message::firmware_update::get_fw_params::FirmwareParameters;
 use pldm_common::message::firmware_update::get_status::ProgressPercent;
+use pldm_common::message::firmware_update::request_cancel::{
+    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
+};
 use pldm_common::message::firmware_update::request_fw_data::MAX_TRANSFER_SIZE;
 use pldm_common::message::firmware_update::transfer_complete::TransferResult;
+use pldm_common::message::firmware_update::update_security_revision::{
+    SecurityRevisionComponent, SecurityRevisionResult,
+};
 use pldm_common::message::firmware_update::verify_complete::VerifyResult;
 use pldm_common::protocol::base::PldmBaseCompletionCode;
 use pldm_common::protocol::firmware_update::{
@@ -46,15 +55,6 @@ use pldm_common::protocol::firmware_update::{
     FwUpdateCompletionCode, PldmFdTime, PldmFirmwareString, PldmFirmwareVersion,
 };
 use pldm_common::util::fw_component::FirmwareComponent;
-use pldm_common::message::firmware_update::activate_pending_component_image::{
-    PendingComponent, PendingComponentResult,
-};
-use pldm_common::message::firmware_update::request_cancel::{
-    NonFunctioningComponentBitmap, NonFunctioningComponentIndication,
-};
-use pldm_common::message::firmware_update::update_security_revision::{
-    SecurityRevisionComponent, SecurityRevisionResult,
-};
 use pldm_interface::firmware_device::fd_ops::{ComponentOperation, FdOps, FdOpsError};
 use pldm_update_ids::{
     ACTIVE_COMPARISON_STAMP, ACTIVE_VERSION, DEVICE_UUID, MANIFEST_CLASSIFICATION,
