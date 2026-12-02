@@ -10,21 +10,25 @@
 //!
 //! ```text
 //! HW_STATUS (HwStatus)
-//!          +----------------------+
-//! byte 0   | hw_status            |  HwStatusBits: bit 0 TEMPERATURE_CRITICAL,
-//!          |                      |  bit 1 SOFT_ERROR, bit 2 FATAL_ERROR,
-//!          |                      |  bits 3 to 7 reserved
-//!          +----------------------+
-//! byte 1   | vendor_hw_status     |  vendor HW status, vendor-defined bits
-//!          +----------------------+
-//! byte 2   | composite_temp       |  CompositeTemperature
-//!          +----------------------+
-//! byte 3   | vendor_status_len    |  HwVendorStatusLen
-//!          +----------------------+
-//! byte 4   | (not in HwStatus)    |  vendor-specific hardware status:
-//! onward   |                      |  vendor_status_len bytes, at most
-//!          |                      |  HwVendorStatusLen::MAX
-//!          +----------------------+
+//!          +-------------------------------------+
+//! byte 0   | hw_status                           |  HwStatusBits: bit 0
+//!          |                                     |  TEMPERATURE_CRITICAL,
+//!          |                                     |  bit 1 SOFT_ERROR,
+//!          |                                     |  bit 2 FATAL_ERROR,
+//!          |                                     |  bits 3 to 7 reserved
+//!          +-------------------------------------+
+//! byte 1   | vendor_hw_status                    |  vendor HW status,
+//!          |                                     |  vendor-defined bits
+//!          +-------------------------------------+
+//! byte 2   | composite_temp                      |  CompositeTemperature
+//!          +-------------------------------------+
+//! byte 3   | vendor_specific_hardware_status_len |  VendorSpecificHardwareStatusLen
+//!          +-------------------------------------+
+//! byte 4   | (not in HwStatus)                   |  vendor-specific hardware
+//! onward   |                                     |  status, as many bytes as
+//!          |                                     |  byte 3 gives, at most
+//!          |                                     |  VendorSpecificHardwareStatusLen::MAX
+//!          +-------------------------------------+
 //! ```
 
 use core::mem::offset_of;
@@ -156,15 +160,15 @@ const _: () = {
 /// [`HwStatus`], bounded to the bytes the command table leaves after the
 /// fixed fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HwVendorStatusLen(u8);
+pub struct VendorSpecificHardwareStatusLen(u8);
 
-impl HwVendorStatusLen {
+impl VendorSpecificHardwareStatusLen {
     /// Longest vendor-specific hardware status: the largest minus the
     /// smallest `HW_STATUS` length in the command table. The smallest length
     /// equals [`HwStatus::SIZE`].
     pub const MAX: u8 = match RecoveryCommand::HwStatus.length() {
         Length::Range { min, max } if max - min <= u8::MAX as usize => (max - min) as u8,
-        _ => panic!("HW_STATUS needs a vendor length range that fits a u8"),
+        _ => panic!("HW_STATUS needs a vendor-specific hardware status length that fits a u8"),
     };
 
     /// No vendor-specific hardware status follows the fixed fields.
@@ -185,13 +189,16 @@ impl HwVendorStatusLen {
     }
 }
 
-// The asserts catch a `>=` in `HwVendorStatusLen::new`, which would refuse
-// `HwVendorStatusLen::MAX`, and a missing bound, which would accept
-// `HwVendorStatusLen::MAX + 1`.
-const _: () = assert!(HwVendorStatusLen::new(HwVendorStatusLen::MAX + 1).is_none());
+// The asserts catch a `>=` in `VendorSpecificHardwareStatusLen::new`, which
+// would refuse `VendorSpecificHardwareStatusLen::MAX`, and a missing bound,
+// which would accept `VendorSpecificHardwareStatusLen::MAX + 1`.
+const _: () = assert!(VendorSpecificHardwareStatusLen::new(
+    VendorSpecificHardwareStatusLen::MAX + 1
+)
+.is_none());
 const _: () = assert!(matches!(
-    HwVendorStatusLen::new(HwVendorStatusLen::MAX),
-    Some(len) if len.get() == HwVendorStatusLen::MAX
+    VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX),
+    Some(len) if len.get() == VendorSpecificHardwareStatusLen::MAX
 ));
 
 // ============================================================================
@@ -206,7 +213,7 @@ pub struct HwStatus {
     hw_status: u8,
     vendor_hw_status: u8,
     composite_temp: u8,
-    vendor_status_len: u8,
+    vendor_specific_hardware_status_len: u8,
 }
 
 impl Default for HwStatus {
@@ -218,7 +225,7 @@ impl Default for HwStatus {
             hw_status: HwStatusBits::empty().bits(),
             vendor_hw_status: 0,
             composite_temp: CompositeTemperature::Unavailable.to_byte(),
-            vendor_status_len: HwVendorStatusLen::NONE.get(),
+            vendor_specific_hardware_status_len: VendorSpecificHardwareStatusLen::NONE.get(),
         }
     }
 }
@@ -226,7 +233,8 @@ impl Default for HwStatus {
 /// Field reads that the device and the Recovery Agent both use.
 impl HwStatus {
     /// Encoded size in bytes. The vendor-specific hardware status follows,
-    /// with the length the vendor status length byte gives.
+    /// with the length the vendor-specific hardware status length byte
+    /// gives.
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// The bits of the status byte. `status` also returns the bits above
@@ -249,9 +257,12 @@ impl HwStatus {
 
     /// How many bytes of vendor-specific hardware status follow the fixed
     /// fields, or `Err` with the length byte when the length byte is above
-    /// [`HwVendorStatusLen::MAX`].
-    pub fn vendor_status_len(&self) -> Result<HwVendorStatusLen, u8> {
-        HwVendorStatusLen::new(self.vendor_status_len).ok_or(self.vendor_status_len)
+    /// [`VendorSpecificHardwareStatusLen::MAX`].
+    pub fn vendor_specific_hardware_status_len(
+        &self,
+    ) -> Result<VendorSpecificHardwareStatusLen, u8> {
+        VendorSpecificHardwareStatusLen::new(self.vendor_specific_hardware_status_len)
+            .ok_or(self.vendor_specific_hardware_status_len)
     }
 }
 
@@ -275,18 +286,21 @@ impl HwStatus {
         self.composite_temp = temperature.to_byte();
     }
 
-    /// Reports `len` in the vendor status length byte. `HwStatus` holds only
-    /// the fixed fields, so the device sends exactly `len` bytes of
-    /// vendor-specific hardware status after them.
-    pub fn set_vendor_status_len(&mut self, len: HwVendorStatusLen) {
-        self.vendor_status_len = len.get();
+    /// Reports `len` in the vendor-specific hardware status length byte.
+    /// `HwStatus` holds only the fixed fields, so the device sends exactly
+    /// `len` bytes of vendor-specific hardware status after them.
+    pub fn set_vendor_specific_hardware_status_len(
+        &mut self,
+        len: VendorSpecificHardwareStatusLen,
+    ) {
+        self.vendor_specific_hardware_status_len = len.get();
     }
 }
 
 // `HwStatus` has the smallest length the command table gives `HW_STATUS`,
-// because the vendor-specific hardware status follows the vendor status
-// length byte. The command table makes the register read-only to the
-// Recovery Agent, so `HwStatus` has no `apply_agent_write`.
+// because the vendor-specific hardware status follows the length byte. The
+// command table makes the register read-only to the Recovery Agent, so
+// `HwStatus` has no `apply_agent_write`.
 const _: () = assert!(struct_matches_command_table::<HwStatus>(
     RecoveryCommand::HwStatus
 ));
@@ -299,7 +313,7 @@ const _: () = assert!(matches!(
 const _: () = {
     assert!(offset_of!(HwStatus, vendor_hw_status) == 1);
     assert!(offset_of!(HwStatus, composite_temp) == 2);
-    assert!(offset_of!(HwStatus, vendor_status_len) == 3);
+    assert!(offset_of!(HwStatus, vendor_specific_hardware_status_len) == 3);
 };
 
 #[cfg(test)]
@@ -319,7 +333,10 @@ mod tests {
             status.composite_temperature(),
             Ok(CompositeTemperature::Unavailable)
         );
-        assert_eq!(status.vendor_status_len(), Ok(HwVendorStatusLen::NONE));
+        assert_eq!(
+            status.vendor_specific_hardware_status_len(),
+            Ok(VendorSpecificHardwareStatusLen::NONE)
+        );
     }
 
     #[test]
@@ -337,17 +354,18 @@ mod tests {
     }
 
     #[test]
-    fn a_vendor_status_len_above_max_reads_as_err_with_the_byte() {
-        let byte = HwVendorStatusLen::MAX + 1;
+    fn a_vendor_specific_hardware_status_len_above_max_reads_as_err_with_the_byte() {
+        let byte = VendorSpecificHardwareStatusLen::MAX + 1;
         let mut bytes = [0u8; HwStatus::SIZE];
-        bytes[offset_of!(HwStatus, vendor_status_len)] = byte;
+        bytes[offset_of!(HwStatus, vendor_specific_hardware_status_len)] = byte;
         let status = HwStatus::read_from_bytes(&bytes).unwrap();
-        assert_eq!(status.vendor_status_len(), Err(byte));
+        assert_eq!(status.vendor_specific_hardware_status_len(), Err(byte));
     }
 
     #[test]
     fn each_hw_status_setter_writes_only_its_byte() {
-        let len = HwVendorStatusLen::new(HwVendorStatusLen::MAX).unwrap();
+        let len =
+            VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX).unwrap();
         let bits = HwStatusBits::all();
         // A setter case: the offset of a byte in `HwStatus`, the value the
         // setter writes into that byte, and the setter.
@@ -369,10 +387,13 @@ mod tests {
                 |s| s.set_composite_temperature(CompositeTemperature::SensorFailure),
             ),
             (
-                offset_of!(HwStatus, vendor_status_len),
-                HwVendorStatusLen::MAX,
+                offset_of!(HwStatus, vendor_specific_hardware_status_len),
+                VendorSpecificHardwareStatusLen::MAX,
                 |s| {
-                    s.set_vendor_status_len(HwVendorStatusLen::new(HwVendorStatusLen::MAX).unwrap())
+                    s.set_vendor_specific_hardware_status_len(
+                        VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX)
+                            .unwrap(),
+                    )
                 },
             ),
         ];
@@ -389,14 +410,14 @@ mod tests {
         status.set_status(bits);
         status.set_vendor_hw_status(VENDOR_HW_STATUS);
         status.set_composite_temperature(CompositeTemperature::SensorFailure);
-        status.set_vendor_status_len(len);
+        status.set_vendor_specific_hardware_status_len(len);
         assert_eq!(status.status(), bits);
         assert_eq!(status.vendor_hw_status(), VENDOR_HW_STATUS);
         assert_eq!(
             status.composite_temperature(),
             Ok(CompositeTemperature::SensorFailure)
         );
-        assert_eq!(status.vendor_status_len(), Ok(len));
+        assert_eq!(status.vendor_specific_hardware_status_len(), Ok(len));
     }
 
     #[test]
