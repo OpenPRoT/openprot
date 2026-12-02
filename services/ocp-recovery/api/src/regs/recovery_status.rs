@@ -52,6 +52,20 @@ pub enum RecoveryState {
     InvalidComponentAddressSpace = 0xf,
 }
 
+/// State bits of a [`RecoveryStatus`] that the spec does not define, a value
+/// between [`RecoveryState::Successful`] and [`RecoveryState::Failed`].
+/// Only [`RecoveryStatus::state`] builds an `UndefinedRecoveryState`, from
+/// the status byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UndefinedRecoveryState(u8);
+
+impl UndefinedRecoveryState {
+    /// The state bits, bits 0 to 3 of the status byte.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 /// Which image a [`RecoveryStatus`] refers to, bounded to the upper half of
 /// the status byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +126,15 @@ impl RecoveryStatus {
 
     const STATE_MASK: u8 = (1 << Self::INDEX_SHIFT) - 1;
 
-    /// The reported state, or `Err` with the state bits when the state bits
-    /// hold a value between [`RecoveryState::Successful`] and
-    /// [`RecoveryState::Failed`], which the spec does not define.
-    pub fn state(&self) -> Result<RecoveryState, u8> {
+    /// The reported state.
+    ///
+    /// # Errors
+    ///
+    /// `state` returns [`UndefinedRecoveryState`] when the state bits hold a
+    /// value the spec does not define.
+    pub fn state(&self) -> Result<RecoveryState, UndefinedRecoveryState> {
         let bits = self.status & Self::STATE_MASK;
-        decode_byte(bits).ok_or(bits)
+        decode_byte(bits).ok_or(UndefinedRecoveryState(bits))
     }
 
     /// Which image the reported state refers to.
@@ -206,7 +223,7 @@ mod tests {
             let mut bytes = [0; RecoveryStatus::SIZE];
             bytes[offset_of!(RecoveryStatus, status)] = status_byte;
             let status = RecoveryStatus::read_from_bytes(&bytes).unwrap();
-            assert_eq!(status.state(), Err(state));
+            assert_eq!(status.state(), Err(UndefinedRecoveryState(state)));
             assert_eq!(status.image(), image);
         }
     }
