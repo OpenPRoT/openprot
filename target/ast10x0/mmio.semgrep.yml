@@ -1,9 +1,12 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 #
-# Raw MMIO may appear only in a peripheral's `registers.rs`, or in
-# `peripherals/tokens.rs` where the ownership tokens create PAC peripherals.
-# Policy and rationale: MMIO.md (next to this file).
+# Raw MMIO and raw-pointer dereferences may appear only in a peripheral's `registers.rs`
+# (legacy peripherals that still have one), or in `peripherals/tokens.rs` where the ownership
+# tokens create PAC peripherals. A token-owned driver has no `registers.rs`: it reaches its
+# registers through the PAC peripheral's safe `Deref`. The few sanctioned raw dereferences
+# outside the boundary carry `// nosemgrep: <rule id>` and a `// SAFETY:` comment, so each
+# one is visible in review. Policy and rationale: MMIO.md (next to this file).
 #
 # Legacy violations exist in the tree, so a plain scan reports them. Gate on
 # what a change introduces by comparing against the base commit. Run from the
@@ -22,11 +25,12 @@ rules:
     languages: [generic]
     severity: ERROR
     message: >-
-      Raw MMIO outside a peripheral's `registers.rs`. `Pac::ptr()`, `Pac::PTR`,
-      `Pac::steal()`, `read_volatile`/`write_volatile`, hard-coded address
-      casts (`0x... as *const T`), and `pub unsafe fn new*()` constructors
-      belong behind the safe typed API of `registers.rs`, and drivers should take
-      ownership of the peripheral instead. See target/ast10x0/MMIO.md.
+      Raw MMIO outside the boundary. `Pac::ptr()`, `Pac::PTR`, `Pac::steal()`,
+      `read_volatile`/`write_volatile`, hard-coded address casts
+      (`0x... as *const T`), and `pub unsafe fn new*()` constructors belong in a
+      legacy peripheral's `registers.rs` or in `peripherals/tokens.rs`. A driver
+      should take its peripheral's token instead and reach the registers through
+      the PAC peripheral it owns. See target/ast10x0/MMIO.md.
     # The pattern is a regex rather than a Rust pattern so that code inside
     # `macro_rules!` bodies is scanned. `(?:(?!//).)*?` stops the match at a `//`
     # comment, so neither whole-line nor trailing comments are flagged.
@@ -45,4 +49,30 @@ rules:
         - /target/ast10x0/entry.rs
         # Hardware tests have no sanctioned register accessor yet (the wrappers
         # are pub(crate)). New tests should still prefer the safe wrappers.
+        - /target/ast10x0/tests/
+
+  - id: ast10x0-raw-deref-outside-boundary
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Raw-pointer dereference (`unsafe { &*ptr }`, `unsafe { &mut *ptr }`) outside the
+      boundary. A token-owned driver reaches its registers through the PAC peripheral's safe
+      `Deref`, so it needs none. If the dereference is the one sanctioned site for a case that
+      cannot (an interrupt handler's register handle, a userspace-owned block, a DMA
+      teardown guard, a register the PAC has no accessor for), put a `// SAFETY:` comment on
+      it and mark it `// nosemgrep: ast10x0-raw-deref-outside-boundary` on the line above.
+      See target/ast10x0/MMIO.md.
+    # Matches `unsafe {` followed by a `&*` or `&mut *` reborrow, on one line or across lines.
+    pattern-regex: >-
+      (?m)^(?!\s*//)(?:(?!//).)*?\bunsafe\s*\{\s*&(?:mut\s+)?\*
+    paths:
+      include:
+        - /target/ast10x0/**/*.rs
+      exclude:
+        # The boundary.
+        - "**/registers.rs"
+        - /target/ast10x0/peripherals/tokens.rs
+        # Documented early-boot exception.
+        - /target/ast10x0/entry.rs
+        # Tests have no sanctioned register accessor yet (#755).
         - /target/ast10x0/tests/

@@ -43,6 +43,7 @@ impl ArmedDma {
         // owns it. The guard is created under that driver's `&mut` borrow and dropped inside
         // the same operation, so it never outlives the block, and access stays serialized by
         // the driver's single owner.
+        // nosemgrep: ast10x0-raw-deref-outside-boundary
         unsafe { &*self.regs }
     }
 

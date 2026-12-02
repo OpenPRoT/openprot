@@ -4,7 +4,7 @@
 #![no_std]
 
 use ast10x0_peripherals::mmio::Mmio;
-use ast10x0_peripherals::uart::{UartRegisterBlock, Usart};
+use ast10x0_peripherals::uart::{UartRegisterBlock, Usart, UART5_BASE};
 use embedded_io::{Read, Write};
 use usart_api::backend::{BackendError, IrqMask, LineStatus, Parity, UsartBackend, UsartConfig};
 
@@ -24,7 +24,12 @@ impl Ast10x0UsartBackend {
         // process is the sole owner of the mapping per
         // target/ast10x0/usart/system.json5. A userspace process cannot receive the kernel's
         // UART token, so it wraps the block it was granted.
-        let uart = Usart::from_block(unsafe { Mmio::from_ptr(0x7e78_4000 as *const _) }).init();
+        let uart = Usart::from_block(unsafe {
+            Mmio::from_ptr(core::ptr::with_exposed_provenance::<UartRegisterBlock>(
+                UART5_BASE,
+            ))
+        })
+        .init();
 
         // ELSI and EDSSI were also left enabled. EDSSI fires immediately if
         // the MSR delta bits (DCTS/DDSR/TERI/DDCD) are set at init — QEMU

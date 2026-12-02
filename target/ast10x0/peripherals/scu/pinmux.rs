@@ -6,7 +6,7 @@
 //! `route` is not gated by a `Region` or recorded as a claim: `ScuBlock`/`ScuMmio` are a
 //! silicon-fixed singleton (see `ScuMmio`'s `RegisterAccess` impl), not something a process is
 //! granted through `system.json5`. It is meant to run once, from privileged boot code, same as
-//! `Scu::new_global_unlocked`. Closing that gap — so two processes racing to mux the SCU
+//! the other boot-time SCU users. Closing that gap — so two processes racing to mux the SCU
 //! is as visible as two processes racing to drive the same GPIO pin — is tracked as follow-up
 //! work, not done here.
 

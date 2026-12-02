@@ -113,6 +113,7 @@ impl<'a, 's, T: DigestAlgorithm, Y: FnMut(u32)> HaceDigest<'a, 's, T, Y> {
         // construction from the token), and the live `&'a mut Hace` gates it, so no other `&mut`
         // to it is live. The context is not part of `Hace`'s own memory, so holding both `&mut`
         // does not alias.
+        // nosemgrep: ast10x0-raw-deref-outside-boundary
         let ctx: &'a mut HashContext = unsafe { &mut *dev.ctx };
         Self {
             dev,

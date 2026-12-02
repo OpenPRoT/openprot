@@ -33,6 +33,23 @@ mod owned {
 #[cfg_attr(test, allow(unused_imports, reason = "only the i2c driver uses it"))]
 pub(crate) use owned::Owned;
 
+/// Compile-time proof that a type is not `Sync`, for the `const _` assertions in
+/// [`peripherals!`]: if `T: Sync`, `<T as AmbiguousIfSync<_>>::some_item` is ambiguous and the
+/// build fails.
+///
+/// Several drivers lend a peripheral as `&` (`&Scu`, `&I3cGlobal`), and `Ast10x0Board::init` is a
+/// safe `fn` over `&Scu`. Both rely on the PAC peripheral being `!Sync`, so one cannot be shared
+/// between threads. The PAC does not promise that: its `Periph` has an `unsafe impl Send` and is
+/// `!Sync` only because the register block it names contains a `VolatileCell`. A PAC update
+/// that changed that would fail here, not silently weaken the ownership model.
+mod assert_not_sync {
+    pub trait AmbiguousIfSync<A> {
+        fn some_item() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSync<()> for T {}
+    impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
+}
+
 macro_rules! peripherals {
     ($($field:ident: $Token:ident),* $(,)?) => {
         $(
@@ -41,6 +58,11 @@ macro_rules! peripherals {
             /// Zero-sized. Not `Clone` or `Copy`, and only [`Peripherals`] can create it.
             #[derive(Debug)]
             pub struct $Token(ast1060_pac::$Token);
+
+            // The ownership model assumes a peripheral cannot be shared between threads.
+            const _: fn() = || {
+                let _ = <$Token as assert_not_sync::AmbiguousIfSync<_>>::some_item;
+            };
 
             #[allow(dead_code, reason = "used as each peripheral's driver moves to tokens (#756)")]
             impl $Token {
