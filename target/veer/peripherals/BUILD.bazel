@@ -224,6 +224,21 @@ rust_library(
 )
 
 rust_library(
+    name = "timers",
+    srcs = ["timers.rs"],
+    crate_name = "veer_timers",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+# Host tests of the drivers against a model of the cycle counter and the timer
+# RTL.
+rust_test(
+    name = "timers_test",
+    crate = ":timers",
+)
+
+rust_library(
     name = "wdt",
     srcs = ["wdt.rs"],
     crate_name = "veer_wdt",

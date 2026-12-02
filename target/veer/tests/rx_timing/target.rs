@@ -31,6 +31,7 @@ use entry::exit;
 use kernel_config::I3C_BASE;
 use openprot_hal_blocking::i3c_hardware::I3cTarget;
 use target_common::{declare_target, TargetInterface};
+use veer_timers::CycleCounter;
 use {codegen as _, console_backend as _};
 
 /// Frames to receive one at a time. The host sends this many (`FRAMES` in
@@ -45,24 +46,10 @@ const FRAMES: u32 = 24;
 const BURSTS: u32 = 5;
 const BURST_LEN: usize = 4;
 
-/// The 64-bit `mcycle` counter, read so that a carry between `mcycleh` and
-/// `mcycle` cannot tear it.
+/// The cycle counter of the core (`mcycle`).
 fn mcycle() -> u64 {
-    loop {
-        let hi: u32;
-        let lo: u32;
-        let hi2: u32;
-        // SAFETY: `mcycle` and `mcycleh` are read-only counters in M-mode, where
-        // this code runs, and the reads have no side effects.
-        unsafe {
-            core::arch::asm!("csrr {}, mcycleh", out(reg) hi, options(nomem, nostack));
-            core::arch::asm!("csrr {}, mcycle", out(reg) lo, options(nomem, nostack));
-            core::arch::asm!("csrr {}, mcycleh", out(reg) hi2, options(nomem, nostack));
-        }
-        if hi == hi2 {
-            return (u64::from(hi) << 32) | u64::from(lo);
-        }
-    }
+    // SAFETY: this code runs in the kernel, which runs in machine mode.
+    unsafe { CycleCounter::new() }.now()
 }
 
 fn read(reg: Reg) -> u32 {

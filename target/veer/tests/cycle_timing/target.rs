@@ -27,6 +27,7 @@ use caliptra_i3c_target::Reg;
 use entry::exit;
 use kernel_config::{I3C_BASE, MTIME_REGISTER};
 use target_common::{declare_target, TargetInterface};
+use veer_timers::CycleCounter;
 use {codegen as _, console_backend as _};
 
 /// Reads per measurement.
@@ -36,24 +37,10 @@ const READS: u32 = 1000;
 /// second at 20 MHz, so the low word of `mtime` cannot wrap.
 const CALIBRATION_CYCLES: u64 = 5_000_000;
 
-/// The 64-bit `mcycle` counter. `mcycleh` is read before and after `mcycle`, and
-/// retried if it moved, so a carry between the two reads cannot tear the value.
+/// The cycle counter of the core (`mcycle`).
 fn mcycle() -> u64 {
-    loop {
-        let hi: u32;
-        let lo: u32;
-        let hi2: u32;
-        // SAFETY: `mcycle` and `mcycleh` are read-only counters in M-mode, where
-        // this code runs, and the reads have no side effects.
-        unsafe {
-            core::arch::asm!("csrr {}, mcycleh", out(reg) hi, options(nomem, nostack));
-            core::arch::asm!("csrr {}, mcycle", out(reg) lo, options(nomem, nostack));
-            core::arch::asm!("csrr {}, mcycleh", out(reg) hi2, options(nomem, nostack));
-        }
-        if hi == hi2 {
-            return (u64::from(hi) << 32) | u64::from(lo);
-        }
-    }
+    // SAFETY: this code runs in the kernel, which runs in machine mode.
+    unsafe { CycleCounter::new() }.now()
 }
 
 /// The low word of the MCI `mtime`.

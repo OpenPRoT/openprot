@@ -43,6 +43,7 @@ rust_binary(
         ":linker_script",
         "//target/veer:config",
         "//target/veer:entry",
+        "//target/veer/peripherals:timers",
         "//target/veer/peripherals/i3c",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",
