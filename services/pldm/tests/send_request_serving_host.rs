@@ -15,11 +15,10 @@ use openprot_mctp_api::Handle;
 use openprot_mctp_server::Server;
 use openprot_pldm_service::error::PldmMemError;
 use openprot_pldm_service::{MctpPldmTransport, PldmServiceError};
+use pldm_common::util::mctp_transport::MCTP_PLDM_MSG_TYPE;
 
 mod common;
-use common::{transfer, BufferSender, DirectClientWithPump, FD_EID, UA_EID};
-
-const PLDM: u8 = 1;
+use common::{now_millis, transfer, BufferSender, DirectClientWithPump, FD_EID, UA_EID};
 
 type Packets = RefCell<Vec<Vec<u8>>>;
 
@@ -44,7 +43,7 @@ fn ua_answers(
     ua.borrow_mut()
         .send(
             None,
-            PLDM,
+            MCTP_PLDM_MSG_TYPE,
             Some(meta.remote_eid),
             Some(meta.msg_tag),
             false,
@@ -63,7 +62,7 @@ fn ua_sends_command(
 ) -> Handle {
     let h = ua.borrow_mut().req(FD_EID).unwrap();
     ua.borrow_mut()
-        .send(Some(h), PLDM, None, None, false, command)
+        .send(Some(h), MCTP_PLDM_MSG_TYPE, None, None, false, command)
         .unwrap();
     deliver(ua_to_fd, fd);
     h
@@ -90,7 +89,7 @@ fn world_with<R>(run: impl FnOnce(&World<'_>) -> R) -> R {
         0,
         BufferSender { packets: &ua_to_fd },
     ));
-    let ua_listener = ua.borrow_mut().listener(PLDM).unwrap();
+    let ua_listener = ua.borrow_mut().listener(MCTP_PLDM_MSG_TYPE).unwrap();
     run(&World {
         fd_to_ua: &fd_to_ua,
         ua_to_fd: &ua_to_fd,
@@ -125,7 +124,7 @@ fn response_only_returns_without_calling_the_handler() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| {
                     calls.set(calls.get() + 1);
                     Ok(0)
@@ -180,10 +179,10 @@ fn a_command_while_waiting_is_answered_then_the_response_still_arrives() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |framed, total, source_eid| {
                     // Framed like `respond_once`: type byte, then the command.
-                    assert_eq!(framed[0], PLDM);
+                    assert_eq!(framed[0], MCTP_PLDM_MSG_TYPE);
                     seen.borrow_mut()
                         .push((framed[1..total].to_vec(), source_eid));
                     framed[1..1 + 5].copy_from_slice(b"ack!!");
@@ -241,7 +240,7 @@ fn a_command_the_handler_declines_gets_no_response() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| Ok(0),
             )
             .unwrap();
@@ -280,7 +279,7 @@ fn response_wins_over_a_waiting_command_which_stays_queued() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| {
                     calls.set(calls.get() + 1);
                     Ok(0)
@@ -330,7 +329,7 @@ fn a_handler_error_is_returned() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| {
                     Err(PldmServiceError::PldmMem(
                         openprot_pldm_service::error::PldmMemError::BufferTooSmall,
@@ -362,7 +361,7 @@ fn nothing_arriving_times_out() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| Ok(0),
             )
             .unwrap_err();
@@ -404,7 +403,7 @@ fn an_oversized_response_is_refused_and_not_returned_cut_off() {
             0,
             &listener,
             &mut cmd_buf,
-            || 0,
+            now_millis,
             |_, _, _| Ok(0),
         );
         assert!(
@@ -458,7 +457,7 @@ fn an_oversized_command_is_dropped_without_reaching_the_handler() {
                 0,
                 &listener,
                 &mut cmd_buf,
-                || 0,
+                now_millis,
                 |_, _, _| {
                     calls.set(calls.get() + 1);
                     Ok(0)
