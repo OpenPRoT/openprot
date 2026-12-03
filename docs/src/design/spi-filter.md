@@ -16,6 +16,7 @@ disagree, the code wins.
 | Shared values, capability traits and generic functions (`hal/blocking/spi_filter/`, crate `hal_spi_filter`) | Implemented. Host-tested against a fake filter. |
 | Orchestrator side: `FlashGuard`, `HalFlashGuard`, `FlashGuardConfig`, and the driver and state machine wiring | Implemented. Host-tested against fakes. See [Flash guarding](./orchestrator/orchestrator-platform.md#flash-guarding). |
 | AST1060 backend (`target/ast10x0/backend/spi_filter/`) | Proposed, not implemented. The [AST1060 backend](#ast1060-backend) section is a sketch. |
+| AST1080 | Not implemented. Read from ASPEED's Zephyr driver only; see [the AST1080 notes](#what-the-hardware-taught-us). |
 | OpenTitan, CEC173x and MCX A577 | Sketches only, used to shape the traits. |
 
 ## Sources
@@ -25,6 +26,7 @@ disagree, the code wins.
 | This tree | `target/ast10x0/peripherals/spimonitor/` (register map, command table, privilege tables, lock bits, violation log), `target/ast10x0/tests/spimonitor/` (boot sequence), `hal/blocking/flash/` (`FlashAddress`, `FlashDriver`) |
 | OpenTitan | lowRISC/opentitan `spi_device` registers, 2026-11-20 |
 | AST1060 | ASPEED's aspeed-rust and Zephyr SPI monitor drivers, which the tree's driver mirrors |
+| AST1080 | The same Zephyr driver (`drivers/spi/spi_monitor_aspeed.c`, the AST1080 and AST2700 branches) and `spim_util.c` from the PFR application. No data sheet, and no driver in this tree |
 | CEC173x | Microchip CEC173x-TFLX data sheet DS00005397. Normally configured through Soteria-G3 firmware, so it shapes the traits more than it is a backend anyone would write |
 | MCX A577 | NXP `SPI_FILTER` register and field *names* from the Embassy nxp-pac docs. NXP's SVD (mcux-soc-svd, 2026-10-09) does not contain the block, so no bit-level descriptions were available |
 | Prior art | Microsoft Project Cerberus `core/spi_filter/spi_filter_interface.h` (commit bdb64b08), a chip-independent C interface whose feature list matches NXP's block closely |
@@ -54,6 +56,30 @@ disagree, the code wins.
   "root of trust" and which means "host".
 - Mode is two independent knobs: passthrough (single or multi-bit) and
   monitor enable. Zephyr uses passthrough while the mux changes hands.
+
+**AST1080** (from ASPEED's Zephyr driver only)
+
+- The address filter is a table of 64 *deny* entries, the AST2700 style. Each
+  entry has a start, a length in 4 KiB units, a valid bit, a read-deny bit, a
+  write-deny bit and a lock bit. The default is allow-all. There is no allow
+  entry, and no way to set a default of deny.
+- One entry covers both read and write. The driver refuses a new entry that
+  overlaps an existing one, and removes an entry only on an exact match of
+  start and length. A removal or clear of a locked entry is skipped (the
+  clear only logs a warning). Locking the table sets the lock bit on all 64
+  entries, empty ones included.
+- The command allow-list is the same 32-slot descriptor table as the AST1060
+  (the driver shares `spim_allow_cmd_table_init`).
+- Enabling the monitor sets multi-passthrough, enable and mux-select in one
+  write, and disabling clears all three. On the AST1060 enabling clears
+  single passthrough instead.
+- The external mux is two SCU registers (`0xD0` analog mux, 7 bits per
+  channel, and `0xD4` SPI mode, 1 bit per channel) followed by a delay.
+- The monitor holds a copy of the flash controller's per-chip-select decode
+  window. The driver refreshes it on every enable, because at init it may
+  capture power-on defaults. The bus map has entries for three channels.
+- Violations are read from a hardware FIFO of up to 4 entries, or from a RAM
+  log when one is configured. Addresses are logged at 4 KiB granularity.
 
 **OpenTitan** (one `spi_device`)
 
@@ -676,6 +702,34 @@ styles, but our driver has no such control, so the AST1060 has no
 Each chip is shown by the associated types, constants and capabilities that
 differ from the shared values.
 
+**AST1080**: `REGION_CAPACITY = Some(64)` with 4 KiB-aligned `Region`s;
+`Rule`, `Lock`, `Connection` and `Violation` are the chip's own types (the
+violation address is 4 KiB-granular). Three of the region calls do not map
+one to one:
+
+- `set_default(op, Block)` and `set_region_rule(_, _, Pass)` have no hardware
+  form, because the table holds only deny entries. A backend can express
+  "writable only in these spans" (`writable_only`) as deny entries over the
+  complement of the spans, which needs the flash extent from the decode
+  window.
+- One entry carries both ops, and overlapping entries are refused. So
+  `set_region_rule(r, Read, Block)` followed by `(r, Write, Block)` fails on
+  the second call unless the backend merges the two into one entry. Merging
+  needs the backend to keep the policy it has programmed, and an entry that
+  is locked cannot be rewritten.
+- `set_default` must drop the op's earlier region rules. For one op that
+  means rewriting entries that also carry the other op. A backend must also
+  return `Locked` when a locked entry survives, where ASPEED's clear only
+  logs and moves on, or a span from the previous layout stays in force.
+
+`Mode` has its own enum, in which Filtering is enable together with
+multi-passthrough, so the AST1060's rule of treating the other combinations as
+`Unsupported` does not carry over. `connect` writes two registers and waits.
+`set_mode(Filtering)` depends on the decode window of the flash controller
+being final, which is state outside the filter; a backend either refreshes it
+inside `set_mode` or the caller must arrange it. `take_violation` has no way to
+say that a 4-deep FIFO overflowed.
+
 **OpenTitan**: `Rule = Action`, `PASS_CAPACITY = None`, `Mode = {Disabled,
 Flash, Passthrough}`, `CommandIntercept::Command = {Status, JedecId, Sfdp,
 Mailbox}`. The hardware bit means deny, so `set_rule` writes the inverse.
@@ -764,6 +818,8 @@ the lock boundary is drawn in the right place.
   deassert versus blocked clocks) that ASPEED's driver exposes, if any.
 - AST1060: whether passthrough and monitor-enable are ever both set in a
   supported configuration, or whether the three-valued `Mode` is complete.
+  The AST1080 sets both when it enables the monitor (see [the AST1080 notes](#what-the-hardware-taught-us)),
+  so the question is open for the AST1060 only.
 - AST1060: whether a region whose span is not 16 KiB-aligned should be
   rejected (this design) or rounded outward (what `configure_region` does
   today, which widens an *allow* as well as a *deny*).
@@ -772,6 +828,18 @@ the lock boundary is drawn in the right place.
   can skip it and lock the reset control bit; if privilege state, the pulse
   stays and the bit stays unlocked. An EVB experiment, listed in the
   peripheral README.
+- AST1080: whether `RegionRules` gets a whole-layout call (for example one
+  that takes every span and its ops together, with a default that calls the
+  per-op methods). A table of deny entries can only be programmed correctly
+  with the whole layout in view; without the call, every such backend keeps a
+  shadow of the policy.
+- AST1080: whether the overlap refusal is the hardware's or only the driver's.
+  A comment in `spim_util.c` says the hardware table refuses it, but the code
+  that does is a check in the Zephyr driver.
+- AST1080: whether the command table can be locked per slot, as on the
+  AST1060, and what `FilterLockPolicy::CommandsOnly` leaves open there.
+- AST1060 and AST1080: whether `take_violation` should say that entries were
+  lost (an overrun of the RAM log, or of the 4-entry FIFO).
 - Dual flash. ASPEED's BMC can span two chips, with a region past the first
   chip's size rebased onto the second monitor. Every guard is per filter, so
   a dual-flash device is two guard entries with the spans split by the table
