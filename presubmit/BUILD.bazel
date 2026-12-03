@@ -32,6 +32,20 @@ pw_py_binary(
 )
 
 pw_py_binary(
+    name = "rust_toolchain_check",
+    srcs = ["rust_toolchain_check.py"],
+    main = "rust_toolchain_check.py",
+)
+
+pw_py_test(
+    name = "rust_toolchain_check_test",
+    srcs = ["rust_toolchain_check_test.py"],
+    imports = [".."],
+    main = "rust_toolchain_check_test.py",
+    deps = [":rust_toolchain_check"],
+)
+
+pw_py_binary(
     name = "zero_tests",
     srcs = ["zero_tests.py"],
     main = "zero_tests.py",
