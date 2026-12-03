@@ -21,18 +21,21 @@ pub trait RecoveryRegister: TryFromBytes + Sized {
     /// The command whose response the layout decodes.
     const COMMAND: RecoveryCommand;
 
-    /// Decodes a response as the Recovery Agent receives it, or returns the
-    /// reason the Recovery Agent refuses the response.
+    /// Decodes a response as the Recovery Agent receives it.
     ///
     /// The default `parse` takes the rule from the length that the command
     /// table gives [`COMMAND`](Self::COMMAND). A [`Length::Fixed`] response
     /// holds the layout alone, and a [`Length::Range`] response holds the
-    /// layout followed by vendor data, which the default `parse` skips. The
-    /// default `parse` returns [`ResponseError::LengthMismatch`] for a length
-    /// that the command table refuses, and [`ResponseError::UndefinedValue`]
-    /// for a byte that holds a value the field enum does not define. A layout
-    /// overrides `parse` where the spec fixes a field value, as the spec fixes
-    /// the magic string of `PROT_CAP`.
+    /// layout followed by vendor data, which the default `parse` skips. A
+    /// layout overrides `parse` where the spec fixes a field value, as the
+    /// spec fixes the magic string of `PROT_CAP`.
+    ///
+    /// # Errors
+    ///
+    /// The default `parse` returns [`ResponseError::LengthMismatch`] for a
+    /// length that the command table refuses, and
+    /// [`ResponseError::UndefinedValue`] for a byte that holds a value the
+    /// field enum does not define.
     fn parse(bytes: &[u8]) -> Result<Self, ResponseError> {
         parse_by_command_length(bytes)
     }

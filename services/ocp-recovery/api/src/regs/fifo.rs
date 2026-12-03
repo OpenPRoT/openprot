@@ -198,7 +198,12 @@ impl IndirectFifoCtrl {
 /// Operations only the device performs.
 impl IndirectFifoCtrl {
     /// Returns a write off the wire as the array
-    /// [`Self::apply_agent_write`] takes, or [`WireError::LengthMismatch`].
+    /// [`Self::apply_agent_write`] takes.
+    ///
+    /// # Errors
+    ///
+    /// `from_wire` returns [`WireError::LengthMismatch`] for a write of a
+    /// length other than [`Self::SIZE`].
     pub fn from_wire(bytes: &[u8]) -> Result<&[u8; Self::SIZE], WireError> {
         sized_write(RecoveryCommand::IndirectFifoCtrl, bytes)
     }
@@ -211,8 +216,12 @@ impl IndirectFifoCtrl {
     /// reset byte, because a reset the device started without the request
     /// would zero the indices while the Recovery Agent pushes the next image.
     ///
-    /// `apply_agent_write` decodes every byte before it stores any, so a
-    /// refused write stores no byte.
+    /// # Errors
+    ///
+    /// `apply_agent_write` returns [`WireError::UnsupportedParameter`] when
+    /// the reset byte holds a value that [`FifoReset`] does not define.
+    /// A refused write stores no byte: `apply_agent_write` decodes every byte
+    /// before it stores any.
     pub fn apply_agent_write(&mut self, bytes: &[u8; Self::SIZE]) -> Result<(), WireError> {
         let command = RecoveryCommand::IndirectFifoCtrl;
         *self = Self {

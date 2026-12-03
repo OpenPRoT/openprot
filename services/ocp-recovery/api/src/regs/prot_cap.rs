@@ -164,13 +164,24 @@ impl ProtCap {
 impl RecoveryRegister for ProtCap {
     const COMMAND: RecoveryCommand = RecoveryCommand::ProtCap;
 
-    /// Reads `PROT_CAP` as a Recovery Agent receives it. `parse` refuses a
-    /// response of the wrong length, then a response that does not open with
-    /// [`PROT_CAP_MAGIC`], then a response with another major version, so a
-    /// response with both a wrong magic string and a wrong major version
-    /// returns [`ResponseError::ProtCapMagicMismatch`]. `parse` does not check
-    /// the minor version field, so `parse` also returns the `PROT_CAP` of a
-    /// device that reports another minor version.
+    /// Reads `PROT_CAP` as a Recovery Agent receives it. `parse` does not
+    /// check the minor version field, so `parse` also returns the `PROT_CAP`
+    /// of a device that reports another minor version.
+    ///
+    /// # Errors
+    ///
+    /// `parse` returns:
+    ///
+    /// - [`ResponseError::LengthMismatch`]: the response has a length other
+    ///   than [`Self::SIZE`].
+    /// - [`ResponseError::ProtCapMagicMismatch`]: the response does not open
+    ///   with [`PROT_CAP_MAGIC`].
+    /// - [`ResponseError::ProtCapMajorVersionMismatch`]: the major version
+    ///   differs from [`PROT_CAP_VERSION_MAJOR`].
+    ///
+    /// `parse` checks the length, then the magic string, then the major
+    /// version, so a response with both a wrong magic string and a wrong
+    /// major version returns [`ResponseError::ProtCapMagicMismatch`].
     fn parse(bytes: &[u8]) -> Result<Self, ResponseError> {
         let cap: Self = parse_by_command_length(bytes)?;
         if cap.magic != PROT_CAP_MAGIC {

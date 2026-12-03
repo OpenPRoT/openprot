@@ -104,7 +104,12 @@ impl RecoveryCtrl {
 /// Operations only the device performs.
 impl RecoveryCtrl {
     /// Returns a write off the wire as the array
-    /// [`Self::apply_agent_write`] takes, or [`WireError::LengthMismatch`].
+    /// [`Self::apply_agent_write`] takes.
+    ///
+    /// # Errors
+    ///
+    /// `from_wire` returns [`WireError::LengthMismatch`] for a write of a
+    /// length other than [`Self::SIZE`].
     pub fn from_wire(bytes: &[u8]) -> Result<&[u8; Self::SIZE], WireError> {
         sized_write(RecoveryCommand::RecoveryCtrl, bytes)
     }
@@ -116,7 +121,15 @@ impl RecoveryCtrl {
     /// a write of 1 bit of [`RecoveryImageActivation::Activate`] would clear
     /// that bit of a stored `Activate` and turn the stored value into a value
     /// the spec does not define, so `apply_agent_write` refuses the write
-    /// instead. A refused write stores no byte.
+    /// instead.
+    ///
+    /// # Errors
+    ///
+    /// `apply_agent_write` returns [`WireError::UnsupportedParameter`] when
+    /// the image selection byte holds a value that [`ImageSelection`] does
+    /// not define, or when the activation byte holds a value that
+    /// [`RecoveryImageActivation`] does not define. A refused write stores no
+    /// byte.
     pub fn apply_agent_write(&mut self, bytes: &[u8; Self::SIZE]) -> Result<(), WireError> {
         let command = RecoveryCommand::RecoveryCtrl;
         *self = Self {

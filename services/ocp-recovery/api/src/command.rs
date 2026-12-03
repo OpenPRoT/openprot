@@ -217,6 +217,13 @@ impl RecoveryCommand {
     ///
     /// `check_write` reads no register state, so the device can call it
     /// before it stores a byte of the write.
+    ///
+    /// # Errors
+    ///
+    /// `check_write` returns [`WireError::WriteToReadOnly`] for a command
+    /// whose [`Self::access`] is [`Access::ReadOnly`], and
+    /// [`WireError::LengthMismatch`] for a `len` that the [`Self::length`] of
+    /// the command does not accept on `transport`.
     pub const fn check_write(self, len: usize, transport: Transport) -> Result<(), WireError> {
         if matches!(self.access(), Access::ReadOnly) {
             return Err(WireError::WriteToReadOnly(self));
@@ -301,6 +308,12 @@ const _: () = {
 impl TryFrom<u8> for RecoveryCommand {
     type Error = WireError;
 
+    /// Returns the recovery command that the command byte names.
+    ///
+    /// # Errors
+    ///
+    /// `try_from` returns [`WireError::UnknownCommand`] for a command byte
+    /// that names no recovery command.
     fn try_from(value: u8) -> Result<Self, WireError> {
         Self::try_read_from_bytes(&[value])
             .ok()
