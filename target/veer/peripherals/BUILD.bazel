@@ -25,6 +25,18 @@ rust_test(
 )
 
 rust_library(
+    name = "cmk",
+    srcs = ["cmk.rs"],
+    crate_name = "veer_cmk",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mailbox",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
+)
+
+rust_library(
     name = "dpe",
     srcs = ["dpe.rs"],
     crate_name = "veer_dpe",
@@ -92,6 +104,20 @@ rust_library(
 rust_test(
     name = "handoff_test",
     crate = ":handoff",
+)
+
+rust_library(
+    name = "hmac",
+    srcs = ["hmac.rs"],
+    crate_name = "veer_hmac",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cmk",
+        ":mailbox",
+        "//hal/blocking",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
 )
 
 rust_library(
