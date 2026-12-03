@@ -156,6 +156,21 @@ const _: () = {
     assert!(T::from_byte(0xc3).is_none());
 };
 
+/// A temperature byte that no [`CompositeTemperature`] encodes to, a byte
+/// between the `SensorFailure` byte and the `MIN_CELSIUS` byte. Section 9.2
+/// marks 0x82 and 0x83 reserved and gives no meaning to the bytes from 0x84
+/// up to the `MIN_CELSIUS` byte. Only [`HwStatus::composite_temperature`]
+/// builds a `ReservedTemperatureByte`, from the temperature byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReservedTemperatureByte(u8);
+
+impl ReservedTemperatureByte {
+    /// The temperature byte, byte 2 of `HW_STATUS`.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 /// The length of the vendor-specific hardware status that follows
 /// [`HwStatus`], bounded to the bytes the command table leaves after the
 /// fixed fields.
@@ -200,6 +215,21 @@ const _: () = assert!(matches!(
     VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX),
     Some(len) if len.get() == VendorSpecificHardwareStatusLen::MAX
 ));
+
+/// A vendor-specific hardware status length byte above
+/// [`VendorSpecificHardwareStatusLen::MAX`]. Only
+/// [`HwStatus::vendor_specific_hardware_status_len`] builds a
+/// `VendorStatusLenTooLarge`, from the length byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VendorStatusLenTooLarge(u8);
+
+impl VendorStatusLenTooLarge {
+    /// The vendor-specific hardware status length byte, byte 3 of
+    /// `HW_STATUS`.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
 
 // ============================================================================
 // HW_STATUS
@@ -253,11 +283,11 @@ impl HwStatus {
     ///
     /// # Errors
     ///
-    /// `composite_temperature` returns the temperature byte as `Err` for a
-    /// byte between the `SensorFailure` byte and the `MIN_CELSIUS` byte,
-    /// which no [`CompositeTemperature`] encodes to.
-    pub fn composite_temperature(&self) -> Result<CompositeTemperature, u8> {
-        CompositeTemperature::from_byte(self.composite_temp).ok_or(self.composite_temp)
+    /// `composite_temperature` returns [`ReservedTemperatureByte`] for a
+    /// temperature byte that no [`CompositeTemperature`] encodes to.
+    pub fn composite_temperature(&self) -> Result<CompositeTemperature, ReservedTemperatureByte> {
+        CompositeTemperature::from_byte(self.composite_temp)
+            .ok_or(ReservedTemperatureByte(self.composite_temp))
     }
 
     /// How many bytes of vendor-specific hardware status follow the fixed
@@ -265,13 +295,15 @@ impl HwStatus {
     ///
     /// # Errors
     ///
-    /// `vendor_specific_hardware_status_len` returns the length byte as `Err`
-    /// when the length byte is above [`VendorSpecificHardwareStatusLen::MAX`].
+    /// `vendor_specific_hardware_status_len` returns
+    /// [`VendorStatusLenTooLarge`] when the length byte is above
+    /// [`VendorSpecificHardwareStatusLen::MAX`].
     pub fn vendor_specific_hardware_status_len(
         &self,
-    ) -> Result<VendorSpecificHardwareStatusLen, u8> {
-        VendorSpecificHardwareStatusLen::new(self.vendor_specific_hardware_status_len)
-            .ok_or(self.vendor_specific_hardware_status_len)
+    ) -> Result<VendorSpecificHardwareStatusLen, VendorStatusLenTooLarge> {
+        VendorSpecificHardwareStatusLen::new(self.vendor_specific_hardware_status_len).ok_or(
+            VendorStatusLenTooLarge(self.vendor_specific_hardware_status_len),
+        )
     }
 }
 
@@ -368,7 +400,10 @@ mod tests {
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, vendor_specific_hardware_status_len)] = byte;
         let status = HwStatus::read_from_bytes(&bytes).unwrap();
-        assert_eq!(status.vendor_specific_hardware_status_len(), Err(byte));
+        assert_eq!(
+            status.vendor_specific_hardware_status_len(),
+            Err(VendorStatusLenTooLarge(byte))
+        );
     }
 
     #[test]
@@ -455,6 +490,9 @@ mod tests {
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, composite_temp)] = byte;
         let status = HwStatus::read_from_bytes(&bytes).unwrap();
-        assert_eq!(status.composite_temperature(), Err(byte));
+        assert_eq!(
+            status.composite_temperature(),
+            Err(ReservedTemperatureByte(byte))
+        );
     }
 }
