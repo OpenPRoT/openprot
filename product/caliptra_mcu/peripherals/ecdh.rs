@@ -38,7 +38,7 @@ const CM_ECDH_FINISH: u32 = CommandId::CM_ECDH_FINISH.0;
 pub const EXCHANGE_DATA_SIZE: usize = CMB_ECDH_EXCHANGE_DATA_MAX_SIZE;
 
 /// Size in words of an [`EcdhContext`].
-const CONTEXT_WORDS: usize = CMB_ECDH_ENCRYPTED_CONTEXT_SIZE / 4;
+pub const CONTEXT_WORDS: usize = CMB_ECDH_ENCRYPTED_CONTEXT_SIZE / 4;
 
 /// Size in words of the header of a response: the checksum and the FIPS
 /// status.
@@ -62,6 +62,18 @@ const _: () = assert!(size_of::<CmEcdhFinishResp>() == (HEADER_WORDS + CMK_WORDS
 /// The encrypted private key of a key pair from
 /// [`CaliptraEcdh::generate`].
 pub struct EcdhContext([u32; CONTEXT_WORDS]);
+
+impl EcdhContext {
+    /// A context from the words of a response.
+    pub const fn from_words(words: [u32; CONTEXT_WORDS]) -> Self {
+        Self(words)
+    }
+
+    /// The words of the context, for a request.
+    pub const fn as_words(&self) -> &[u32; CONTEXT_WORDS] {
+        &self.0
+    }
+}
 
 /// Errors from the driver.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
