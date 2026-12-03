@@ -73,7 +73,7 @@ const fn entries_rounded_up(bytes: u64) -> u64 {
 /// A count of FIFO entries. The FIFO registers count in entries, not in
 /// bytes, so a separate type keeps an entry count from passing as a byte
 /// count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FifoEntries(u32);
 
 impl FifoEntries {
@@ -89,7 +89,28 @@ impl FifoEntries {
     /// bytes, so the count rounds up. Returns `None` if the count does not
     /// fit the 32-bit register field.
     pub const fn from_bytes_rounded_up(bytes: u64) -> Option<Self> {
-        let entries = entries_rounded_up(bytes);
+        Self::from_u64(entries_rounded_up(bytes))
+    }
+
+    /// The number of whole entries that fit in `bytes` bytes. A partial
+    /// entry at the end does not count. Returns `None` if the count does
+    /// not fit 32 bits.
+    pub const fn from_bytes_rounded_down(bytes: u64) -> Option<Self> {
+        Self::from_u64(bytes / FIFO_ENTRY_BYTES)
+    }
+
+    /// The number of entries that `bytes` bytes fill, for a length that
+    /// holds whole entries only. Returns `None` if `bytes` ends inside an
+    /// entry or the count does not fit 32 bits.
+    pub const fn from_bytes_exact(bytes: u64) -> Option<Self> {
+        if bytes % FIFO_ENTRY_BYTES != 0 {
+            return None;
+        }
+        Self::from_u64(bytes / FIFO_ENTRY_BYTES)
+    }
+
+    /// `entries` as a count, or `None` past `u32::MAX`.
+    const fn from_u64(entries: u64) -> Option<Self> {
         if entries > u32::MAX as u64 {
             return None;
         }
@@ -107,6 +128,18 @@ impl FifoEntries {
     /// times `FIFO_ENTRY_BYTES` fits a `u64`.
     pub const fn bytes(self) -> u64 {
         self.0 as u64 * FIFO_ENTRY_BYTES
+    }
+
+    /// The sum of the 2 counts, or [`u32::MAX`] entries for a sum past 32
+    /// bits.
+    pub const fn saturating_add(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
+    }
+
+    /// `self` minus `other`, or 0 entries when `other` holds more entries
+    /// than `self`.
+    pub const fn saturating_sub(self, other: Self) -> Self {
+        Self(self.0.saturating_sub(other.0))
     }
 }
 
@@ -145,6 +178,53 @@ const _: () = {
     assert!(entries(largest) == u32::MAX);
     assert!(FifoEntries::from_bytes_rounded_up(largest + 1).is_none());
     assert!(FifoEntries::new(u32::MAX).bytes() == 0x3_ffff_fffc);
+};
+
+// `FifoEntries::saturating_add` stops at `u32::MAX` entries and
+// `FifoEntries::saturating_sub` stops at 0 entries.
+const _: () = {
+    let one = FifoEntries::new(1);
+    assert!(FifoEntries::new(u32::MAX).saturating_add(one).get() == u32::MAX);
+    assert!(FifoEntries::new(0).saturating_sub(one).get() == 0);
+    assert!(FifoEntries::new(2).saturating_add(one).get() == 3);
+    assert!(FifoEntries::new(2).saturating_sub(one).get() == 1);
+};
+
+// `FifoEntries::from_bytes_rounded_down` drops a partial entry, keeps a
+// whole entry, accepts `u32::MAX` whole entries followed by a partial entry,
+// and refuses 1 more whole entry.
+const _: () = {
+    const fn entries(bytes: u64) -> u32 {
+        match FifoEntries::from_bytes_rounded_down(bytes) {
+            Some(rounded) => rounded.get(),
+            None => panic!("the byte count holds more than u32::MAX entries"),
+        }
+    }
+    assert!(entries(FIFO_ENTRY_BYTES - 1) == 0);
+    assert!(entries(FIFO_ENTRY_BYTES) == 1);
+    assert!(entries(FIFO_ENTRY_BYTES + 1) == 1);
+    let largest = u32::MAX as u64 * FIFO_ENTRY_BYTES;
+    assert!(entries(largest + FIFO_ENTRY_BYTES - 1) == u32::MAX);
+    assert!(FifoEntries::from_bytes_rounded_down(largest + FIFO_ENTRY_BYTES).is_none());
+};
+
+// `FifoEntries::from_bytes_exact` keeps 0 bytes and a whole entry, refuses
+// 1 byte less and 1 byte more than a whole entry, accepts `u32::MAX` whole
+// entries and refuses 1 more whole entry.
+const _: () = {
+    const fn entries(bytes: u64) -> u32 {
+        match FifoEntries::from_bytes_exact(bytes) {
+            Some(exact) => exact.get(),
+            None => panic!("the byte count is not a whole number of entries"),
+        }
+    }
+    assert!(entries(0) == 0);
+    assert!(entries(FIFO_ENTRY_BYTES) == 1);
+    assert!(FifoEntries::from_bytes_exact(FIFO_ENTRY_BYTES - 1).is_none());
+    assert!(FifoEntries::from_bytes_exact(FIFO_ENTRY_BYTES + 1).is_none());
+    let largest = u32::MAX as u64 * FIFO_ENTRY_BYTES;
+    assert!(entries(largest) == u32::MAX);
+    assert!(FifoEntries::from_bytes_exact(largest + FIFO_ENTRY_BYTES).is_none());
 };
 
 // ============================================================================
@@ -243,7 +323,7 @@ impl IndirectFifoCtrl {
 impl IndirectFifoCtrl {
     /// The bytes a Recovery Agent writes to select a FIFO region, request a
     /// reset and announce the image size. The caller builds `image_size`
-    /// from the image length with [`FifoEntries::from_bytes_rounded_up`].
+    /// from the image length with [`FifoEntries::from_bytes_exact`].
     pub fn agent_write(
         cms: ComponentMemorySpace,
         reset: FifoReset,
@@ -314,6 +394,54 @@ pub enum FifoRegionType {
     Unsupported = 0b111,
 }
 
+/// The access the Recovery Agent has to a FIFO region, from the access type
+/// that section 9.2 gives each [`FifoRegionType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FifoRegionAccess {
+    /// Write access only, as for the code space that the Recovery Agent
+    /// pushes an image into.
+    WriteOnly,
+    /// Read access only, as for the log that the Recovery Agent reads.
+    ReadOnly,
+    /// No access: the device reports the address space as out of range.
+    Unsupported,
+}
+
+impl FifoRegionType {
+    /// The access that section 9.2 lists for the region type.
+    pub const fn access(self) -> FifoRegionAccess {
+        match self {
+            Self::Code | Self::VendorWriteOnly => FifoRegionAccess::WriteOnly,
+            Self::Log | Self::VendorReadOnly => FifoRegionAccess::ReadOnly,
+            Self::Unsupported => FifoRegionAccess::Unsupported,
+        }
+    }
+}
+
+// Section 9.2 access types, stated again to pin `FifoRegionType::access`.
+const _: () = {
+    assert!(matches!(
+        FifoRegionType::Code.access(),
+        FifoRegionAccess::WriteOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::Log.access(),
+        FifoRegionAccess::ReadOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::VendorWriteOnly.access(),
+        FifoRegionAccess::WriteOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::VendorReadOnly.access(),
+        FifoRegionAccess::ReadOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::Unsupported.access(),
+        FifoRegionAccess::Unsupported
+    ));
+};
+
 /// `INDIRECT_FIFO_STATUS`, the FIFO indices and sizes.
 ///
 /// The indices count entries. For the write-only code region the Recovery
@@ -381,14 +509,19 @@ impl IndirectFifoStatus {
         }
     }
 
-    /// The usable capacity of the FIFO in bytes (section 8.2.5): the FIFO
-    /// size minus [`Self::RESERVED_ENTRIES`].
-    pub const fn usable_capacity_bytes(&self) -> u64 {
+    /// The usable capacity of the FIFO (section 8.2.5): the FIFO size minus
+    /// [`Self::RESERVED_ENTRIES`].
+    pub const fn usable_capacity(&self) -> FifoEntries {
         let usable = self
             .fifo_size_entries
             .get()
             .saturating_sub(Self::RESERVED_ENTRIES);
-        FifoEntries(usable).bytes()
+        FifoEntries(usable)
+    }
+
+    /// [`Self::usable_capacity`] in bytes.
+    pub const fn usable_capacity_bytes(&self) -> u64 {
+        self.usable_capacity().bytes()
     }
 
     /// FIFO Space Remaining of section 8.2.5, in bytes:
