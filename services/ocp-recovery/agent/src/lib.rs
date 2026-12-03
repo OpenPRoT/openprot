@@ -12,6 +12,8 @@
 //! returns a [`PushError`]. [`RecoverySequence`] runs the Recovery Agent
 //! sequence around the push (the capability check, the status waits, the
 //! `RECOVERY_CTRL` writes and the activation) and reports the end state.
+//! With an [`ImageSource`], the sequence pushes the image of each image index
+//! the device requests, up to a [`MaxImages`] limit.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -19,6 +21,7 @@
 
 mod error;
 mod image_push;
+mod image_source;
 mod recovery_sequence;
 mod register_access;
 mod register_reads;
@@ -27,8 +30,9 @@ mod script;
 
 pub use error::AgentError;
 pub use image_push::{ImageMultiple, ImagePush, ImageSizeError, PushError, PushProgress};
+pub use image_source::{ImageLookup, ImageSource};
 pub use recovery_sequence::{
-    ActivationCount, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
+    ActivationCount, MaxImages, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
 };
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
