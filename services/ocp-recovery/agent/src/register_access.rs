@@ -16,6 +16,19 @@ pub trait RegisterAccess {
     /// Why an access did not complete, for example a bus fault.
     type Error;
 
+    /// Writes `bytes` to `command`, with the framing of the transport.
+    ///
+    /// A device that ACKs the bytes and then refuses the write reports the
+    /// refusal in `DEVICE_STATUS` byte 1, so `write` returns `Ok` for the
+    /// refused write. Section 8.2.5 requires the device to NACK a transfer
+    /// that would advance the write index to the read index, so the access
+    /// fails and `write` returns the error of the transport.
+    ///
+    /// # Errors
+    ///
+    /// When the access fails, `write` returns the error of the transport.
+    fn write(&mut self, command: RecoveryCommand, bytes: &[u8]) -> Result<(), Self::Error>;
+
     /// Reads `command`. When the access completes, `read` calls `parse`
     /// once with the register bytes of the response, without the framing
     /// of the transport, such as the SMBus byte count or the PEC.
@@ -32,6 +45,18 @@ pub trait RegisterAccess {
         command: RecoveryCommand,
         parse: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, Self::Error>;
+}
+
+/// Writes `bytes` to `command`. When the access fails, `write_register`
+/// returns [`AgentError::Access`] with `command`.
+pub(crate) fn write_register<R: RegisterAccess>(
+    regs: &mut R,
+    command: RecoveryCommand,
+    bytes: &[u8],
+) -> Result<(), AgentError<R::Error>> {
+    // The transport error does not carry the command, so `map_err` adds it.
+    regs.write(command, bytes)
+        .map_err(|error| AgentError::Access { command, error })
 }
 
 /// Reads the register `T`. When the access fails, `read_register` returns
