@@ -27,6 +27,7 @@
 
 * [Architecture](./architecture.md)
 * [Coding Style](./coding-style.md)
+* [API Contract Review](./api-contract-review.md)
 * [Contributing](./contributing.md)
 * [Development Process](./development-process.md)
 * [Supply Chain Security (SLSA)](./supply-chain.md)
