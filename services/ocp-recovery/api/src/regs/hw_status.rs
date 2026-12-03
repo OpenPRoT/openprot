@@ -249,15 +249,24 @@ impl HwStatus {
         self.vendor_hw_status
     }
 
-    /// The composite temperature, or `Err` with the temperature byte when no
-    /// [`CompositeTemperature`] encodes to the temperature byte.
+    /// The composite temperature.
+    ///
+    /// # Errors
+    ///
+    /// `composite_temperature` returns the temperature byte as `Err` for a
+    /// byte between the `SensorFailure` byte and the `MIN_CELSIUS` byte,
+    /// which no [`CompositeTemperature`] encodes to.
     pub fn composite_temperature(&self) -> Result<CompositeTemperature, u8> {
         CompositeTemperature::from_byte(self.composite_temp).ok_or(self.composite_temp)
     }
 
     /// How many bytes of vendor-specific hardware status follow the fixed
-    /// fields, or `Err` with the length byte when the length byte is above
-    /// [`VendorSpecificHardwareStatusLen::MAX`].
+    /// fields.
+    ///
+    /// # Errors
+    ///
+    /// `vendor_specific_hardware_status_len` returns the length byte as `Err`
+    /// when the length byte is above [`VendorSpecificHardwareStatusLen::MAX`].
     pub fn vendor_specific_hardware_status_len(
         &self,
     ) -> Result<VendorSpecificHardwareStatusLen, u8> {
