@@ -1,0 +1,7 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+# Source here predates edition 2024 (for example, it uses `gen` as an
+# identifier), so the root edition does not apply.
+edition = "2021"
+style_edition = "2021"
