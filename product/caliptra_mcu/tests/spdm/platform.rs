@@ -25,8 +25,14 @@
 //!
 //! TODO: replace the quote with EAT evidence (OpenPRoT/openprot#850).
 //!
-//! There is no heap: scratch comes from a small fixed pool, and the
-//! persistent allocator and session cryptography are unsupported.
+//! The session cryptography uses the Caliptra core: ECDH, HKDF, HMAC and
+//! AES-256-GCM through its cryptographic mailbox. A key is a `Cmk`, so the
+//! secrets of a session do not cross the mailbox in the clear. The MCTP
+//! transport does not carry secured messages, so the stack does not
+//! advertise sessions and does not call this code.
+//!
+//! There is no heap: scratch comes from a small fixed pool, and a persistent
+//! allocation holds its value inline.
 //!
 //! The nonces of `CHALLENGE_AUTH` and `MEASUREMENTS` come from the Caliptra
 //! random number generator.
@@ -52,11 +58,16 @@ use spdm_traits::{
     SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport,
     SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
+use veer_cmk::{CaliptraKeys, Cmk};
 use veer_dpe::CaliptraDpe;
+use veer_ecdh::{CaliptraEcdh, EcdhContext, CONTEXT_WORDS, EXCHANGE_DATA_SIZE};
+use veer_hkdf::CaliptraHkdf;
+use veer_hmac::CaliptraHmac;
 use veer_mailbox::Mailbox;
 use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_rng::CaliptraRng;
 use veer_sha::{CaliptraSha, Sha384State};
+use veer_spdm_aes_gcm::{CaliptraSpdmAesGcm, MessageKey, TAG_SIZE};
 
 /// The largest SPDM message that the responder sends or receives, which
 /// fits in the 1032 bytes that the MCTP server accepts.
@@ -122,6 +133,22 @@ impl<T: ?Sized> Deref for Never<'_, T> {
 impl<T: ?Sized> DerefMut for Never<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         match self.0 {}
+    }
+}
+
+/// A persistent allocation: the value, held inline.
+pub struct Inline<T>(T);
+
+impl<T> Deref for Inline<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for Inline<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
     }
 }
 
@@ -497,7 +524,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
     where
         Self: 'a;
     type LargeBuf = LargeBuf;
-    type PersistentBox<T: Sized + 'static> = Never<'static, T>;
+    type PersistentBox<T: Sized + 'static> = Inline<T>;
 
     fn alloc<T: Sized>(&self, _io: &impl SpdmPalIo, _value: T) -> PalResult<Self::Box<'_, T>> {
         Err(NOT_IMPLEMENTED)
@@ -530,8 +557,8 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
         Ok(bytes)
     }
 
-    fn alloc_persistent<T: Sized + 'static>(&self, _value: T) -> PalResult<Self::PersistentBox<T>> {
-        Err(NOT_IMPLEMENTED)
+    fn alloc_persistent<T: Sized + 'static>(&self, value: T) -> PalResult<Self::PersistentBox<T>> {
+        Ok(Inline(value))
     }
 }
 
@@ -736,79 +763,152 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalMeasurements for VeerPal<'_, '_,
     }
 }
 
-// ---- session crypto (unsupported: no KEY_EXCHANGE in this test) ------------
+// ---- session crypto (Caliptra core) ----------------------------------------
+
+/// Size in bytes of the ECDH context that the stack keeps between
+/// `ecdh_generate` and `ecdh_finish`.
+const ECDH_CONTEXT_SIZE: usize = CONTEXT_WORDS * 4;
+
+/// Size in bytes of the key that `hkdf_expand` returns.
+const EXPANDED_KEY_SIZE: u32 = 48;
 
 impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_, C, S> {
-    type Key = ();
+    type Key = Cmk;
 
-    fn ecdh_generate(&self, _: &impl SpdmPalIo, _: &mut [u8], _: &mut [u8]) -> PalResult<()> {
-        Err(NOT_IMPLEMENTED)
+    fn ecdh_generate(
+        &self,
+        _io: &impl SpdmPalIo,
+        context: &mut [u8],
+        exchange_data: &mut [u8],
+    ) -> PalResult<()> {
+        let context: &mut [u8; ECDH_CONTEXT_SIZE] = context.try_into().map_err(|_| INVARIANT)?;
+        let exchange_data: &mut [u8; EXCHANGE_DATA_SIZE] =
+            exchange_data.try_into().map_err(|_| INVARIANT)?;
+        let generated = CaliptraEcdh::new(self.mailbox)
+            .generate(exchange_data)
+            .map_err(|_| INVARIANT)?;
+        *context = zerocopy::transmute!(*generated.as_words());
+        Ok(())
     }
 
-    fn ecdh_finish(&self, _: &impl SpdmPalIo, _: &[u8], _: &[u8]) -> PalResult<Self::Key> {
-        Err(NOT_IMPLEMENTED)
+    fn ecdh_finish(
+        &self,
+        _io: &impl SpdmPalIo,
+        context: &[u8],
+        peer_exchange_data: &[u8],
+    ) -> PalResult<Self::Key> {
+        let context: &[u8; ECDH_CONTEXT_SIZE] = context.try_into().map_err(|_| INVARIANT)?;
+        let peer_exchange_data: &[u8; EXCHANGE_DATA_SIZE] =
+            peer_exchange_data.try_into().map_err(|_| INVARIANT)?;
+        let context = EcdhContext::from_words(zerocopy::transmute!(*context));
+        CaliptraEcdh::new(self.mailbox)
+            .finish(&context, peer_exchange_data)
+            .map_err(|_| INVARIANT)
     }
 
     fn hkdf_extract_bytes(
         &self,
-        _: &impl SpdmPalIo,
-        _: &[u8],
-        _: &Self::Key,
+        io: &impl SpdmPalIo,
+        salt: &[u8],
+        ikm: &Self::Key,
     ) -> PalResult<Self::Key> {
-        Err(NOT_IMPLEMENTED)
+        let salt = self.import_key(io, salt)?;
+        self.hkdf_extract_key(io, &salt, ikm)
     }
 
     fn hkdf_extract_key(
         &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: &Self::Key,
+        _io: &impl SpdmPalIo,
+        salt: &Self::Key,
+        ikm: &Self::Key,
     ) -> PalResult<Self::Key> {
-        Err(NOT_IMPLEMENTED)
+        CaliptraHkdf::new(self.mailbox)
+            .extract(salt, ikm)
+            .map_err(|_| INVARIANT)
     }
 
     fn hkdf_expand(
         &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: u32,
-        _: &[u8],
+        _io: &impl SpdmPalIo,
+        prk: &Self::Key,
+        key_size: u32,
+        info: &[u8],
     ) -> PalResult<Self::Key> {
-        Err(NOT_IMPLEMENTED)
+        if key_size != EXPANDED_KEY_SIZE {
+            return Err(NOT_IMPLEMENTED);
+        }
+        CaliptraHkdf::new(self.mailbox)
+            .expand(prk, info)
+            .map_err(|_| INVARIANT)
     }
 
-    fn hmac(&self, _: &impl SpdmPalIo, _: &Self::Key, _: &[u8], _: &mut [u8]) -> PalResult<usize> {
-        Err(NOT_IMPLEMENTED)
+    fn hmac(
+        &self,
+        _io: &impl SpdmPalIo,
+        key: &Self::Key,
+        data: &[u8],
+        out: &mut [u8],
+    ) -> PalResult<usize> {
+        let mac = CaliptraHmac::new(self.mailbox)
+            .hmac_sha384(key, data)
+            .map_err(|_| INVARIANT)?;
+        let mac = mac.as_bytes();
+        out.get_mut(..mac.len())
+            .ok_or(INVARIANT)?
+            .copy_from_slice(mac);
+        Ok(mac.len())
     }
 
-    fn import_key(&self, _: &impl SpdmPalIo, _: &[u8]) -> PalResult<Self::Key> {
-        Err(NOT_IMPLEMENTED)
+    // The key crosses the mailbox in the clear. The stack imports only
+    // values that are not secret: the salts of HKDF-Extract.
+    fn import_key(&self, _io: &impl SpdmPalIo, data: &[u8]) -> PalResult<Self::Key> {
+        CaliptraKeys::new(self.mailbox)
+            .import_hmac_key(data)
+            .map_err(|_| INVARIANT)
     }
 
     fn aead_encrypt(
         &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: u8,
-        _: u64,
-        _: &[u8],
-        _: &[u8],
-        _: &mut [u8],
-    ) -> PalResult<(usize, [u8; 16])> {
-        Err(NOT_IMPLEMENTED)
+        _io: &impl SpdmPalIo,
+        key: &Self::Key,
+        spdm_version: u8,
+        seq: u64,
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> PalResult<(usize, [u8; TAG_SIZE])> {
+        let ciphertext = ciphertext.get_mut(..plaintext.len()).ok_or(INVARIANT)?;
+        let key = MessageKey {
+            key,
+            spdm_version,
+            sequence_number: seq,
+        };
+        let tag = CaliptraSpdmAesGcm::new(self.mailbox)
+            .encrypt(key, aad, plaintext, ciphertext)
+            .map_err(|_| INVARIANT)?;
+        Ok((plaintext.len(), tag))
     }
 
     fn aead_decrypt(
         &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: u8,
-        _: u64,
-        _: &[u8],
-        _: &[u8],
-        _: &[u8; 16],
-        _: &mut [u8],
+        _io: &impl SpdmPalIo,
+        key: &Self::Key,
+        spdm_version: u8,
+        seq: u64,
+        aad: &[u8],
+        ciphertext: &[u8],
+        tag: &[u8; TAG_SIZE],
+        plaintext: &mut [u8],
     ) -> PalResult<usize> {
-        Err(NOT_IMPLEMENTED)
+        let plaintext = plaintext.get_mut(..ciphertext.len()).ok_or(INVARIANT)?;
+        let key = MessageKey {
+            key,
+            spdm_version,
+            sequence_number: seq,
+        };
+        CaliptraSpdmAesGcm::new(self.mailbox)
+            .decrypt(key, aad, ciphertext, tag, plaintext)
+            .map_err(|_| INVARIANT)?;
+        Ok(ciphertext.len())
     }
 }
