@@ -6,14 +6,14 @@
 use openprot_ocp_recovery_api::regs::UndefinedRecoveryState;
 use openprot_ocp_recovery_api::{RecoveryCommand, ResponseError};
 
-/// Why a register read of the Recovery Agent fails: the transport fails the
-/// access, or the Recovery Agent refuses the response of the device.
+/// Why a register access of the Recovery Agent fails: the transport fails
+/// the access, or the Recovery Agent refuses the response of the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentError<E> {
     /// The access to `command` did not complete.
     Access {
         /// The command of the access, so a caller can tell which access
-        /// failed without tracking which read it made.
+        /// failed without tracking which access it made.
         command: RecoveryCommand,
         /// The error of the transport, which the Recovery Agent passes on
         /// unchanged.
