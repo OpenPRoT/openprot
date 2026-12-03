@@ -52,7 +52,7 @@ type Watchdogs = BootWatchdogs<N>;
 /// them. Two checkpoints so the inner walk exercises re-arm-on-progress
 /// (`bl1` then `kernel`). Probe ids are progress thresholds: the reader
 /// reports `Booted` once its internal level reaches the threshold.
-const SOC: DeviceConfig<u8, u8> = DeviceConfig::new(
+const SOC: DeviceConfig<u8, u8, ()> = DeviceConfig::new(
     "soc",
     0,
     &[
