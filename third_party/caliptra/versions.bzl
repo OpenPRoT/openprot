@@ -39,7 +39,7 @@ plans/uprevpy.md under "bump / release / latest — dual-write path".
 CALIPTRA_VERSIONS = {
     "caliptra_cfi": "72c75dc70cde4120a9ce149d4f5cb21621399958",
     "caliptra_dpe": "f2b7121b69aa2bd05e69cee57f7a6993a07e5fef",
-    "caliptra_mcu_sw": "cdb40e98bbe8e18f02278b5dcf1efae9392a65f5",
+    "caliptra_mcu_sw": "56adb3ec0edc5228d347ed67ee2deb75273ac0b8",
     "caliptra_sw": "757b7445b18483d624612f03b195cbff2b415963",
     "release_tag": "",
     "ureg": "4762ed5eef323a4267720a6b6da287c88738f901",
