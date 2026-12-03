@@ -243,6 +243,13 @@
       "type": "ANALYZER"
     },
     {
+      "name": "rust_toolchain_check",
+      "description": "Fail if rust-toolchain.toml names a different nightly than the Bazel rustc",
+      "use_config": "bazel_default",
+      "target": "//presubmit:rust_toolchain_check",
+      "type": "ANALYZER"
+    },
+    {
       "name": "zero_test_audit",
       "description": "Fail if a rust_test target in ci_tests ran zero tests",
       "build_config": {
@@ -265,7 +272,8 @@
         "format",
         "lockfile_check",
         "memory_layout",
-        "presubmit_checks"
+        "presubmit_checks",
+        "rust_toolchain_check"
       ],
       "builds": [
         "clippy"

@@ -79,6 +79,10 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+    # This installs stable only to get rustup. The steps below run in the
+    # checkout, so rustup then switches to the nightly that rust-toolchain.toml
+    # names, and cargo-audit and cargo-deny are built and run with that nightly.
+    # presubmit/rust_toolchain_check.py keeps that file in step with Bazel's rustc.
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       with:
