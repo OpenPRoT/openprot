@@ -1,0 +1,24 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Recovery Agent side of OCP Secure Firmware Recovery, version 1.2.
+//!
+//! The Recovery Agent reads the recovery registers of the device through
+//! [`RegisterAccess`], which the transport implements. The crate decodes
+//! each response with the register layouts of `openprot_ocp_recovery_api`,
+//! so a read returns the decoded register or an [`AgentError`] that names
+//! the command.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod error;
+mod register_access;
+mod register_reads;
+#[cfg(test)]
+mod script;
+
+pub use error::AgentError;
+pub use register_access::RegisterAccess;
+pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
