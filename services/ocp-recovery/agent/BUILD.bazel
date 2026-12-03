@@ -1,7 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "ocp_recovery_agent",
@@ -11,6 +11,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//services/ocp-recovery/api:ocp_recovery_api",
+        "//util/io",
     ],
 )
 
@@ -21,5 +22,15 @@ rust_test(
     crate = ":ocp_recovery_agent",
     deps = [
         "@rust_crates//:zerocopy",
+    ],
+)
+
+# Compiles the examples in the doc comments.
+rust_doc_test(
+    name = "ocp_recovery_agent_doc_test",
+    crate = ":ocp_recovery_agent",
+    deps = [
+        "//services/ocp-recovery/api:ocp_recovery_api",
+        "//util/io",
     ],
 )
