@@ -171,7 +171,7 @@ pub struct SoftFlash<C: PageController> {
 
 impl<C: PageController> SoftFlash<C> {
     pub fn new(controller: C) -> Self {
-        const { assert!(ERASE_SIZE % C::ERASE_OP_SIZE == 0) };
+        const { assert!(ERASE_SIZE.is_multiple_of(C::ERASE_OP_SIZE)) };
         Self { controller }
     }
 

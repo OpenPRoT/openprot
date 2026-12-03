@@ -251,7 +251,7 @@ fn restarts_the_watchdog() {
     let mut steps = 0u32;
     let log = run_until(&mut hw, |m, _| {
         steps = steps.wrapping_add(1);
-        steps % 1000 == 0 && mtime(m).wrapping_sub(start) > 2 * period
+        steps.is_multiple_of(1000) && mtime(m).wrapping_sub(start) > 2 * period
     });
     assert!(
         mtime(&mut hw).wrapping_sub(start) > 2 * period,

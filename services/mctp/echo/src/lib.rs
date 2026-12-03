@@ -105,7 +105,7 @@ pub fn run_with_peer_round_trip_limit<C: MctpClient, L: openprot_mctp_api::MctpL
         iteration = iteration.wrapping_add(1);
 
         // Periodically try to send a test message to the peer.
-        if iteration % send_interval == 0
+        if iteration.is_multiple_of(send_interval)
             && completed_round_trips < max_round_trips
             && let Ok(mut req) = stack.req(peer_eid, 100)
         {

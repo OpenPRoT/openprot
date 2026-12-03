@@ -156,11 +156,10 @@ impl Mmio for MmioBlock {
 /// Call `f` with each little-endian 32-bit word of `bytes`; a 1 to 3 byte tail
 /// is zero padded.
 fn for_each_word_le(bytes: &[u8], mut f: impl FnMut(u32)) {
-    let mut chunks = bytes.chunks_exact(4);
-    for chunk in &mut chunks {
-        f(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    let (chunks, rem) = bytes.as_chunks::<4>();
+    for chunk in chunks {
+        f(u32::from_le_bytes(*chunk));
     }
-    let rem = chunks.remainder();
     if !rem.is_empty() {
         let mut tmp = [0u8; 4];
         tmp[..rem.len()].copy_from_slice(rem);

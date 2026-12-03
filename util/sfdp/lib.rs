@@ -196,7 +196,7 @@ impl<'a> BasicFlashParams<'a> {
         }
         // Types 1,2 live in DW8; types 3,4 in DW9. Even indices are the upper half.
         let dw = self.dword(8 + (idx - 1) / 2)?;
-        let half = if idx % 2 == 0 { dw >> 16 } else { dw };
+        let half = if idx.is_multiple_of(2) { dw >> 16 } else { dw };
         let exp = (half & 0xFF) as u8;
         if exp == 0 {
             return None;

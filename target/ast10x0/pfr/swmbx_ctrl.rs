@@ -72,7 +72,7 @@ impl<T> SharedRegion<T> {
     pub const unsafe fn from_addr(addr: usize) -> Self {
         assert!(addr != 0, "region base is null");
         assert!(
-            addr % core::mem::align_of::<T>() == 0,
+            addr.is_multiple_of(core::mem::align_of::<T>()),
             "region base is misaligned for T"
         );
         // SAFETY: non-null is asserted above; full validity is guaranteed by

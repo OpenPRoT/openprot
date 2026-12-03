@@ -167,12 +167,13 @@ impl FpgaHost {
                     let word_count = FLASH_PAGE_SIZE / 4;
                     // re-borrow to avoid borrow checker
                     let flash_ctrl = self.flash_ctrl_regs(is_primary);
-                    for i in 0..word_count {
-                        let byte_offset = i * 4;
-                        let value = u32::from_le_bytes(
-                            page_data[byte_offset..byte_offset + 4].try_into().unwrap(),
-                        );
-                        flash_ctrl.buffer[i].set(value);
+                    for (slot, word) in flash_ctrl
+                        .buffer
+                        .iter()
+                        .take(word_count)
+                        .zip(page_data.as_chunks::<4>().0)
+                    {
+                        slot.set(u32::from_le_bytes(*word));
                     }
                 }
                 2 => {
