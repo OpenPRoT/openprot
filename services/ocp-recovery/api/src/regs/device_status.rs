@@ -411,6 +411,16 @@ impl DeviceStatus {
     }
 }
 
+/// Field reads only the Recovery Agent uses.
+impl DeviceStatus {
+    /// The protocol error field of a `DeviceStatus` parsed from a response.
+    /// The device cleared the field when it sent the response, so the value
+    /// `protocol_error` returns is the only copy.
+    pub fn protocol_error(&self) -> ProtocolError {
+        self.protocol_error
+    }
+}
+
 /// The command table gives `DEVICE_STATUS` a range of lengths, so the default
 /// [`RecoveryRegister::parse`] reads bytes 0 to 6 and skips the vendor status.
 /// `parse` does not compare the length of the vendor status with byte 6.
@@ -487,6 +497,14 @@ mod tests {
             status.as_bytes()[offset_of!(DeviceStatus, protocol_error)],
             ProtocolError::NoError as u8
         );
+    }
+
+    #[test]
+    fn protocol_error_returns_the_field_of_a_parsed_response() {
+        let mut bytes = [0u8; DeviceStatus::SIZE];
+        bytes[offset_of!(DeviceStatus, protocol_error)] = ProtocolError::LengthWriteError as u8;
+        let status = DeviceStatus::parse(&bytes).unwrap();
+        assert_eq!(status.protocol_error(), ProtocolError::LengthWriteError);
     }
 
     #[test]
