@@ -460,21 +460,20 @@ const fn agent_writes(region: FifoRegionType) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use openprot_ocp_recovery_api::regs::ComponentMemorySpace;
+    use openprot_ocp_recovery_api::regs::{ComponentMemorySpace, DeviceState};
     use openprot_ocp_recovery_api::ResponseError;
     use util_io::ByteReadError;
 
     use super::*;
-    use crate::script::{BrokenImage, BusFault, Expect, ScriptedDevice, SliceImage};
+    use crate::script::{
+        self, fifo_status_with, BrokenImage, BusFault, Expect, ScriptedDevice, SliceImage,
+    };
 
     /// The component memory space the tests push into.
     const CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
 
     /// The max transfer size the scripted device reports.
     const MAX_TRANSFER_ENTRIES: u32 = 2;
-
-    /// The FIFO size the scripted device reports.
-    const FIFO_SIZE_ENTRIES: u32 = 16;
 
     /// An image of 1 chunk of the max transfer size, then 1 entry.
     const IMAGE: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -486,24 +485,9 @@ mod tests {
     /// [`IMAGE`] needs.
     const STEP_LIMIT: usize = 100;
 
-    /// `DEVICE_STATUS` bytes 0 to 6: Recovery Pending (0x4), the protocol
-    /// error in byte 1, then no reason code, heartbeat and vendor status.
+    /// [`script::device_status`] with Recovery Pending (0x4) and `error`.
     fn device_status(error: ProtocolError) -> Expect {
-        Expect::Read(
-            RecoveryCommand::DeviceStatus,
-            vec![0x4, error as u8, 0, 0, 0, 0, 0],
-        )
-    }
-
-    /// `INDIRECT_FIFO_STATUS` with the empty bit (bit 0), the region type and
-    /// the max transfer size as given, the indices at 0 and
-    /// [`FIFO_SIZE_ENTRIES`].
-    fn fifo_status_with(empty: bool, region: FifoRegionType, max_transfer_entries: u32) -> Expect {
-        let mut bytes = vec![u8::from(empty), region as u8, 0, 0];
-        for field in [0, 0, FIFO_SIZE_ENTRIES, max_transfer_entries] {
-            bytes.extend_from_slice(&field.to_le_bytes());
-        }
-        Expect::Read(RecoveryCommand::IndirectFifoStatus, bytes)
+        script::device_status(DeviceState::RecoveryPending, error)
     }
 
     /// [`fifo_status_with`] for the code region and [`MAX_TRANSFER_ENTRIES`].

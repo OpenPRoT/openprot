@@ -6,7 +6,10 @@
 
 use std::collections::VecDeque;
 
-use openprot_ocp_recovery_api::RecoveryCommand;
+use openprot_ocp_recovery_api::regs::{
+    DeviceState, FifoRegionType, HeartbeatPeriod, MaxResponseTime, ProtCap, ProtocolError,
+};
+use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
 use util_io::{ByteReadError, ByteSource};
 
 use crate::RegisterAccess;
@@ -134,4 +137,47 @@ impl ByteSource for BrokenImage {
     fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> Result<(), ByteReadError> {
         Err(ByteReadError::Storage)
     }
+}
+
+/// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any count
+/// works.
+const TEST_CMS_COUNT: u8 = 1;
+
+/// The exponent of the maximum response time in the test `PROT_CAP`. No test
+/// reads the response time, so any exponent works.
+const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
+
+/// A `PROT_CAP` that advertises `capabilities`.
+pub fn prot_cap(capabilities: Capabilities) -> ProtCap {
+    ProtCap::new(
+        capabilities,
+        TEST_CMS_COUNT,
+        MaxResponseTime {
+            exponent: TEST_MAX_RESPONSE_TIME_EXPONENT,
+        },
+        HeartbeatPeriod::NOT_SUPPORTED,
+    )
+}
+
+/// A read of `DEVICE_STATUS` bytes 0 to 6: `state` in byte 0, `error` in
+/// byte 1, then no reason code, heartbeat and vendor status.
+pub fn device_status(state: DeviceState, error: ProtocolError) -> Expect {
+    Expect::Read(
+        RecoveryCommand::DeviceStatus,
+        vec![state as u8, error as u8, 0, 0, 0, 0, 0],
+    )
+}
+
+/// The FIFO size that [`fifo_status_with`] reports.
+pub const FIFO_SIZE_ENTRIES: u32 = 16;
+
+/// A read of `INDIRECT_FIFO_STATUS` with the empty bit (bit 0), the region
+/// type and the max transfer size as given, the indices at 0 and
+/// [`FIFO_SIZE_ENTRIES`].
+pub fn fifo_status_with(empty: bool, region: FifoRegionType, max_transfer_entries: u32) -> Expect {
+    let mut bytes = vec![u8::from(empty), region as u8, 0, 0];
+    for field in [0, 0, FIFO_SIZE_ENTRIES, max_transfer_entries] {
+        bytes.extend_from_slice(&field.to_le_bytes());
+    }
+    Expect::Read(RecoveryCommand::IndirectFifoStatus, bytes)
 }
