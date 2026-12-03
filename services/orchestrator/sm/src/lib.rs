@@ -307,6 +307,12 @@ impl<const N: usize, const E: usize> Rot<N, E> {
             // It is also no longer live — the `AssertReset` above holds it.
             self.statuses[i].awaiting_boot = false;
             self.statuses[i].released = false;
+            // Gating also ends the failure streak (INV7: consecutive only).
+            // A `Restored` that arrives after the gating then starts a
+            // re-walk. With the old count, the same `Restored` could exhaust
+            // the retries and lock the platform over a component the state
+            // machine already isolated.
+            self.clear_retry_count(id);
         }
         true
     }
@@ -462,10 +468,7 @@ impl<const N: usize, const E: usize> Rot<N, E> {
     /// platform's `RecoveryUnavailable` path, so the two can never diverge.
     fn exhaust_recovery(&mut self, ctx: &mut Sink<E>, failed: ComponentId) -> Outcome {
         match self.gate_by_policy(ctx, failed) {
-            Gating::Gated => {
-                self.clear_retry_count(failed);
-                Outcome::Transition(State::PreSupervision)
-            }
+            Gating::Gated => Outcome::Transition(State::PreSupervision),
             // `Required`, or an unknown/missing id: report the component that
             // forced the halt, then lock down. The report precedes the
             // internal `Emit`, so it is actuated before the machine moves
