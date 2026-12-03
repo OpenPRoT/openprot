@@ -1223,6 +1223,10 @@ struct ScriptedVerifier {
     deadline: Option<u64>,
     /// Starts after this many have been made fail.
     fail_after: Option<u32>,
+    /// `cancel` fails and leaves the check running.
+    fail_cancel: core::cell::Cell<bool>,
+    /// A check was started while an earlier one was still running.
+    overlapped: bool,
 }
 
 impl ScriptedVerifier {
@@ -1235,6 +1239,8 @@ impl ScriptedVerifier {
             cancels: 0,
             deadline: None,
             fail_after: None,
+            fail_cancel: core::cell::Cell::new(false),
+            overlapped: false,
         }
     }
 }
@@ -1248,6 +1254,9 @@ impl Verifier for ScriptedVerifier {
         _image: &mut impl ImageSource,
     ) -> Result<(), VerifierError> {
         self.starts += 1;
+        if self.running {
+            self.overlapped = true;
+        }
         if self.fail_after.is_some_and(|n| self.starts > n) {
             return Err(VerifierError);
         }
@@ -1280,6 +1289,9 @@ impl Verifier for ScriptedVerifier {
 
     fn cancel(&mut self) -> Result<(), VerifierError> {
         self.cancels += 1;
+        if self.fail_cancel.get() {
+            return Err(VerifierError);
+        }
         self.running = false;
         Ok(())
     }
@@ -1581,6 +1593,72 @@ fn a_check_that_cannot_start_still_voids_the_recorded_svn() {
         driver.commit_svn_floor(C0),
         Err(DriverError::NoVerifiedImage),
         "the earlier reading must be gone"
+    );
+}
+
+// Follow-up to #751. A verified image's SVN must not survive a restage: until
+// the new image is checked, no earlier reading may reach the anti-rollback
+// commit. `start_verify` voids the SVN, but `stage_firmware` does not.
+#[test]
+fn restaging_voids_the_recorded_svn() {
+    let mut driver = scripted_driver(0, Scripted::Done(AUTHENTICATED));
+    driver.stage_firmware(C0).unwrap();
+    driver.start_verify(C0).unwrap();
+    assert_eq!(
+        driver.poll_verify(0),
+        Ok(Some(Event::VerificationPassed(C0)))
+    );
+
+    // A new image is staged and has not been checked.
+    driver.stage_firmware(C0).unwrap();
+
+    assert_eq!(
+        driver.commit_svn_floor(C0),
+        Err(DriverError::NoVerifiedImage),
+        "the SVN of the image that was replaced must be gone"
+    );
+}
+
+// Follow-up to #751. One check is outstanding at a time. When the verifier
+// cannot cancel the outstanding check, the driver must not go on to start a
+// second one while the first is still running.
+#[test]
+fn a_failed_cancel_does_not_let_a_second_check_start() {
+    let mut driver = scripted_driver(u32::MAX, Scripted::Done(AUTHENTICATED));
+    driver.stage_firmware(C0).unwrap();
+    driver.start_verify(C0).unwrap();
+
+    // The cancel fails and the first check keeps running.
+    driver.board().verifier.fail_cancel.set(true);
+    assert_eq!(driver.stage_firmware(C0), Err(DriverError::VerifierFault));
+    driver.board().verifier.fail_cancel.set(false);
+
+    // The caller goes on regardless.
+    driver.stage_firmware(C0).unwrap();
+    driver.start_verify(C0).unwrap();
+
+    assert!(
+        !driver.board().verifier.overlapped,
+        "a check was started while the previous one was still running"
+    );
+}
+
+// Follow-up to #751. The case the issue first described: a failed cancel inside
+// `start_verify` leaves an old SVN in place. The state rules say it cannot
+// happen: an outstanding check is always the component being started, and its
+// SVN was voided when that check began. This pins that the doc holds.
+#[test]
+fn a_failed_cancel_in_start_verify_leaves_no_recorded_svn() {
+    let mut driver = scripted_driver(u32::MAX, Scripted::Done(AUTHENTICATED));
+    driver.stage_firmware(C0).unwrap();
+    driver.start_verify(C0).unwrap();
+    driver.board().verifier.fail_cancel.set(true);
+
+    assert_eq!(driver.start_verify(C0), Err(DriverError::VerifierFault));
+
+    assert_eq!(
+        driver.commit_svn_floor(C0),
+        Err(DriverError::NoVerifiedImage)
     );
 }
 
