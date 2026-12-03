@@ -614,6 +614,36 @@ fn component_ready_during_the_walk_ends_the_streak() {
     assert_eq!(attempts_for(&effects, C0), [0, 0]);
 }
 
+/// A cascade that gates a `Required` dependent during the recovery of the
+/// dependent also ends the streak of the dependent. The `Restored` that
+/// arrives after the gating starts a re-walk. With the old count, the same
+/// `Restored` would exhaust the retries and lock the platform.
+#[test]
+fn gating_mid_recovery_ends_the_streak_of_the_gated_component() {
+    let (effects, state) = drive_with_cap(
+        chain(&[
+            (C0, ComponentAttrs::passive_cascading()),
+            (C1, ComponentAttrs::passive_required().with_depends_on(C0)),
+            (C2, ComponentAttrs::passive_required()),
+        ]),
+        2,
+        &[
+            BOOT,
+            Event::VerificationPassed(C0),
+            Event::VerificationFailed(C1), // C1 enters Recovering, attempt 0
+            Event::Restored(C1),           // count 1 < 2, re-walk
+            Event::VerificationPassed(C0),
+            Event::VerificationFailed(C1), // C1 enters Recovering, attempt 1
+            Event::CorruptionDetected(C0), // the cascade gates C0 and C1
+            Event::Restored(C1),           // count cleared by the gating, re-walk
+        ],
+    );
+
+    assert_eq!(state, State::PreSupervision);
+    assert!(!effects.contains(&Effect::LatchLockdown));
+    assert!(!effects.contains(&Effect::ReportRecoveryFailed(C1)));
+}
+
 /// Retry budgets are **per component**, not a single global counter. Two
 /// required components each fail exactly once (well under `max_retry = 2`)
 /// in an interleaved recovery sequence before the chain finally settles.
