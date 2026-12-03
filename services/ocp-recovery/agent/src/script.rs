@@ -6,8 +6,13 @@
 
 use std::collections::VecDeque;
 
-use openprot_ocp_recovery_api::RecoveryCommand;
+use openprot_ocp_recovery_api::regs::{
+    DeviceStatus, FifoRegionType, HeartbeatPeriod, MaxResponseTime, ProtCap, ProtocolError,
+    ReportedState,
+};
+use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
 use util_io::{ByteReadError, ByteSource};
+use zerocopy::IntoBytes;
 
 use crate::RegisterAccess;
 
@@ -134,4 +139,57 @@ impl ByteSource for BrokenImage {
     fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> Result<(), ByteReadError> {
         Err(ByteReadError::Storage)
     }
+}
+
+/// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any count
+/// works.
+const TEST_CMS_COUNT: u8 = 1;
+
+/// The maximum response time in each `PROT_CAP` from [`prot_cap`]. A test
+/// that reads the response time builds `PROT_CAP` with [`prot_cap_with`], so
+/// [`prot_cap`] can use any exponent.
+pub const TEST_MAX_RESPONSE_TIME: MaxResponseTime = MaxResponseTime { exponent: 0 };
+
+/// A `PROT_CAP` that advertises `capabilities`.
+pub fn prot_cap(capabilities: Capabilities) -> ProtCap {
+    prot_cap_with(capabilities, TEST_MAX_RESPONSE_TIME)
+}
+
+/// A `PROT_CAP` that advertises `capabilities` and `max_response_time`.
+pub fn prot_cap_with(capabilities: Capabilities, max_response_time: MaxResponseTime) -> ProtCap {
+    ProtCap::new(
+        capabilities,
+        TEST_CMS_COUNT,
+        max_response_time,
+        HeartbeatPeriod::NOT_SUPPORTED,
+    )
+}
+
+/// A read of `DEVICE_STATUS` with the state and the reason code of
+/// `reported`, `error` in the protocol error field, and the other fields of
+/// [`DeviceStatus::pending`].
+pub fn device_status(reported: ReportedState, error: ProtocolError) -> Expect {
+    let mut status = DeviceStatus::pending();
+    status.set_state(reported);
+    status.set_protocol_error(error);
+    Expect::Read(RecoveryCommand::DeviceStatus, status.as_bytes().to_vec())
+}
+
+/// The FIFO size the scripted device reports.
+pub const FIFO_SIZE_ENTRIES: u32 = 16;
+
+/// A read of `INDIRECT_FIFO_STATUS` with the empty bit (bit 0), the region
+/// type, the FIFO size and the max transfer size as given, and both indices
+/// at 0.
+pub fn fifo_status_with(
+    empty: bool,
+    region: FifoRegionType,
+    fifo_size_entries: u32,
+    max_transfer_entries: u32,
+) -> Expect {
+    let mut bytes = vec![u8::from(empty), region as u8, 0, 0];
+    for field in [0, 0, fifo_size_entries, max_transfer_entries] {
+        bytes.extend_from_slice(&field.to_le_bytes());
+    }
+    Expect::Read(RecoveryCommand::IndirectFifoStatus, bytes)
 }

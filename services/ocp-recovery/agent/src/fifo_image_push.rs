@@ -673,22 +673,21 @@ impl<'a> FifoImagePush<'a> {
 
 #[cfg(test)]
 mod tests {
-    use openprot_ocp_recovery_api::regs::{ComponentMemorySpace, DeviceStatus, FIFO_ENTRY_BYTES};
+    use openprot_ocp_recovery_api::regs::{ComponentMemorySpace, ReportedState, FIFO_ENTRY_BYTES};
     use openprot_ocp_recovery_api::ResponseError;
     use util_io::ByteReadError;
-    use zerocopy::IntoBytes;
 
     use super::*;
-    use crate::script::{BrokenImage, BusFault, Expect, ScriptedDevice, VecImage};
+    use crate::script::{
+        self, fifo_status_with, BrokenImage, BusFault, Expect, ScriptedDevice, VecImage,
+        FIFO_SIZE_ENTRIES,
+    };
 
     /// The component memory space the tests push into.
     const CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
 
     /// The max transfer size the scripted device reports.
     const MAX_TRANSFER_ENTRIES: u32 = 2;
-
-    /// The FIFO size the scripted device reports.
-    const FIFO_SIZE_ENTRIES: u32 = 16;
 
     const ENTRY_BYTES: usize = FIFO_ENTRY_BYTES as usize;
 
@@ -721,13 +720,11 @@ mod tests {
         .unwrap()
     }
 
-    /// `DEVICE_STATUS` with `error` in the protocol error field.
-    /// `FifoImagePush` reads only the protocol error, so the other fields
-    /// keep the values of [`DeviceStatus::pending`].
+    /// `FifoImagePush` reads only the protocol error and no state, so
+    /// `device_status` passes `StatusPending`, the state that
+    /// `DeviceStatus::pending` holds, and `error` to [`script::device_status`].
     fn device_status(error: ProtocolError) -> Expect {
-        let mut status = DeviceStatus::pending();
-        status.set_protocol_error(error);
-        Expect::Read(RecoveryCommand::DeviceStatus, status.as_bytes().to_vec())
+        script::device_status(ReportedState::StatusPending, error)
     }
 
     /// `INDIRECT_FIFO_CTRL` bytes: the CMS in byte 0, the reset byte, then
@@ -745,22 +742,6 @@ mod tests {
             RecoveryCommand::IndirectFifoCtrl,
             fifo_ctrl_bytes(CMS, reset, IMAGE_ENTRIES),
         )
-    }
-
-    /// `INDIRECT_FIFO_STATUS` with the empty bit (bit 0), the region type,
-    /// the FIFO size and the max transfer size as given, and both indices
-    /// at 0.
-    fn fifo_status_with(
-        empty: bool,
-        region: FifoRegionType,
-        fifo_size_entries: u32,
-        max_transfer_entries: u32,
-    ) -> Expect {
-        let mut bytes = vec![u8::from(empty), region as u8, 0, 0];
-        for field in [0, 0, fifo_size_entries, max_transfer_entries] {
-            bytes.extend_from_slice(&field.to_le_bytes());
-        }
-        Expect::Read(RecoveryCommand::IndirectFifoStatus, bytes)
     }
 
     fn fifo_status(empty: bool) -> Expect {
