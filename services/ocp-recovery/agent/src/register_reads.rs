@@ -42,13 +42,19 @@ pub fn read_prot_cap<R: RegisterAccess>(regs: &mut R) -> Result<ProtCap, AgentEr
 ///
 /// # Errors
 ///
-/// `read_device_status` returns [`AgentError::Response`] with
-/// [`ResponseError::LengthMismatch`] for a response shorter than
-/// [`DeviceStatus::SIZE`] or longer than the command table allows, and with
-/// [`ResponseError::UndefinedValue`] for a device state or a protocol error
-/// code that the spec does not define. The device also clears byte 1 for a
-/// response that `read_device_status` refuses, so the caller then holds no
-/// copy of the protocol error.
+/// `read_device_status` returns [`AgentError::Response`] with:
+///
+/// - [`ResponseError::LengthMismatch`]: the response is shorter than
+///   [`DeviceStatus::SIZE`] or longer than the command table allows.
+/// - [`ResponseError::UndefinedValue`]: byte 0 holds a device state that
+///   [`DeviceState`](openprot_ocp_recovery_api::regs::DeviceState) does not
+///   define.
+/// - [`ResponseError::UndefinedValue`]: byte 1 holds a protocol error code
+///   that [`ProtocolError`](openprot_ocp_recovery_api::regs::ProtocolError)
+///   does not define.
+///
+/// The device clears byte 1 when `read_device_status` refuses the response,
+/// so the caller then holds no copy of the protocol error.
 ///
 /// When the transport does not complete the read of `DEVICE_STATUS`,
 /// `read_device_status` returns [`AgentError::Access`], and the caller
