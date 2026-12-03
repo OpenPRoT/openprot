@@ -151,23 +151,32 @@ impl ByteSource for BrokenImage {
     }
 }
 
-/// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any
-/// count works.
+/// The CMS count of each `PROT_CAP` from [`prot_cap_with_response_time`].
+/// The Recovery Agent does not read the CMS count, so any count works.
 const TEST_CMS_COUNT: u8 = 1;
 
-/// The exponent of the maximum response time in the test `PROT_CAP`.
-/// No test reads the response time, so any exponent works.
-const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
+/// The maximum response time in each `PROT_CAP` from
+/// [`prot_cap_with_test_defaults`]. The `RecoverySequence` tests compare
+/// `RecoverySequence::max_response_time` after the read of such a `PROT_CAP`
+/// with `TEST_MAX_RESPONSE_TIME`, so any exponent works.
+pub const TEST_MAX_RESPONSE_TIME: MaxResponseTime = MaxResponseTime { exponent: 0 };
 
 /// A `PROT_CAP` that advertises `capabilities` and holds a fixed test value
 /// in every other field.
 pub fn prot_cap_with_test_defaults(capabilities: Capabilities) -> ProtCap {
+    prot_cap_with_response_time(capabilities, TEST_MAX_RESPONSE_TIME)
+}
+
+/// A `PROT_CAP` that advertises `capabilities` and `max_response_time` and
+/// holds a fixed test value in every other field.
+pub fn prot_cap_with_response_time(
+    capabilities: Capabilities,
+    max_response_time: MaxResponseTime,
+) -> ProtCap {
     ProtCap::new(
         capabilities,
         TEST_CMS_COUNT,
-        MaxResponseTime {
-            exponent: TEST_MAX_RESPONSE_TIME_EXPONENT,
-        },
+        max_response_time,
         HeartbeatPeriod::NOT_SUPPORTED,
     )
 }
@@ -180,6 +189,21 @@ pub fn device_status(reported: ReportedState, error: ProtocolError) -> ExpectedR
     status.set_device_status(reported);
     status.set_protocol_error(error);
     ExpectedRegisterAccess::Read(RecoveryCommand::DeviceStatus, status.as_bytes().to_vec())
+}
+
+/// A `PROT_CAP` read of `capabilities`.
+pub fn prot_cap_read(capabilities: Capabilities) -> ExpectedRegisterAccess {
+    ExpectedRegisterAccess::Read(
+        RecoveryCommand::ProtCap,
+        prot_cap_with_test_defaults(capabilities)
+            .as_bytes()
+            .to_vec(),
+    )
+}
+
+/// [`device_status`] of `reported` without a protocol error.
+pub fn device_status_no_error(reported: ReportedState) -> ExpectedRegisterAccess {
+    device_status(reported, ProtocolError::NoProtocolError)
 }
 
 /// The FIFO size the scripted device reports.
