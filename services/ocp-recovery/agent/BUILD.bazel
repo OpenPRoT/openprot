@@ -11,6 +11,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//services/ocp-recovery/api:ocp_recovery_api",
+        "//util/io",
     ],
 )
 
