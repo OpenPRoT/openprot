@@ -13,6 +13,7 @@ use core::cell::{Cell, RefCell};
 use mctp::Eid;
 use openprot_mctp_api::Handle;
 use openprot_mctp_server::Server;
+use openprot_pldm_service::error::PldmMemError;
 use openprot_pldm_service::{MctpPldmTransport, PldmServiceError};
 
 mod common;
@@ -372,12 +373,11 @@ fn nothing_arriving_times_out() {
     });
 }
 
-/// A response longer than `buf` is truncated by the MCTP client. The length
-/// returned must not claim more bytes than were copied into `buf[1..]`
-/// (PR #717 review: `send_request_serving` returned `meta.payload_size`, the
-/// on-wire length, instead of the length of the slice actually received).
+/// A response longer than `buf` is cut off by the MCTP client. It is malformed
+/// and must never be returned as if it were complete (PR #717 review): the
+/// call fails with `BufferTooSmall` instead of reporting a short length.
 #[test]
-fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
+fn an_oversized_response_is_refused_and_not_returned_cut_off() {
     world_with(|w| {
         let pump = || {
             deliver(w.fd_to_ua, w.ua);
@@ -397,9 +397,7 @@ fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
         let mut buf = [0u8; 8];
         let mut cmd_buf = [0u8; 64];
         buf[1..5].copy_from_slice(b"ping");
-        // Rejecting a truncated response outright is also acceptable, so only
-        // an `Ok` length is checked.
-        if let Ok(n) = requester.send_request_serving(
+        let result = requester.send_request_serving(
             UA_EID,
             4,
             &mut buf,
@@ -408,29 +406,35 @@ fn an_oversized_response_does_not_report_more_bytes_than_were_received() {
             &mut cmd_buf,
             || 0,
             |_, _, _| Ok(0),
-        ) {
-            assert!(
-                n < buf.len(),
-                "returned length {n} exceeds the {} bytes that fit in buf[1..]",
-                buf.len() - 1
-            );
-        }
+        );
+        assert!(
+            matches!(
+                result,
+                Err(PldmServiceError::PldmMem(PldmMemError::BufferTooSmall))
+            ),
+            "expected BufferTooSmall, got {result:?}"
+        );
     });
 }
 
-/// A command longer than `buf` is truncated when received. The handler must be
-/// told the length that was actually copied into `cmd_buf`, not the on-wire
-/// length, or it reads stale bytes as part of the command (PR #717 review,
-/// command branch of `send_request_serving`).
+/// A command longer than `buf` is cut off when received. It is malformed and
+/// is dropped: the handler never sees it, no reply goes back, and the wait
+/// goes on, so the response to the request still completes the call.
 #[test]
-fn an_oversized_command_is_not_handed_to_the_handler_with_its_full_length() {
+fn an_oversized_command_is_dropped_without_reaching_the_handler() {
     world_with(|w| {
         let step = Cell::new(0u32);
+        let cmd_handle = Cell::new(None::<Handle>);
         let pump = || {
             match step.get() {
                 0 => {
                     deliver(w.fd_to_ua, w.ua);
-                    ua_sends_command(w.ua, w.ua_to_fd, w.fd, b"a-command-longer-than-the-buffer");
+                    cmd_handle.set(Some(ua_sends_command(
+                        w.ua,
+                        w.ua_to_fd,
+                        w.fd,
+                        b"a-command-longer-than-the-buffer",
+                    )));
                 }
                 _ => ua_answers(w.ua, w.ua_listener, w.ua_to_fd, w.fd, b"ok"),
             }
@@ -440,29 +444,41 @@ fn an_oversized_command_is_not_handed_to_the_handler_with_its_full_length() {
         let responder = MctpPldmTransport::new(DirectClientWithPump::new(w.fd, || {}));
         let listener = responder.responder_listener(0).unwrap();
 
-        // `buf[1..]` has room for 7 bytes; `cmd_buf` is large enough for the
-        // whole command, so only the receive truncates it.
+        // `buf[1..]` has room for 7 bytes: the command does not fit, the
+        // response does.
         let mut buf = [0u8; 8];
-        let mut cmd_buf = [0xAAu8; 64];
+        let mut cmd_buf = [0u8; 64];
         buf[1..5].copy_from_slice(b"ping");
-        let reported = Cell::new(None::<usize>);
-        let _ = requester.send_request_serving(
-            UA_EID,
-            4,
-            &mut buf,
-            0,
-            &listener,
-            &mut cmd_buf,
-            || 0,
-            |_, total, _| {
-                reported.set(Some(total));
-                Ok(0)
-            },
+        let calls = Cell::new(0u32);
+        let n = requester
+            .send_request_serving(
+                UA_EID,
+                4,
+                &mut buf,
+                0,
+                &listener,
+                &mut cmd_buf,
+                || 0,
+                |_, _, _| {
+                    calls.set(calls.get() + 1);
+                    Ok(0)
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            &buf[1..1 + n],
+            b"ok",
+            "the response still completes the call"
         );
-        let total = reported.get().expect("the handler should have been called");
+        assert_eq!(calls.get(), 0, "the handler saw a cut-off command");
+        // Nothing was sent back to the agent for the dropped command.
+        deliver(w.fd_to_ua, w.ua);
+        let mut reply = [0u8; 64];
+        let h = cmd_handle.get().unwrap();
         assert!(
-            total <= 8,
-            "handler was told the command is {total} bytes, but only 7 were received"
+            w.ua.borrow_mut().try_recv(h, &mut reply).is_none(),
+            "a dropped command must not get a reply"
         );
     });
 }

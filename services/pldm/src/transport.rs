@@ -309,6 +309,14 @@ impl<C: MctpClient> MctpPldmTransport<C> {
     /// framing, same "return 0 for no response" rule), and then the wait
     /// resumes: the request stays outstanding until its response arrives.
     ///
+    /// `buf` and `cmd_buf` must hold the largest PLDM message the device
+    /// negotiated, plus the framing byte: the device sets the transfer size, so
+    /// a conforming peer never sends more. A message that does not fit is
+    /// malformed and is never handed on cut off. An oversized command is
+    /// dropped: the handler does not see it, no reply is sent, and the wait
+    /// resumes. An oversized response fails the call with
+    /// [`PldmMemError::BufferTooSmall`], because there is nothing to answer.
+    ///
     /// `timeout_millis` bounds the *whole* call, not each wait (0 blocks
     /// indefinitely): serving a command does not restart it, so a peer that
     /// keeps sending commands cannot hold the call open past the timeout.
@@ -382,17 +390,30 @@ impl<C: MctpClient> MctpPldmTransport<C> {
                 .recv_or_command(listener, recv_buf)
                 .map_err(PldmServiceError::Mctp)?
             {
-                // The length of what was received, not `meta.payload_size`: the
-                // latter is the on-wire length and can exceed what fit in `buf`.
-                ReqEvent::Response(_, response) => return Ok(response.len()),
+                ReqEvent::Response(meta, response) => {
+                    // `meta.payload_size` is the on-wire length and can exceed what
+                    // fit in `buf`. A cut-off response must not be parsed as a
+                    // complete one.
+                    if meta.payload_size > response.len() {
+                        return Err(PldmServiceError::PldmMem(PldmMemError::BufferTooSmall));
+                    }
+                    return Ok(response.len());
+                }
                 ReqEvent::Command(meta, payload, resp_channel) => {
+                    let n = payload.len();
+                    // A command that did not fit is malformed. Drop it, with no
+                    // reply and without calling the handler, so a peer cannot
+                    // make the handler act on a cut-off message or stop the
+                    // service with an oversized one.
+                    if meta.payload_size > n {
+                        continue;
+                    }
                     // Move the command out of `buf` (the response will land
                     // there) into `cmd_buf[1..]` and serve it as a normal
-                    // inbound request.
-                    let n = payload.len();
-                    let dst = cmd_buf
-                        .get_mut(1..1 + n)
-                        .ok_or(PldmServiceError::PldmMem(PldmMemError::BufferTooSmall))?;
+                    // inbound request. One `cmd_buf` cannot hold is dropped too.
+                    let Some(dst) = cmd_buf.get_mut(1..1 + n) else {
+                        continue;
+                    };
                     dst.copy_from_slice(payload);
                     Self::answer_command(resp_channel, cmd_buf, n, meta.remote_eid, &mut handler)?;
                 }
