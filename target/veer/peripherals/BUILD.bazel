@@ -120,6 +120,19 @@ rust_test(
 )
 
 rust_library(
+    name = "hkdf",
+    srcs = ["hkdf.rs"],
+    crate_name = "veer_hkdf",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cmk",
+        ":mailbox",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
+)
+
+rust_library(
     name = "hmac",
     srcs = ["hmac.rs"],
     crate_name = "veer_hmac",
