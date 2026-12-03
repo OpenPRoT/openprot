@@ -86,7 +86,8 @@ largest length is 0 it clears nothing.
 
 ## The driver
 
-The driver gives the MCU the receiving side of a command.
+The driver gives the MCU the receiving side of a command. It also lets the
+MCU take the lock of a mailbox and use the SRAM as memory.
 
 | Function | What it does |
 |---|---|
@@ -97,6 +98,9 @@ The driver gives the MCU the receiving side of a command.
 | `Request::write` | Writes response data at an offset that is a multiple of 4. |
 | `Request::finish` | Writes the length of the response and the status. |
 | `Request::respond` | Writes the response data, its length and the status. |
+| `McuMailbox::lock` | Takes the lock for the MCU and returns a `LockedMailbox`. If the lock is held, it returns the `McuMailbox`. |
+| `LockedMailbox::read`, `write` | Copy a range of the SRAM. `write` takes an offset that is a multiple of 4. |
+| `LockedMailbox::release` | Releases the mailbox as `clear` does and returns the `McuMailbox`. |
 
 A command fails, with `CMD_FAILURE` and a length of 0, in three cases: its
 length is larger than the SRAM, its `Request` is dropped without a call of
@@ -120,6 +124,44 @@ reports 0.
 
 The driver does not send commands from the MCU, and it does not use the
 registers for a target user.
+
+### The SRAM as memory of the MCU
+
+The MCU can take the lock of a mailbox as a requester does. No requester can
+then use the mailbox, and the SRAM keeps what the MCU writes until the MCU
+releases the mailbox. The caliptra-mcu-sw runtime holds the lock of mailbox 1
+in this way while a firmware update uses its SRAM.
+
+`McuMailbox::lock` reads `mbox_lock` once. It fails if the read returns 1,
+and it does not report which of these holds the lock:
+
+- The MCI, while it clears the SRAM after a release. It clears one word in
+  each clock cycle, so a caller that has released the mailbox calls `lock`
+  until it succeeds.
+- A requester. `lock` succeeds after the requester has released the mailbox
+  and the MCI has cleared the SRAM.
+- The MCU, after a reset of the MCI or of the MCU alone. `lock` fails until
+  `McuMailbox::clear` has released the mailbox.
+
+`lock` does not clear the SRAM. A requester can write above the length of its
+command, and the MCI does not clear that part on a release, so the SRAM can
+hold data of an earlier requester.
+
+If a requester reads `mbox_lock` while the MCU holds the lock, the MCI raises
+the notification `MBOX0_SOC_REQUESTED_LOCK` or `MBOX1_SOC_REQUESTED_LOCK`.
+
+An ECC error that the hardware could not correct stays in `mbox_hw_status`
+until the mailbox is released. From the first such error on,
+`LockedMailbox::read` fails with `Uncorrectable`.
+
+The mailbox is reset with the MCI. A reset of the MCU alone leaves the lock
+and the SRAM as they are, and dropping a `LockedMailbox` does not release the
+mailbox. The image that runs after such a reset releases it with
+`McuMailbox::clear`.
+
+While the MCU holds the lock, the MCI gives access to the SRAM to the MCU and
+to the target user. The driver does not write the registers for a target
+user.
 
 ### A requester that releases the mailbox early
 
