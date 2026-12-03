@@ -263,13 +263,9 @@ impl DigestOp for DigestContext256 {
         let mut words = [0u32; 8];
 
         // Safe iteration with proper bounds checking
-        for (i, chunk) in result.chunks_exact(4).enumerate().take(8) {
-            if let Ok(bytes) = chunk.try_into() {
-                if let Some(word) = words.get_mut(i) {
-                    *word = u32::from_le_bytes(bytes);
-                } else {
-                    return Err(CryptoError::OperationFailed);
-                }
+        for (i, chunk) in result.as_chunks::<4>().0.iter().enumerate().take(8) {
+            if let Some(word) = words.get_mut(i) {
+                *word = u32::from_le_bytes(*chunk);
             } else {
                 return Err(CryptoError::OperationFailed);
             }
@@ -305,13 +301,9 @@ impl DigestOp for DigestContext384 {
         let mut words = [0u32; 12];
 
         // Safe iteration with proper bounds checking
-        for (i, chunk) in result.chunks_exact(4).enumerate().take(12) {
-            if let Ok(bytes) = chunk.try_into() {
-                if let Some(word) = words.get_mut(i) {
-                    *word = u32::from_le_bytes(bytes);
-                } else {
-                    return Err(CryptoError::OperationFailed);
-                }
+        for (i, chunk) in result.as_chunks::<4>().0.iter().enumerate().take(12) {
+            if let Some(word) = words.get_mut(i) {
+                *word = u32::from_le_bytes(*chunk);
             } else {
                 return Err(CryptoError::OperationFailed);
             }
@@ -347,13 +339,9 @@ impl DigestOp for DigestContext512 {
         let mut words = [0u32; 16];
 
         // Safe iteration with proper bounds checking
-        for (i, chunk) in result.chunks_exact(4).enumerate().take(16) {
-            if let Ok(bytes) = chunk.try_into() {
-                if let Some(word) = words.get_mut(i) {
-                    *word = u32::from_le_bytes(bytes);
-                } else {
-                    return Err(CryptoError::OperationFailed);
-                }
+        for (i, chunk) in result.as_chunks::<4>().0.iter().enumerate().take(16) {
+            if let Some(word) = words.get_mut(i) {
+                *word = u32::from_le_bytes(*chunk);
             } else {
                 return Err(CryptoError::OperationFailed);
             }

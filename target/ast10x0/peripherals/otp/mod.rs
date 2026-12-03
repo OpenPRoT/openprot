@@ -816,10 +816,10 @@ impl<L: Logger> OtpController<L> {
         if offset & 0x3 != 0 {
             return Err(OtpError::AlignmentError);
         }
-        if cdw_len % 2 != 0 {
+        if !cdw_len.is_multiple_of(2) {
             return Err(OtpError::InvalidBufSize);
         }
-        for (pair, chunk) in buffer.chunks_exact_mut(2).enumerate() {
+        for (pair, chunk) in buffer.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let i = offset + pair * 2;
             match self.otp_read_data(u32::try_from(i).unwrap(), &mut temp) {
                 Ok(()) => {
@@ -894,13 +894,13 @@ impl<L: Logger> OtpController<L> {
         if offset & 0x3 != 0 {
             return Err(OtpError::AlignmentError);
         }
-        if cdw_len % 2 != 0 {
+        if !cdw_len.is_multiple_of(2) {
             return Err(OtpError::InvalidBufSize);
         }
         self.otp_unlock_reg();
 
         let mut scratch: [u32; 2] = [0, 0];
-        for (pair, chunk) in data.chunks_exact(2).enumerate() {
+        for (pair, chunk) in data.as_chunks::<2>().0.iter().enumerate() {
             let idx0 = pair * 2;
             let i = offset + idx0;
             match self.otp_read_data(u32::try_from(i).unwrap(), &mut scratch) {

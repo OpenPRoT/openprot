@@ -245,7 +245,7 @@ mod test {
             let start_addr = start_addr.offset() as usize;
             assert!(start_addr.checked_add(buf.len()).unwrap() <= self.data.len());
             assert!(buf.len() <= Self::MAX_READ_SIZE);
-            assert!(start_addr % Self::READ_ALIGNMENT == 0);
+            assert!(start_addr.is_multiple_of(Self::READ_ALIGNMENT));
             buf.copy_from_slice(&self.data[start_addr..][..buf.len()]);
             Ok(())
         }
@@ -257,7 +257,7 @@ mod test {
             let start_addr = start_addr.offset() as usize;
             assert_eq!(size.get(), 2048);
             assert!(start_addr.checked_add(size.get()).unwrap() <= self.data.len());
-            assert!(start_addr % size.get() == 0);
+            assert!(start_addr.is_multiple_of(size.get()));
             self.data[start_addr..][..size.get()].fill(0xff);
             Ok(())
         }

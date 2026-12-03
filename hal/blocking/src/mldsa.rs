@@ -21,7 +21,7 @@
 //! The traits cover the pure variant of MLDSA (`ML-DSA.Sign` and
 //! `ML-DSA.Verify` of FIPS 204), which signs a message and a context string.
 //!
-//! Signing is in the DPE module: [`dpe::Sign`](crate::dpe::Sign) with the
+//! Signing is in the DPE module: [`dpe::Sign`] with the
 //! [`Mldsa87ExternalMu`](crate::dpe::Mldsa87ExternalMu) profile signs a
 //! message representative with a key that a DICE Protection Environment
 //! holds. This module has no trait for signing with a private key that the
@@ -168,7 +168,7 @@ impl Mldsa87PublicKey {
     }
 }
 
-const _: () = assert!(Mldsa87PublicKey::LEN % 4 == 0);
+const _: () = assert!(Mldsa87PublicKey::LEN.is_multiple_of(4));
 
 impl AsRef<[u8]> for Mldsa87PublicKey {
     fn as_ref(&self) -> &[u8] {

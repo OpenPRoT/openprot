@@ -90,11 +90,9 @@ impl BootFiles {
         let mut fuse_hash = [0u32; 12];
         for (word, chunk) in fuse_hash
             .iter_mut()
-            .zip(self.vendor_pk_hash.chunks_exact(4))
+            .zip(self.vendor_pk_hash.as_chunks::<4>().0)
         {
-            if let &[a, b, c, d] = chunk {
-                *word = u32::from_be_bytes([a, b, c, d]);
-            }
+            *word = u32::from_be_bytes(*chunk);
         }
         InitParams {
             fuses: Fuses {

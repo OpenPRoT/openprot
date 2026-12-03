@@ -418,7 +418,7 @@ impl<M: Mmio> Request<'_, M> {
     /// `data` is not a multiple of 4, the rest of its last word is written
     /// as zeros.
     pub fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), Error> {
-        if offset % 4 != 0 {
+        if !offset.is_multiple_of(4) {
             return Err(Error::Unaligned);
         }
         let end = offset.checked_add(data.len()).ok_or(Error::OutOfRange)?;

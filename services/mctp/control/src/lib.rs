@@ -481,7 +481,8 @@ const fn check_config(config: &ControlConfig<'_>) -> Result<(), ErrorCode> {
 }
 
 const fn version_table_fits(codes: &[u8]) -> bool {
-    codes.len() % VERSION_CODE_LEN == 0 && codes.len() <= MAX_VERSION_CODES * VERSION_CODE_LEN
+    codes.len().is_multiple_of(VERSION_CODE_LEN)
+        && codes.len() <= MAX_VERSION_CODES * VERSION_CODE_LEN
 }
 
 /// Decode a Set Endpoint ID request body (DSP0236, Table 14).
