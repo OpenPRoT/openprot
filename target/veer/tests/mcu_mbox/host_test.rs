@@ -13,6 +13,10 @@
 //! notification for a command. The app polls the mailboxes and does not use
 //! the notification.
 //!
+//! With the `LOCK` and `UNLOCK` commands the app takes the lock of mailbox 1
+//! for the MCU, writes and reads the SRAM, and releases the mailbox
+//! ([`check_lock`]).
+//!
 //! The test does not cover an ECC error or a requester that releases a
 //! mailbox before the answer. The host tests of the driver cover both.
 
@@ -30,6 +34,8 @@ const FILL: u32 = 0x4649_4c4c;
 const USER: u32 = 0x5553_4552;
 const SIZE: u32 = 0x5349_5a45;
 const DONE: u32 = 0x444f_4e45;
+const LOCK: u32 = 0x4c4f_434b;
+const UNLOCK: u32 = 0x554e_4c4b;
 
 /// A command that `responder.rs` does not know.
 const UNKNOWN: u32 = 0x1;
@@ -274,6 +280,73 @@ fn check_mailbox<M: McuHwModel>(hw: &mut M, index: usize) {
     );
 }
 
+/// The first `len` bytes of the SRAM of mailbox 1.
+fn mailbox1_sram<M: McuHwModel>(hw: &mut M, len: usize) -> Vec<u8> {
+    let mut data = Vec::new();
+    hw.mcu_manager().with_mbox1(|mbox| {
+        for i in 0..len.div_ceil(4) {
+            data.extend_from_slice(&mbox.mbox_sram().at(i).read().to_le_bytes());
+        }
+    });
+    data.truncate(len);
+    data
+}
+
+/// Checks that the app can take the lock of mailbox 1, use its SRAM and
+/// release it. Commands in mailbox 0 tell the app what to do.
+fn check_lock<M: McuHwModel>(hw: &mut M) {
+    assert_eq!(
+        execute(hw, 0, UNLOCK, &4u32.to_le_bytes()),
+        Answer::failure(),
+        "the app released a mailbox that it had not locked"
+    );
+
+    let data: Vec<u8> = (0..1001).map(|i| (i * 5 + 1) as u8).collect();
+    let complete = Answer {
+        status: CMD_COMPLETE,
+        data: Vec::new(),
+    };
+    assert_eq!(execute(hw, 0, LOCK, &data), complete, "LOCK failed");
+
+    // The app holds the lock, and the SRAM has what the app wrote. The
+    // hardware model reads the SRAM with the AXI user of the MCU.
+    for _ in 0..100 {
+        assert!(
+            hw.mcu_manager()
+                .with_mbox1(|mbox| mbox.mbox_lock().read().lock()),
+            "the lock of mailbox 1 is free"
+        );
+        hw.step();
+    }
+    assert_eq!(mailbox1_sram(hw, data.len()), data);
+
+    assert_eq!(
+        execute(hw, 0, LOCK, &[1]),
+        Answer::failure(),
+        "the app locked a mailbox that it holds"
+    );
+    // Mailbox 0 takes other commands while mailbox 1 is locked.
+    assert_eq!(execute(hw, 0, INVERT, &[0x0f]), Answer::data(vec![0xf0]));
+    assert_eq!(mailbox1_sram(hw, data.len()), data);
+
+    assert_eq!(
+        execute(hw, 0, UNLOCK, &(data.len() as u32).to_le_bytes()),
+        Answer::data(data.clone()),
+        "wrong answer to UNLOCK"
+    );
+
+    // The release cleared the SRAM, and a requester can take the lock.
+    take_lock(hw, 1);
+    let sram = mailbox1_sram(hw, data.len());
+    hw.mcu_manager()
+        .with_mbox1(|mbox| mbox.mbox_execute().write(|w| w.execute(false)));
+    assert!(
+        sram.iter().all(|byte| *byte == 0),
+        "the SRAM kept what the app wrote"
+    );
+    assert_eq!(execute(hw, 1, INVERT, &[0x0f]), Answer::data(vec![0xf0]));
+}
+
 #[test]
 fn answers_the_commands_of_a_requester() {
     let files = BootFiles::from_env();
@@ -285,6 +358,7 @@ fn answers_the_commands_of_a_requester() {
 
     check_mailbox(&mut hw, 0);
     check_mailbox(&mut hw, 1);
+    check_lock(&mut hw);
 
     // The app answers a command in each mailbox while the other mailbox
     // holds a command.
