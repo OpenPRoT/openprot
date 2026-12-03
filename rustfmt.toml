@@ -1,0 +1,8 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+# Every Rust crate in the repository is edition 2024. The formatter reads the
+# source on stdin, where rustfmt has no Cargo.toml to take the edition from.
+edition = "2024"
+# Keep the 2021 formatting style the tree is already formatted with.
+style_edition = "2021"
