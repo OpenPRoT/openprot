@@ -52,6 +52,19 @@ rust_library(
 )
 
 rust_library(
+    name = "ecdh",
+    srcs = ["ecdh.rs"],
+    crate_name = "veer_ecdh",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cmk",
+        ":mailbox",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
+)
+
+rust_library(
     name = "ecdsa",
     srcs = ["ecdsa.rs"],
     crate_name = "veer_ecdsa",
