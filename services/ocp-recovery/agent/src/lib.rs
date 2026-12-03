@@ -9,7 +9,9 @@
 //! `openprot_ocp_recovery_api`, so a read returns the decoded register or an
 //! [`AgentError`] that names the command. [`FifoImagePush`] pushes 1 image
 //! through the FIFO, with 1 register access per step, and a step that fails
-//! returns a [`FifoPushError`].
+//! returns a [`FifoPushError`]. [`RecoverySequence`] runs the Recovery Agent
+//! sequence around the push (the capability check, the status waits, the
+//! `RECOVERY_CTRL` writes and the activation) and reports the end state.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -17,6 +19,7 @@
 
 mod error;
 mod fifo_image_push;
+mod recovery_sequence;
 mod register_access;
 mod register_reads;
 #[cfg(test)]
@@ -26,6 +29,10 @@ pub use error::AgentError;
 pub use fifo_image_push::{
     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
     ImageSizeError,
+};
+pub use recovery_sequence::{
+    ActivationCount, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
+    SequenceWait,
 };
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
