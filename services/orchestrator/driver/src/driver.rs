@@ -106,7 +106,8 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
     }
 
     /// Stage `id`'s image: open its source so
-    /// [`start_verify`](Self::start_verify) can read it.
+    /// [`start_verify`](Self::start_verify) can read it. Voids `id`'s recorded
+    /// SVN, since the new image has not been checked.
     ///
     /// # Errors
     ///
@@ -116,6 +117,12 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
     /// still outstanding fails.
     pub fn stage_firmware(&mut self, id: ComponentId) -> Result<(), DriverError> {
         self.staged = None;
+        // A restaged image has not been checked: it must not inherit the SVN
+        // an earlier image of `id` recorded. Void it first, so it is gone even
+        // if the cancel below fails.
+        if let Some(svn) = self.verified_svn.get_mut(id.get() as usize) {
+            *svn = None;
+        }
         // A new staging replaces the image an outstanding check was verifying.
         self.cancel_verify()?;
         let source = Self::source(&mut self.board.images, id)?;
@@ -125,14 +132,19 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
     }
 
     /// Abandon the outstanding verification, if any. Its answer is discarded.
+    ///
+    /// The driver forgets the check only once the verifier has cancelled it.
+    /// If the cancel fails the check is still running, so it stays recorded:
+    /// no second check starts over it, and the next call retries the cancel.
     fn cancel_verify(&mut self) -> Result<(), DriverError> {
-        self.verify_deadline = None;
-        if self.verifying.take().is_some() {
+        if self.verifying.is_some() {
             self.board
                 .verifier
                 .cancel()
                 .map_err(|_| DriverError::VerifierFault)?;
+            self.verifying = None;
         }
+        self.verify_deadline = None;
         Ok(())
     }
 
@@ -191,6 +203,11 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
             return Ok(None);
         };
         let idx = id.get() as usize;
+        // A check whose cancel failed outlives its image: `stage_firmware`
+        // cleared `staged` before the cancel. Its answer is for an image that
+        // was replaced, so it is drained and dropped, never recorded or
+        // reported.
+        let abandoned = self.staged != Some(id);
         match self.board.verifier.poll(now_millis) {
             Err(_) => {
                 self.verifying = None;
@@ -199,6 +216,11 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
             }
             Ok(VerifyStatus::Pending { deadline_millis }) => {
                 self.verify_deadline = deadline_millis;
+                Ok(None)
+            }
+            Ok(VerifyStatus::Done(_) | VerifyStatus::TimedOut) if abandoned => {
+                self.verifying = None;
+                self.verify_deadline = None;
                 Ok(None)
             }
             Ok(VerifyStatus::Done(Verdict::Authenticated { svn })) => {
