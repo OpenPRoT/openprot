@@ -211,6 +211,24 @@ rust_test(
 )
 
 rust_library(
+    name = "otp",
+    srcs = ["otp.rs"],
+    crate_name = "veer_otp",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//target/veer/registers",
+        "//third_party/caliptra:crate_tock-registers",
+    ],
+)
+
+# Host tests of the driver against a model of the DAI of the controller's RTL.
+rust_test(
+    name = "otp_test",
+    crate = ":otp",
+)
+
+rust_library(
     name = "pcr_quote",
     srcs = ["pcr_quote.rs"],
     crate_name = "veer_pcr_quote",
