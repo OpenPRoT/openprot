@@ -21,7 +21,9 @@ impl TargetInterface for Target {
         // Routes exactly the pins the manifest's pin_claims_<process> entries name — generated
         // from this same system.json5, so this can never drift from what the app actually claims.
         // SAFETY: sole call in this binary, at boot, before any process starts.
-        let p = Peripherals::take().expect("peripherals already taken");
+        let Some(p) = Peripherals::take() else {
+            Self::shutdown(1)
+        };
         let scu = Scu::new(p.scu);
         unsafe { kernel_pin_routes::route_claimed_pins(&scu) };
 
