@@ -67,6 +67,9 @@ pub enum GuardError<E> {
     RulesLocked,
     /// A rule or lock did not read back as written.
     ReadBackMismatch,
+    /// The flash was to be handed to the device before the guard was armed, or
+    /// after an arm that failed once programming had begun.
+    NotArmed,
 }
 
 impl<E: FilterError> GuardError<E> {
@@ -96,6 +99,9 @@ impl<E: FilterError> core::fmt::Display for GuardError<E> {
             GuardError::ReadBackMismatch => {
                 f.write_str("flash guard: a rule or lock did not read back as written")
             }
+            GuardError::NotArmed => f.write_str(
+                "flash guard: the device cannot own the flash before the guard is armed",
+            ),
         }
     }
 }
@@ -146,7 +152,11 @@ where
         &self.filter
     }
 
-    /// Whether `arm` has succeeded at least once since construction.
+    /// Whether the rules in the filter are ones a successful `arm` accepted:
+    /// false until the first `arm` succeeds, and again after an `arm` that
+    /// fails once it has started programming. An `arm` refused before anything
+    /// is written (spans out of order, rules that differ from frozen tables)
+    /// leaves it as it was.
     pub fn is_armed(&self) -> bool {
         self.armed.is_some()
     }
@@ -271,8 +281,10 @@ where
     /// read back. With frozen region tables a re-arm compares fingerprints
     /// instead of rewriting.
     fn arm(&mut self, rules: &GuardRules<'_>) -> Result<(), Self::Error> {
-        // Before the hardware is touched: a malformed rule set must not leave
-        // a half-programmed filter.
+        // Before anything is written: spans out of order are refused here. A
+        // span the chip cannot express is found later, while the regions are
+        // programmed; the filter is still in passthrough then, and nothing is
+        // locked.
         if !spans_are_ordered(rules.writable) || !spans_are_ordered(rules.unreadable) {
             return Err(GuardError::BadSpan);
         }
@@ -289,6 +301,10 @@ where
                 Err(GuardError::RulesLocked)
             };
         }
+        // From here the filter is rewritten. If this arm fails part way, the
+        // rules in force are not the ones an earlier arm accepted, so the guard
+        // is no longer armed until one succeeds.
+        self.armed = None;
         if !self.opcodes_programmed {
             hal_spi_filter::allow_only(&mut self.filter, self.wiring.opcodes)?;
             self.opcodes_programmed = true;
@@ -315,7 +331,13 @@ where
         Ok(())
     }
 
+    /// Handing the flash to the device is refused until the guard is armed, so
+    /// a device never sits behind a filter this guard has not programmed. The
+    /// root of trust can always take the bus.
     fn connect(&mut self, owner: Owner) -> Result<(), Self::Error> {
+        if owner == Owner::Device && self.armed.is_none() {
+            return Err(GuardError::NotArmed);
+        }
         let connection = match owner {
             Owner::Rot => self.wiring.rot,
             Owner::Device => self.wiring.device,
@@ -799,13 +821,16 @@ mod tests {
     #[test]
     fn connect_maps_the_owner_onto_the_board_wiring() {
         let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        // The device can only be given the bus once the guard is armed.
+        guard.arm(&rules()).expect("arm failed");
+        let armed = guard.filter().calls.len();
 
         guard.connect(Owner::Rot).unwrap();
         guard.connect(Owner::Device).unwrap();
 
         assert_eq!(
-            guard.filter().calls,
-            std::vec![Call::Connect(Mux::Rot), Call::Connect(Mux::Host)]
+            guard.filter().calls[armed..],
+            [Call::Connect(Mux::Rot), Call::Connect(Mux::Host)]
         );
     }
 
@@ -838,8 +863,8 @@ mod tests {
 
     // ---- Pinned behaviour: what `arm` and `connect` do today ----
     //
-    // The first and third tests describe a guarantee. The second and fourth
-    // pin a gap: a change that closes it should flip that test.
+    // The mode-getter test pins a limit that the adapter cannot close: see the
+    // note on that test.
 
     /// A span the chip cannot express is found while the regions are programmed,
     /// so the opcode list and the write default are already in place. The chip
@@ -863,16 +888,62 @@ mod tests {
         assert!(!guard.is_armed());
     }
 
-    /// Gap: the capability does not stop a handover to the device before `arm`.
-    /// Only the reducer's arm-before-release ordering does.
+    /// The device is refused the bus until the guard is armed. The root of trust
+    /// is not.
     #[test]
-    fn connect_does_not_require_the_guard_to_be_armed() {
-        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+    fn connect_refuses_the_device_until_the_guard_is_armed() {
+        let mut fake = Fake::new();
+        fake.mux = Mux::Rot;
+        let mut guard = HalFlashGuard::new(fake, wiring(COMMANDS_ONLY, false));
 
+        assert_eq!(guard.connect(Owner::Device), Err(GuardError::NotArmed));
+        assert_eq!(guard.filter().mux, Mux::Rot, "the bus moved");
+        assert!(guard.connect(Owner::Rot).is_ok());
+
+        guard.arm(&rules()).expect("arm failed");
         assert!(guard.connect(Owner::Device).is_ok());
+        assert_eq!(guard.filter().mux, Mux::Host);
+    }
+
+    /// An arm that fails once programming has begun leaves rules in the filter
+    /// that no successful arm accepted, so the guard is disarmed and the device
+    /// is refused the bus again.
+    #[test]
+    fn a_failed_rearm_disarms_the_guard() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        guard.arm(&rules()).expect("arm failed");
+        assert!(guard.is_armed());
+
+        let misaligned = GuardRules {
+            writable: &[(1, 4 * KIB - 1)],
+            unreadable: &[],
+        };
+        assert_eq!(guard.arm(&misaligned), Err(GuardError::UnsupportedRegion));
 
         assert!(!guard.is_armed());
-        assert_eq!(guard.filter().mux, Mux::Host);
+        assert_eq!(guard.connect(Owner::Device), Err(GuardError::NotArmed));
+
+        guard.arm(&rules()).expect("a later arm failed");
+        assert!(guard.is_armed());
+        assert!(guard.connect(Owner::Device).is_ok());
+    }
+
+    /// An arm refused before anything is written changes nothing, so the guard
+    /// stays armed.
+    #[test]
+    fn a_rearm_refused_before_programming_leaves_the_guard_armed() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        guard.arm(&rules()).expect("arm failed");
+        let calls = guard.filter().calls.len();
+
+        let overlapping = GuardRules {
+            writable: &[(0, 99), (50, 150)],
+            unreadable: &[],
+        };
+        assert_eq!(guard.arm(&overlapping), Err(GuardError::BadSpan));
+
+        assert!(guard.is_armed());
+        assert_eq!(guard.filter().calls.len(), calls, "the filter was touched");
     }
 
     /// `arm` takes the bus for the root of trust when the device holds it.
@@ -887,8 +958,10 @@ mod tests {
         assert_eq!(guard.filter().mux, Mux::Rot);
     }
 
-    /// Gap: the read-back in `arm` is only as good as `mode()`. A backend whose
-    /// getter reports the requested mode, not the hardware state, passes it.
+    /// Limit: the read-back in `arm` is only as good as `mode()`. A backend whose
+    /// getter reports the requested mode, not the hardware state, passes it, and
+    /// the adapter cannot tell. `hal_spi_filter` therefore requires its getters
+    /// to read the hardware; this test pins what happens when a backend does not.
     #[test]
     fn arm_trusts_the_mode_getter_to_read_the_hardware() {
         let mut fake = Fake::new();

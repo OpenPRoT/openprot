@@ -163,7 +163,9 @@ pub trait SpiFilter: ErrorType {
 
     /// Selects how the filter enforces policy.
     fn set_mode(&mut self, mode: Self::Mode) -> Result<(), Self::Error>;
-    /// The current mode.
+    /// The current mode, read from the hardware and not the last value passed to
+    /// [`set_mode`](Self::set_mode). A guard that reads back to prove a filter is
+    /// armed relies on this, and cannot tell a getter that echoes the request.
     fn mode(&self) -> Result<Self::Mode, Self::Error>;
 }
 
@@ -187,7 +189,8 @@ pub trait OpcodeRules: SpiFilter {
     /// operation.
     fn set_rule(&mut self, opcode: Opcode, rule: Self::Rule) -> Result<(), Self::Error>;
 
-    /// The outcome currently set for one opcode.
+    /// The outcome currently set for one opcode, read from the hardware and not
+    /// remembered from the last [`set_rule`](Self::set_rule).
     fn rule(&self, opcode: Opcode) -> Result<Self::Rule, Self::Error>;
 }
 
@@ -257,7 +260,8 @@ pub trait BusIsolation: SpiFilter {
 
     /// Wires the flash to `connection`.
     fn connect(&mut self, connection: Self::Connection) -> Result<(), Self::Error>;
-    /// Who is currently wired to the flash.
+    /// Who is currently wired to the flash, read from the hardware and not
+    /// remembered from the last [`connect`](Self::connect).
     fn connection(&self) -> Result<Self::Connection, Self::Error>;
 }
 
@@ -272,7 +276,8 @@ pub trait Lockable: ErrorType {
 
     /// Freezes `target` until the next reset.
     fn lock(&mut self, target: Self::Target) -> Result<(), Self::Error>;
-    /// Whether `target` is frozen.
+    /// Whether `target` is frozen, read from the hardware and not remembered from
+    /// the last [`lock`](Self::lock).
     fn is_locked(&self, target: Self::Target) -> Result<bool, Self::Error>;
 }
 

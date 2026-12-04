@@ -74,12 +74,23 @@ pub trait FlashGuard {
     /// rules are in force: the guard read back what the filter lets it read
     /// (its mode, its allowed commands and its locks), not merely requested
     /// them. Region rules are written but a filter may not let them be read
-    /// back, in which case they are trusted to have taken effect. A filter
-    /// that cannot be proven armed must not get a device released behind it,
-    /// so the driver fails closed on `Err`.
+    /// back, in which case they are trusted to have taken effect. The
+    /// read-back is only as good as the filter's getters, which must read the
+    /// hardware and not echo what was written. A filter that cannot be proven
+    /// armed must not get a device released behind it, so the driver fails
+    /// closed on `Err`.
+    ///
+    /// An `arm` that fails once it has begun programming leaves rules in the
+    /// filter that no successful `arm` accepted, so the guard is not armed
+    /// again until one succeeds. An `arm` refused before anything is written
+    /// changes nothing. After `Ok`, the root of trust owns the bus.
     fn arm(&mut self, rules: &GuardRules<'_>) -> Result<(), Self::Error>;
 
     /// Hands the flash to `owner`. Does not change the rules.
+    ///
+    /// Handing it to [`Owner::Device`] fails until `arm` has succeeded, so a
+    /// device never sits behind a filter this guard has not programmed.
+    /// [`Owner::Rot`] is always allowed.
     fn connect(&mut self, owner: Owner) -> Result<(), Self::Error>;
 
     /// Returns and consumes the oldest unread violation, if any.
@@ -134,6 +145,7 @@ mod tests {
     enum MockFault {
         Hardware,
         RulesLocked,
+        NotArmed,
     }
 
     impl core::fmt::Display for MockFault {
@@ -141,6 +153,7 @@ mod tests {
             f.write_str(match self {
                 MockFault::Hardware => "mock guard fault",
                 MockFault::RulesLocked => "rules differ from the locked table",
+                MockFault::NotArmed => "the device cannot own the flash before arm",
             })
         }
     }
@@ -179,6 +192,9 @@ mod tests {
             if self.fail {
                 return Err(MockFault::Hardware);
             }
+            if owner == Owner::Device && self.armed.is_none() {
+                return Err(MockFault::NotArmed);
+            }
             self.owner = owner;
             Ok(())
         }
@@ -212,6 +228,24 @@ mod tests {
             guard.armed,
             Some((BOOT_BLOCK.to_vec(), std::vec::Vec::new()))
         );
+    }
+
+    #[test]
+    fn the_device_is_refused_the_bus_until_the_guard_is_armed() {
+        let mut guard = MockGuard::new();
+
+        assert_eq!(guard.connect(Owner::Device), Err(MockFault::NotArmed));
+        assert_eq!(guard.owner, Owner::Rot);
+        assert!(guard.connect(Owner::Rot).is_ok());
+
+        guard
+            .arm(&GuardRules {
+                writable: BOOT_BLOCK,
+                unreadable: &[],
+            })
+            .unwrap();
+        assert!(guard.connect(Owner::Device).is_ok());
+        assert_eq!(guard.owner, Owner::Device);
     }
 
     #[test]
