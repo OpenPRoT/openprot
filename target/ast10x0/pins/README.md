@@ -152,7 +152,7 @@ from `kernel_pin_routes.rs.jinja`'s generated `route_claimed_pins()`, which
 hands every claimed pin across the whole system to `route()` as one tuple:
 
 ```rust
-ast10x0_peripherals::scu::route((
+ast10x0_peripherals::scu::route(&scu, (
     openprot_hal::field_mux::Route::<Gpio, _, ScuBlock>::new(unsafe { scu410_0::take(&KernelAuthority) }),
     // every other claimed pin, system-wide
 ));

@@ -24,10 +24,10 @@
 #![no_main]
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i2c::{
-    Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode,
-};
+use ast10x0_peripherals::i2c::{ClockConfig, I2c, I2cConfig, I2cError, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -95,23 +95,23 @@ fn dump_master_regs(context: &str) {
 fn run_master() -> Result<(), &'static str> {
     pw_log::info!("=== AST10x0 I2C DMA-guard abort test (master, Bus 2) ===");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
+    ast10x0_peripherals::i2c::init_i2c_global(p.i2cglobal);
 
-    // SAFETY: I2C2 registers accessed only through `master` for this test.
-    let mmio =
-        unsafe { Ast1060I2cRegisters::new(ast1060_pac::I2c2::ptr(), ast1060_pac::I2cbuff2::ptr()) };
     // SAFETY: both buffers are non-cached SRAM statics uniquely owned by this
     // driver for the test's lifetime.
     let master_dma_buf: &'static mut [u8] =
         unsafe { &mut *core::ptr::addr_of_mut!(MASTER_DMA_BUF) };
     let slave_dma_buf: &'static mut [u8] = unsafe { &mut *core::ptr::addr_of_mut!(SLAVE_DMA_BUF) };
-    let mut master = Ast1060I2c::new_with_dma(
-        mmio,
+    let mut master = I2c::new_with_dma(
+        p.i2c2,
+        p.i2cbuff2,
         &i2c2_dma_config(),
         master_dma_buf,
         slave_dma_buf,

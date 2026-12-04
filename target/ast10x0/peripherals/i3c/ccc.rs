@@ -11,8 +11,8 @@ use super::constants::{
     I3C_CCC_GETMWL, I3C_CCC_GETMXDS, I3C_CCC_GETPID, I3C_CCC_GETSTATUS, I3C_CCC_RSTDAA,
     I3C_CCC_SETMRL, I3C_CCC_SETMRL_BC, I3C_CCC_SETMWL, I3C_CCC_SETMWL_BC, I3C_CCC_SETNEWDA,
 };
+use super::device::HardwareInterface;
 use super::error::{CccErrorKind, I3cError};
-use super::hardware::HardwareInterface;
 use super::types::DevKind;
 
 // =============================================================================

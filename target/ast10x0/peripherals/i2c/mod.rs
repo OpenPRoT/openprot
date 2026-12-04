@@ -35,30 +35,26 @@
 //!
 //! ```rust,no_run
 //! use ast10x0_peripherals::i2c::*;
-//! use ast1060_pac;
+//! use ast10x0_peripherals::Peripherals;
+//!
+//! let p = Peripherals::take().ok_or("peripherals taken")?;
 //!
 //! // Initialize I2C global registers ONCE before any controller use.
-//! init_i2c_global();
+//! init_i2c_global(p.i2cglobal);
 //!
-//! // Build the I2C driver around UART1's register block. The yield
+//! // Build the I2C driver around bus 1: its controller and buffer tokens. The yield
 //! // closure is invoked between status polls inside wait_completion.
 //! let config = I2cConfig::default();
-//! let mut i2c = unsafe {
-//!     Ast1060I2c::new(
-//!         ast1060_pac::I2c1::ptr(),
-//!         ast1060_pac::I2cbuff1::ptr(),
-//!         config,
-//!         |_ns| core::hint::spin_loop(),
-//!     )?
-//! };
+//! let mut i2c = I2c::new(p.i2c1, p.i2cbuff1, &config, |_ns| core::hint::spin_loop())?;
 //!
 //! // Perform a master read.
 //! let mut data = [0u8; 4];
 //! i2c.read(0x50, &mut data)?;
 //! ```
 
+mod buses;
 mod constants;
-mod controller;
+mod device;
 mod dma;
 mod error;
 mod global;
@@ -66,18 +62,17 @@ mod hal_impl;
 mod hal_slave_impl;
 mod master;
 mod recovery;
-mod registers;
 mod slave;
 mod timing;
 mod transfer;
 mod types;
 
 // Re-export public API
+pub use buses::{I2cBuses, I2C_BUS_COUNT};
 pub use constants::*;
-pub use controller::Ast1060I2c;
+pub use device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 pub use error::I2cError;
 pub use global::init_i2c_global;
-pub use registers::Ast1060I2cRegisters;
 pub use slave::{SlaveBuffer, SlaveConfig, SlaveEvent};
 pub use types::*;
 

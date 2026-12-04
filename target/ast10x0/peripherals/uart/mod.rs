@@ -1,9 +1,10 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-use ast1060_pac as device;
+use crate::block::Block;
+use crate::tokens::Owned;
+use ast1060_pac::uart::RegisterBlock;
 use bitflags::bitflags;
-use core::marker::PhantomData;
 use embedded_hal_nb::serial as serial_nb;
 use embedded_io::{Read, Write};
 
@@ -99,17 +100,22 @@ bitflags! {
         const DataReady = 0x01;
     }
 }
-pub struct Usart {
-    usart: *const device::uart::RegisterBlock,
-    /// Prevent `Send` and `Sync`.
-    ///
-    /// MMIO register blocks must not be transferred across threads or
-    /// shared by reference due to potential side effects and lack of
-    /// synchronization guarantees.
-    _not_send_sync: PhantomData<*const ()>,
+/// The UART register block type, for code that names it, such as a userspace server that wraps
+/// the block it was granted in an [`Mmio`](crate::mmio::Mmio).
+pub type UartRegisterBlock = RegisterBlock;
+
+/// The UART5 (debug UART) register block's base address, from the PAC.
+pub const UART5_BASE: usize = <ast1060_pac::Uart as crate::scu::pins::PeriphAddr>::ADDR;
+
+/// The AST10x0 UART, owned.
+///
+/// `U` is the UART's register block, for example `ast1060_pac::Uart` (UART5, the debug UART).
+/// Build it from the block's token with [`Usart::new`], which also configures the port.
+pub struct Usart<U> {
+    usart: U,
 }
 
-impl embedded_io::ErrorType for Usart {
+impl<U: Block<UartRegisterBlock>> embedded_io::ErrorType for Usart<U> {
     type Error = Error;
 }
 
@@ -130,11 +136,11 @@ impl serial_nb::Error for Error {
     }
 }
 
-impl serial_nb::ErrorType for Usart {
+impl<U: Block<UartRegisterBlock>> serial_nb::ErrorType for Usart<U> {
     type Error = Error;
 }
 
-impl Write for Usart {
+impl<U: Block<UartRegisterBlock>> Write for Usart<U> {
     fn flush(&mut self) -> Result<(), Error> {
         while !self.is_tx_idle() {}
         Ok(())
@@ -185,7 +191,7 @@ impl Write for Usart {
     }
 }
 
-impl Read for Usart {
+impl<U: Block<UartRegisterBlock>> Read for Usart<U> {
     fn read(&mut self, out: &mut [u8]) -> Result<usize, Self::Error> {
         if out.is_empty() {
             return Ok(0);
@@ -219,7 +225,7 @@ impl Read for Usart {
     }
 }
 
-impl serial_nb::Write<u8> for Usart {
+impl<U: Block<UartRegisterBlock>> serial_nb::Write<u8> for Usart<U> {
     fn write(&mut self, word: u8) -> nb::Result<(), Self::Error> {
         if !self.is_tx_full() {
             // This is unsafe because we can transmit 7, 8 or 9 bits but the
@@ -242,7 +248,7 @@ impl serial_nb::Write<u8> for Usart {
     }
 }
 
-impl serial_nb::Read<u8> for Usart {
+impl<U: Block<UartRegisterBlock>> serial_nb::Read<u8> for Usart<U> {
     fn read(&mut self) -> nb::Result<u8, Self::Error> {
         self.try_read_byte()
     }
@@ -253,7 +259,7 @@ pub enum Rate {
     MBaud1_5,
 }
 
-impl Usart {
+impl<U: Block<UartRegisterBlock>> Usart<U> {
     #[inline]
     fn try_read_byte(&self) -> nb::Result<u8, Error> {
         // Read LSR exactly once per byte so error bits and DR correspond to the same FIFO state.
@@ -274,42 +280,36 @@ impl Usart {
         }
     }
 
-    /// Create an uninitialized USART instance without writing to registers.
+    /// Take ownership of the UART, proven by its token (`Peripherals::uart`), and configure it.
     ///
-    /// This const function creates a Usart struct pointing to the register block
-    /// but does not perform any hardware initialization. Use this for static
-    /// initializers and call `new()` or follow with hardware initialization.
-    ///
-    /// # Safety
-    ///
-    /// - `usart` must be a valid, non-null pointer to the AST1060 UART register block.
-    /// - The pointed register block must remain valid for the lifetime of this `Usart`.
-    pub const unsafe fn new_uninit(usart: *const device::uart::RegisterBlock) -> Self {
-        Self {
-            usart,
-            _not_send_sync: PhantomData,
-        }
+    /// Configures RX/TX FIFO, 8 byte RX trigger level, 1.5MBaud, 8n1, and enables all
+    /// interrupts. For a port the ROM or bootloader already configured, use
+    /// [`from_block`](Self::from_block), which writes nothing.
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: Owned<Pac = U>,
+    {
+        Self::from_block(token.release()).init()
     }
 
-    /// Create a new USART instance from a raw register-block pointer.
+    /// Wrap a UART register block without writing to any register.
     ///
-    /// Configures RX/TX FIFO, 8 byte RX trigger level, 1.5MBaud, 8n1, and
-    /// enables all interrupts.
-    ///
-    /// # Safety
-    ///
-    /// - `usart` must be a valid, non-null pointer to the AST1060 UART register block.
-    /// - The pointed register block must remain valid for the lifetime of this `Usart`.
-    /// - Caller must enforce global ownership/coordination so concurrent mutable access
-    ///   does not occur through other code paths.
-    pub unsafe fn new(usart: *const device::uart::RegisterBlock) -> Self {
-        let this = Self {
-            usart,
-            _not_send_sync: PhantomData,
-        };
+    /// For code that owns the block by other means (the kernel console, which is called from
+    /// everywhere, and the userspace USART server, which maps the block by grant), or that
+    /// wants the port left as the bootloader configured it. Call [`init`](Self::init) to
+    /// configure it. Kernel code that owns the token should use [`new`](Self::new).
+    #[must_use]
+    pub const fn from_block(usart: U) -> Self {
+        Self { usart }
+    }
 
+    /// Configure the port: RX/TX FIFO, 8 byte RX trigger level, 1.5MBaud, 8n1, all interrupts.
+    #[must_use]
+    pub fn init(self) -> Self {
+        // SAFETY: the FIFO control value is the documented enable/reset/trigger-level word.
         unsafe {
-            this.regs().uartfcr().write(|w| {
+            self.regs().uartfcr().write(|w| {
                 w.enbl_uartfifo().set_bit();
                 w.rx_fiforst().set_bit();
                 w.tx_fiforst().set_bit();
@@ -317,14 +317,12 @@ impl Usart {
             });
         }
 
-        this.set_rate(Rate::MBaud1_5).set_8n1().interrupt_enable()
+        self.set_rate(Rate::MBaud1_5).set_8n1().interrupt_enable()
     }
 
     #[inline]
-    fn regs(&self) -> &device::uart::RegisterBlock {
-        // SAFETY: `Usart` construction is `unsafe`, so caller upholds pointer validity,
-        // non-nullness, and aliasing/ownership requirements.
-        unsafe { &*self.usart }
+    fn regs(&self) -> &RegisterBlock {
+        &self.usart
     }
 
     /// Set the baud rate
