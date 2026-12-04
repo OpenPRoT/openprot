@@ -62,7 +62,6 @@ openprot/
 ├── MODULE.bazel              # Bazel module + crate_universe extensions
 ├── workflows.json            # Pigweed workflow groups (./pw …)
 ├── BUILD.bazel               # Top-level Bazel package
-├── openprot/                 # Main application crate (lib.rs + main.rs)
 ├── drivers/
 │   └── usart/                # Target-agnostic USART API, client, and server
 ├── hal/
