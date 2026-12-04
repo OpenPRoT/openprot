@@ -88,34 +88,12 @@ pub fn read_recovery_status<R: RegisterAccess>(
 
 #[cfg(test)]
 mod tests {
-    use openprot_ocp_recovery_api::regs::{
-        HeartbeatPeriod, MaxResponseTime, ReasonCode, RecoveryReason, ReportedState,
-    };
+    use openprot_ocp_recovery_api::regs::{ReasonCode, RecoveryReason, ReportedState};
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
     use zerocopy::IntoBytes;
 
     use super::*;
-    use crate::script::{BusFault, Expect, ScriptedDevice};
-
-    /// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any
-    /// count works.
-    const TEST_CMS_COUNT: u8 = 1;
-
-    /// The exponent of the maximum response time in the test `PROT_CAP`.
-    /// No test reads the response time, so any exponent works.
-    const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
-
-    /// A `PROT_CAP` that advertises `capabilities`.
-    fn prot_cap(capabilities: Capabilities) -> ProtCap {
-        ProtCap::new(
-            capabilities,
-            TEST_CMS_COUNT,
-            MaxResponseTime {
-                exponent: TEST_MAX_RESPONSE_TIME_EXPONENT,
-            },
-            HeartbeatPeriod::NOT_SUPPORTED,
-        )
-    }
+    use crate::script::{prot_cap, BusFault, Expect, ScriptedDevice};
 
     /// Runs `read_fn` against a scripted device that expects 1 read of
     /// `command` and returns `response` for that read. The test fails if
