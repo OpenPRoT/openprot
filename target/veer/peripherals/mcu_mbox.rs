@@ -23,9 +23,17 @@
 //! can use the mailbox until the MCU has released it with
 //! [`McuMailbox::clear`].
 //!
+//! The MCU can also take the lock itself with [`McuMailbox::lock`] and use
+//! the SRAM as memory, for example to hold a firmware image. The
+//! [`LockedMailbox`] that it returns reads and writes the SRAM. The mailbox
+//! is reset with the MCI. A reset of the MCU alone leaves the lock and the
+//! SRAM as they are, and the MCU releases the mailbox with
+//! [`McuMailbox::clear`] when it runs again.
+//!
 //! The driver does not send commands from the MCU. It does not use the
 //! registers with which the MCU lets another agent, the target user, work on
-//! a request.
+//! a request. While the MCU holds the lock, the hardware lets only the target
+//! user read and write the SRAM besides the MCU.
 //!
 //! The driver follows revision 2.1.0 of the MCI. That is the revision of the
 //! caliptra-ss RTL that caliptra-mcu-sw includes as `hw/caliptra-ss`
@@ -222,14 +230,13 @@ impl Status {
 /// Errors from the mailbox.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// The range is not inside the request, or the response does not fit in
-    /// the SRAM.
+    /// The range is not inside the request, or the data does not fit in the
+    /// SRAM.
     OutOfRange,
-    /// The offset of response data is not a multiple of 4.
+    /// The offset of data to write is not a multiple of 4.
     Unaligned,
     /// A read of the SRAM had an ECC error that the hardware could not
-    /// correct, so request data that was read since the requester took the
-    /// lock may be wrong.
+    /// correct, so data that was read since the lock was taken may be wrong.
     Uncorrectable,
     /// The requester released the mailbox before the MCU answered.
     Released,
@@ -280,7 +287,8 @@ impl<M: Mmio> McuMailbox<M> {
     /// requester. The hardware does this after the function has returned.
     ///
     /// The MCU calls this once after a reset of the MCI, which leaves the
-    /// lock with the MCU.
+    /// lock with the MCU. It also calls this after a reset of the MCU alone
+    /// if the MCU had taken the lock with [`lock`](Self::lock).
     ///
     /// In revision 2.1.0 of the MCI the function also releases a mailbox
     /// that a requester has locked, which ends its command without an
@@ -291,11 +299,87 @@ impl<M: Mmio> McuMailbox<M> {
         // The MCU can only write the registers while the mailbox is locked.
         // If the lock is free, this read takes it.
         let _ = self.mmio.read(Reg::Lock);
-        // The hardware fills the SRAM with zeros up to the largest length
-        // that was written while the mailbox was locked.
+        self.release();
+    }
+
+    /// Takes the lock of the mailbox for the MCU, so that no requester can
+    /// use the mailbox and the MCU can use the SRAM.
+    ///
+    /// The function does not clear the SRAM. A requester can write above the
+    /// length of its command, and the hardware does not clear that part when
+    /// the requester releases the mailbox, so the SRAM can hold data of an
+    /// earlier requester.
+    ///
+    /// While the MCU holds the lock, the MCI raises the notification
+    /// `MBOX0_SOC_REQUESTED_LOCK` or `MBOX1_SOC_REQUESTED_LOCK` of the
+    /// `veer_mci` driver when a requester tries to take it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the mailbox, with nothing changed, if the lock is held. The
+    /// function reads the lock once and does not wait. It does not report
+    /// which of these holds the lock:
+    ///
+    /// - The hardware, while it clears the SRAM after a release. It clears
+    ///   one word in each clock cycle, and a later call succeeds.
+    /// - A requester, from the time it takes the lock until the hardware has
+    ///   cleared the SRAM after its command. A later call succeeds after
+    ///   that. The driver does not limit how long a requester holds the
+    ///   lock.
+    /// - The MCU, after a reset of the MCI, or when it had taken the lock
+    ///   before a reset of the MCU alone or before it dropped the
+    ///   [`LockedMailbox`]. Every later call fails until
+    ///   [`clear`](Self::clear) has released the mailbox.
+    pub fn lock(self) -> Result<LockedMailbox<M>, Self> {
+        if self.mmio.read(Reg::Lock) != 0 {
+            return Err(self);
+        }
+        Ok(LockedMailbox { mbox: self })
+    }
+
+    /// Releases the mailbox with the size of the SRAM as its length. The
+    /// hardware fills the SRAM with zeros up to the largest length that was
+    /// written while the mailbox was locked.
+    fn release(&mut self) {
         let size = u32::try_from(self.mmio.sram_size()).unwrap_or(u32::MAX);
         self.mmio.write(Reg::Length, size);
         self.mmio.write(Reg::Execute, 0);
+    }
+
+    /// Reads `buf.len()` bytes of the SRAM, starting at `offset`.
+    fn read_sram(&self, offset: usize, buf: &mut [u8]) {
+        // The SRAM can only be read a word at a time.
+        let mut word = [0u8; 4];
+        for (i, byte) in buf.iter_mut().enumerate() {
+            let position = offset.wrapping_add(i);
+            if i == 0 || position % 4 == 0 {
+                word = self.mmio.read(Reg::Sram(position / 4)).to_le_bytes();
+            }
+            *byte = word.get(position % 4).copied().unwrap_or(0);
+        }
+    }
+
+    /// Writes `data` to the SRAM, starting at `offset`, which is a multiple
+    /// of 4. The SRAM can only be written a word at a time, so the rest of
+    /// the last word is written as zeros.
+    fn write_sram(&mut self, offset: usize, data: &[u8]) {
+        for (i, chunk) in data.chunks(4).enumerate() {
+            let mut word = [0u8; 4];
+            for (to, from) in word.iter_mut().zip(chunk) {
+                *to = *from;
+            }
+            self.mmio.write(
+                Reg::Sram((offset / 4).wrapping_add(i)),
+                u32::from_le_bytes(word),
+            );
+        }
+    }
+
+    /// Whether a read of the SRAM has had an ECC error that the hardware
+    /// could not correct since the lock was taken.
+    fn uncorrectable(&self) -> bool {
+        LocalRegisterCopy::<u32, MboxHwStatus::Register>::new(self.mmio.read(Reg::HwStatus))
+            .is_set(MboxHwStatus::EccDoubleError)
     }
 
     /// The command that a requester has started and the MCU has not
@@ -389,19 +473,8 @@ impl<M: Mmio> Request<'_, M> {
         if end > self.len {
             return Err(Error::OutOfRange);
         }
-        // The SRAM can only be read a word at a time.
-        let mut word = [0u8; 4];
-        for (i, byte) in buf.iter_mut().enumerate() {
-            let position = offset.wrapping_add(i);
-            if i == 0 || position % 4 == 0 {
-                word = self.mbox.mmio.read(Reg::Sram(position / 4)).to_le_bytes();
-            }
-            *byte = word.get(position % 4).copied().unwrap_or(0);
-        }
-        let hw_status = LocalRegisterCopy::<u32, MboxHwStatus::Register>::new(
-            self.mbox.mmio.read(Reg::HwStatus),
-        );
-        if hw_status.is_set(MboxHwStatus::EccDoubleError) {
+        self.mbox.read_sram(offset, buf);
+        if self.mbox.uncorrectable() {
             return Err(Error::Uncorrectable);
         }
         // After a release the SRAM does not hold the request.
@@ -437,16 +510,7 @@ impl<M: Mmio> Request<'_, M> {
             self.mbox.mmio.write(Reg::Length, length);
             self.covered = end;
         }
-        for (i, chunk) in data.chunks(4).enumerate() {
-            let mut word = [0u8; 4];
-            for (to, from) in word.iter_mut().zip(chunk) {
-                *to = *from;
-            }
-            self.mbox.mmio.write(
-                Reg::Sram((offset / 4).wrapping_add(i)),
-                u32::from_le_bytes(word),
-            );
-        }
+        self.mbox.write_sram(offset, data);
         Ok(())
     }
 
@@ -488,6 +552,78 @@ impl<M: Mmio> Drop for Request<'_, M> {
         if !self.answered {
             let _ = self.answer(Status::Failure, 0);
         }
+    }
+}
+
+/// An MCU mailbox whose lock the MCU holds.
+///
+/// The SRAM keeps its contents until the mailbox is released. Dropping a
+/// `LockedMailbox` does not release it.
+#[must_use = "a dropped `LockedMailbox` keeps the lock"]
+pub struct LockedMailbox<M: Mmio = MmioBlock> {
+    mbox: McuMailbox<M>,
+}
+
+impl<M: Mmio> LockedMailbox<M> {
+    /// Size of the SRAM in bytes.
+    pub fn sram_size(&self) -> usize {
+        self.mbox.sram_size()
+    }
+
+    /// Reads `buf.len()` bytes of the SRAM, starting at `offset`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::OutOfRange`]: the range is not inside the SRAM. Nothing is
+    ///   read and `buf` is unchanged.
+    /// - [`Error::Uncorrectable`]: a read of the SRAM since the lock was
+    ///   taken had an ECC error that the hardware could not correct. `buf`
+    ///   is filled and its contents may be wrong. The hardware keeps the
+    ///   error until the mailbox is released, so later calls return it too.
+    pub fn read(&self, offset: usize, buf: &mut [u8]) -> Result<(), Error> {
+        let end = offset.checked_add(buf.len()).ok_or(Error::OutOfRange)?;
+        if end > self.mbox.sram_size() {
+            return Err(Error::OutOfRange);
+        }
+        self.mbox.read_sram(offset, buf);
+        if self.mbox.uncorrectable() {
+            return Err(Error::Uncorrectable);
+        }
+        Ok(())
+    }
+
+    /// Writes `data` to the SRAM, starting at `offset`, which must be a
+    /// multiple of 4.
+    ///
+    /// The SRAM can only be written a word at a time. If the length of
+    /// `data` is not a multiple of 4, the rest of its last word is written
+    /// as zeros.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Unaligned`]: `offset` is not a multiple of 4.
+    /// - [`Error::OutOfRange`]: the data does not fit in the SRAM.
+    ///
+    /// With either error nothing is written.
+    pub fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), Error> {
+        if !offset.is_multiple_of(4) {
+            return Err(Error::Unaligned);
+        }
+        let end = offset.checked_add(data.len()).ok_or(Error::OutOfRange)?;
+        if end > self.mbox.sram_size() {
+            return Err(Error::OutOfRange);
+        }
+        self.mbox.write_sram(offset, data);
+        Ok(())
+    }
+
+    /// Releases the mailbox: the hardware fills the SRAM with zeros and then
+    /// frees the lock. The hardware does this after the function has
+    /// returned.
+    #[must_use = "the returned `McuMailbox` is the only driver of the mailbox"]
+    pub fn release(mut self) -> McuMailbox<M> {
+        self.mbox.release();
+        self.mbox
     }
 }
 
@@ -668,6 +804,28 @@ mod tests {
         }
 
         fn write(&mut self, reg: Reg, value: u32) {
+            self.accept(reg, value);
+        }
+    }
+
+    /// A second driver over the same mailbox, as after a reset of the MCU.
+    impl Mmio for &FakeMbox {
+        fn sram_size(&self) -> usize {
+            SRAM_SIZE
+        }
+
+        fn read(&self, reg: Reg) -> u32 {
+            Mmio::read(*self, reg)
+        }
+
+        fn write(&mut self, reg: Reg, value: u32) {
+            self.accept(reg, value);
+        }
+    }
+
+    impl FakeMbox {
+        /// A write of the MCU.
+        fn accept(&self, reg: Reg, value: u32) {
             let mut state = self.0.borrow_mut();
             if !state.lock {
                 return;
@@ -1085,5 +1243,129 @@ mod tests {
         let mut mbox = mailbox(FakeMbox::with_command(1, &[]));
         mbox.mmio.0.borrow_mut().length = SRAM_SIZE as u32;
         assert_eq!(mbox.request().expect("no request").len(), SRAM_SIZE);
+    }
+
+    #[test]
+    fn locks_a_free_mailbox_for_the_mcu() {
+        let locked = mailbox(FakeMbox::idle()).lock().ok().expect("not locked");
+        assert_eq!(locked.sram_size(), SRAM_SIZE);
+        assert!(state(&locked.mbox).lock);
+        assert_eq!(state(&locked.mbox).user, MCU);
+        assert!(locked.mbox.mmio.register_writes().is_empty());
+    }
+
+    #[test]
+    fn does_not_lock_a_mailbox_whose_lock_is_held() {
+        // The MCU holds the lock after a reset of the MCI.
+        let mbox = mailbox(FakeMbox::after_reset());
+        assert!(mbox.lock().is_err());
+
+        // A requester holds the lock.
+        let fake = FakeMbox::idle();
+        fake.prepare(7, &[1, 2, 3]);
+        let Err(mut mbox) = mailbox(fake).lock() else {
+            panic!("locked a mailbox that a requester holds");
+        };
+        assert_eq!(state(&mbox).user, SOC);
+        assert!(mbox.mmio.register_writes().is_empty());
+        // The mailbox still takes the command of the requester.
+        mbox.mmio.0.borrow_mut().execute = 1;
+        assert_eq!(mbox.request().expect("no request").command(), 7);
+    }
+
+    #[test]
+    fn reads_and_writes_the_sram_of_a_locked_mailbox() {
+        let mut locked = mailbox(FakeMbox::idle()).lock().ok().expect("not locked");
+        let data: Vec<u8> = (1..=SRAM_SIZE as u8).collect();
+        assert_eq!(locked.write(0, &data[..20]), Ok(()));
+        assert_eq!(locked.write(20, &data[20..]), Ok(()));
+        for offset in 0..=data.len() {
+            for end in offset..=data.len() {
+                let mut buf = vec![0xaa; end - offset];
+                assert_eq!(locked.read(offset, &mut buf), Ok(()));
+                assert_eq!(buf, data[offset..end], "range {offset}..{end}");
+            }
+        }
+
+        // The rest of the last word of a write is zero.
+        assert_eq!(locked.write(8, &[0xee; 5]), Ok(()));
+        let mut buf = [0u8; 8];
+        assert_eq!(locked.read(8, &mut buf), Ok(()));
+        assert_eq!(buf, [0xee, 0xee, 0xee, 0xee, 0xee, 0, 0, 0]);
+
+        // The MCU does not write the length or start a command.
+        assert!(locked.mbox.mmio.register_writes().is_empty());
+    }
+
+    #[test]
+    fn keeps_access_to_a_locked_mailbox_inside_the_sram() {
+        let mut locked = mailbox(FakeMbox::idle()).lock().ok().expect("not locked");
+        assert_eq!(locked.write(0, &[1; SRAM_SIZE]), Ok(()));
+        assert_eq!(locked.write(0, &[1; SRAM_SIZE + 1]), Err(Error::OutOfRange));
+        assert_eq!(locked.write(SRAM_SIZE, &[1]), Err(Error::OutOfRange));
+        assert_eq!(locked.write(SRAM_SIZE, &[]), Ok(()));
+        assert_eq!(
+            locked.write(usize::MAX - 3, &[1; 8]),
+            Err(Error::OutOfRange)
+        );
+        for offset in [1, 2, 3, 5] {
+            assert_eq!(locked.write(offset, &[1]), Err(Error::Unaligned));
+        }
+
+        assert_eq!(locked.read(0, &mut [0; SRAM_SIZE]), Ok(()));
+        assert_eq!(
+            locked.read(0, &mut [0; SRAM_SIZE + 1]),
+            Err(Error::OutOfRange)
+        );
+        assert_eq!(locked.read(SRAM_SIZE, &mut [0; 1]), Err(Error::OutOfRange));
+        assert_eq!(locked.read(SRAM_SIZE, &mut []), Ok(()));
+        assert_eq!(locked.read(usize::MAX, &mut [0; 2]), Err(Error::OutOfRange));
+    }
+
+    #[test]
+    fn reports_an_uncorrectable_error_in_a_locked_mailbox() {
+        let locked = mailbox(FakeMbox::idle()).lock().ok().expect("not locked");
+        locked.mbox.mmio.0.borrow_mut().hw_status = 0b01;
+        assert_eq!(locked.read(0, &mut [0; 4]), Ok(()));
+
+        locked.mbox.mmio.0.borrow_mut().hw_status = 0b10;
+        assert_eq!(locked.read(0, &mut [0; 4]), Err(Error::Uncorrectable));
+    }
+
+    #[test]
+    fn release_clears_the_sram_and_frees_the_lock() {
+        let mut locked = mailbox(FakeMbox::idle()).lock().ok().expect("not locked");
+        assert_eq!(locked.write(0, &[0xaa; SRAM_SIZE]), Ok(()));
+        let mut mbox = locked.release();
+        assert!(!state(&mbox).lock);
+        assert_eq!(state(&mbox).sram, [0; SRAM_SIZE / 4]);
+        assert_eq!(state(&mbox).released_length, Some(SRAM_SIZE as u32));
+
+        // A requester can use the mailbox again.
+        mbox.mmio.send(2, &[4]);
+        assert_eq!(mbox.request().expect("no request").command(), 2);
+    }
+
+    #[test]
+    fn a_locked_mailbox_that_is_dropped_keeps_the_lock_and_the_sram() {
+        let fake = FakeMbox::idle();
+        {
+            let mut locked = McuMailbox::with_mmio(&fake)
+                .lock()
+                .ok()
+                .expect("not locked");
+            assert_eq!(locked.write(0, &[1, 2, 3, 4]), Ok(()));
+        }
+        assert!(fake.0.borrow().lock);
+        assert_eq!(fake.data(4), [1, 2, 3, 4]);
+
+        // After a reset of the MCU, the driver cannot take the lock again
+        // and releases the mailbox with `clear`.
+        let Err(mut mbox) = McuMailbox::with_mmio(&fake).lock() else {
+            panic!("locked a mailbox that is locked");
+        };
+        mbox.clear();
+        assert!(!fake.0.borrow().lock);
+        assert_eq!(fake.0.borrow().sram, [0; SRAM_SIZE / 4]);
     }
 }
