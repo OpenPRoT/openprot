@@ -46,7 +46,8 @@ pub enum ErrorKind {
     CapacityExceeded,
     /// The chip cannot parse this command (it has no descriptor for it).
     UnsupportedCommand,
-    /// The region is misaligned, too large, or outside what the filter sees.
+    /// The region is misaligned, too large, outside what the filter sees, or
+    /// cannot be held next to a region already set.
     InvalidRegion,
     /// The target register or table is locked.
     Locked,
@@ -208,11 +209,17 @@ pub trait RegionRules: SpiFilter {
     /// It also drops every region rule this `op` already had, on every chip.
     /// A caller that re-arms with fewer regions relies on this to leave no
     /// span from the previous layout in force; a chip with a region table
-    /// must clear that op's entries here.
+    /// must clear that op's entries here. If an entry cannot be cleared
+    /// because it is locked, this fails with [`ErrorKind::Locked`]; it never
+    /// returns success while an old span is still in force.
     fn set_default(&mut self, op: Self::Op, action: Action) -> Result<(), Self::Error>;
 
     /// Sets the outcome for one range and kind of access. Regions carry
     /// only pass or block; no surveyed chip has richer per-region behaviour.
+    ///
+    /// A chip that cannot hold the new span next to one already set (its
+    /// entries cover several kinds of access, or it refuses overlapping
+    /// entries) fails with [`ErrorKind::InvalidRegion`].
     fn set_region_rule(
         &mut self,
         region: Self::Region,
