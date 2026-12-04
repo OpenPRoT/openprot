@@ -443,6 +443,10 @@ mod tests {
         rule_reads_block: bool,
         /// Makes `set_mode` accept the call and change nothing.
         ignore_set_mode: bool,
+        /// Makes `mode` report the last requested mode, as a backend that caches
+        /// the written value would, instead of the hardware state.
+        mode_reads_request: bool,
+        last_requested: Mode,
     }
 
     impl Fake {
@@ -458,6 +462,8 @@ mod tests {
                 fail_bus: false,
                 rule_reads_block: false,
                 ignore_set_mode: false,
+                mode_reads_request: false,
+                last_requested: Mode::Passthrough,
             }
         }
     }
@@ -474,13 +480,18 @@ mod tests {
                 return Err(FakeError::Locked);
             }
             self.calls.push(Call::SetMode(mode));
+            self.last_requested = mode;
             if !self.ignore_set_mode {
                 self.mode = mode;
             }
             Ok(())
         }
         fn mode(&self) -> Result<Mode, FakeError> {
-            Ok(self.mode)
+            Ok(if self.mode_reads_request {
+                self.last_requested
+            } else {
+                self.mode
+            })
         }
     }
 
@@ -823,6 +834,73 @@ mod tests {
             Some(Violation::BlockedRead(0))
         );
         assert_eq!(guard.take_violation().unwrap(), None);
+    }
+
+    // ---- Pinned behaviour: what `arm` and `connect` do today ----
+    //
+    // The first and third tests describe a guarantee. The second and fourth
+    // pin a gap: a change that closes it should flip that test.
+
+    /// A span the chip cannot express is found while the regions are programmed,
+    /// so the opcode list and the write default are already in place. The chip
+    /// stays in passthrough with nothing locked, so no filtering starts.
+    #[test]
+    fn a_span_the_chip_cannot_express_is_refused_after_the_opcodes_and_default_are_programmed() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        let misaligned = GuardRules {
+            writable: &[(1, 4 * KIB - 1)],
+            unreadable: &[],
+        };
+
+        assert_eq!(guard.arm(&misaligned), Err(GuardError::UnsupportedRegion));
+
+        let calls = &guard.filter().calls;
+        assert!(calls.contains(&Call::SetAll(Action::Block)));
+        assert!(calls.contains(&Call::SetDefault(FlashOp::Write, Action::Block)));
+        // Filtering never started and nothing was locked.
+        assert_eq!(guard.filter().mode, Mode::Passthrough);
+        assert_eq!(guard.filter().locked, [false; 3]);
+        assert!(!guard.is_armed());
+    }
+
+    /// Gap: the capability does not stop a handover to the device before `arm`.
+    /// Only the reducer's arm-before-release ordering does.
+    #[test]
+    fn connect_does_not_require_the_guard_to_be_armed() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+
+        assert!(guard.connect(Owner::Device).is_ok());
+
+        assert!(!guard.is_armed());
+        assert_eq!(guard.filter().mux, Mux::Host);
+    }
+
+    /// `arm` takes the bus for the root of trust when the device holds it.
+    #[test]
+    fn arm_leaves_the_rot_owning_the_bus() {
+        let mut fake = Fake::new();
+        fake.mux = Mux::Host;
+        let mut guard = HalFlashGuard::new(fake, wiring(COMMANDS_ONLY, false));
+
+        guard.arm(&rules()).expect("arm failed");
+
+        assert_eq!(guard.filter().mux, Mux::Rot);
+    }
+
+    /// Gap: the read-back in `arm` is only as good as `mode()`. A backend whose
+    /// getter reports the requested mode, not the hardware state, passes it.
+    #[test]
+    fn arm_trusts_the_mode_getter_to_read_the_hardware() {
+        let mut fake = Fake::new();
+        fake.ignore_set_mode = true;
+        fake.mode_reads_request = true;
+        let mut guard = HalFlashGuard::new(fake, wiring(COMMANDS_ONLY, false));
+
+        // The hardware never entered filtering, but the read-back sees the
+        // requested mode, so the guard reports armed.
+        assert!(guard.arm(&rules()).is_ok());
+        assert_eq!(guard.filter().mode, Mode::Passthrough);
+        assert!(guard.is_armed());
     }
 
     /// Compile-time fence: the adapter error satisfies `core::error::Error`.
