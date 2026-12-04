@@ -13,6 +13,8 @@
 #![no_std]
 #![no_main]
 
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -26,7 +28,9 @@ impl TargetInterface for Target {
         // Routes exactly the pins the manifest's pin_claims_<process> entries name — generated
         // from this same system.json5, so this can never drift from what the app actually claims.
         // SAFETY: sole call in this binary, at boot, before any process starts.
-        unsafe { kernel_pin_routes::route_claimed_pins() };
+        let p = Peripherals::take().expect("peripherals already taken");
+        let scu = Scu::new(p.scu);
+        unsafe { kernel_pin_routes::route_claimed_pins(&scu) };
 
         codegen::start();
         #[expect(clippy::empty_loop)]
