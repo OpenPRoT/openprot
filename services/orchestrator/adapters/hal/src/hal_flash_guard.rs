@@ -274,12 +274,13 @@ where
 {
     type Error = GuardError<F::Error>;
 
-    /// In order: reject malformed spans, take the bus if the device holds it,
-    /// allow exactly the board's opcodes (once; the list is fixed and may be
-    /// locked afterwards), block writes outside `writable`, block reads inside
-    /// `unreadable`, switch the chip to filtering, apply the lock plan, then
-    /// read back. With frozen region tables a re-arm compares fingerprints
-    /// instead of rewriting.
+    /// In order: reject malformed spans, refuse rules that differ from frozen
+    /// region tables, take the bus if the device holds it, allow exactly the
+    /// board's opcodes (once; the list is fixed and may be locked afterwards),
+    /// block writes outside `writable`, block reads inside `unreadable`, switch
+    /// the chip to filtering, apply the lock plan, then read back. With frozen
+    /// region tables a re-arm with the same rules compares fingerprints instead
+    /// of rewriting.
     fn arm(&mut self, rules: &GuardRules<'_>) -> Result<(), Self::Error> {
         // Before anything is written: spans out of order are refused here. A
         // span the chip cannot express is found later, while the regions are
@@ -288,18 +289,18 @@ where
         if !spans_are_ordered(rules.writable) || !spans_are_ordered(rules.unreadable) {
             return Err(GuardError::BadSpan);
         }
+        let wanted = fingerprint(rules);
+        let frozen = self.armed.filter(|_| self.wiring.locks_freeze_regions);
+        // Refused before the bus moves: a device running behind the frozen
+        // tables keeps its flash when a different rule set is turned down.
+        if frozen.is_some_and(|current| current != wanted) {
+            return Err(GuardError::RulesLocked);
+        }
         if self.filter.connection()? != self.wiring.rot {
             self.filter.connect(self.wiring.rot)?;
         }
-        let wanted = fingerprint(rules);
-        if let Some(current) = self.armed
-            && self.wiring.locks_freeze_regions
-        {
-            return if current == wanted {
-                Ok(())
-            } else {
-                Err(GuardError::RulesLocked)
-            };
+        if frozen.is_some() {
+            return Ok(());
         }
         // From here the filter is rewritten. If this arm fails part way, the
         // rules in force are not the ones an earlier arm accepted, so the guard
@@ -469,6 +470,14 @@ mod tests {
         /// the written value would, instead of the hardware state.
         mode_reads_request: bool,
         last_requested: Mode,
+        /// Makes `set_rule` accept the call and change nothing.
+        ignore_set_rule: bool,
+        /// Makes `rule` report every opcode as passing, whatever is set.
+        rule_reports_pass: bool,
+        /// Makes `lock` accept the call and change nothing.
+        ignore_lock: bool,
+        /// Makes `is_locked` report every target as locked.
+        lock_reports_locked: bool,
     }
 
     impl Fake {
@@ -486,6 +495,10 @@ mod tests {
                 ignore_set_mode: false,
                 mode_reads_request: false,
                 last_requested: Mode::Passthrough,
+                ignore_set_rule: false,
+                rule_reports_pass: false,
+                ignore_lock: false,
+                lock_reports_locked: false,
             }
         }
     }
@@ -535,12 +548,17 @@ mod tests {
                 return Err(FakeError::Locked);
             }
             self.calls.push(Call::SetRule(opcode.0, rule));
-            self.opcodes[opcode.0 as usize] = rule;
+            if !self.ignore_set_rule {
+                self.opcodes[opcode.0 as usize] = rule;
+            }
             Ok(())
         }
         fn rule(&self, opcode: Opcode) -> Result<Action, FakeError> {
             if self.rule_reads_block {
                 return Ok(Action::Block);
+            }
+            if self.rule_reports_pass {
+                return Ok(Action::Pass);
             }
             Ok(self.opcodes[opcode.0 as usize])
         }
@@ -605,11 +623,13 @@ mod tests {
         type Target = Lock;
         fn lock(&mut self, target: Lock) -> Result<(), FakeError> {
             self.calls.push(Call::Lock(target));
-            self.locked[target as usize] = true;
+            if !self.ignore_lock {
+                self.locked[target as usize] = true;
+            }
             Ok(())
         }
         fn is_locked(&self, target: Lock) -> Result<bool, FakeError> {
-            Ok(self.locked[target as usize])
+            Ok(self.lock_reports_locked || self.locked[target as usize])
         }
     }
 
@@ -974,6 +994,135 @@ mod tests {
         assert!(guard.arm(&rules()).is_ok());
         assert_eq!(guard.filter().mode, Mode::Passthrough);
         assert!(guard.is_armed());
+    }
+
+    /// Calls that write rules, the mode or a lock. Bus moves are not among them.
+    fn writes(calls: &[Call]) -> Vec<Call> {
+        calls
+            .iter()
+            .copied()
+            .filter(|c| !matches!(c, Call::Connect(_)))
+            .collect()
+    }
+
+    #[test]
+    fn a_rearm_that_fails_its_read_back_disarms_the_guard() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        guard.arm(&rules()).expect("arm failed");
+        guard.filter.rule_reads_block = true;
+
+        assert_eq!(guard.arm(&rules()), Err(GuardError::ReadBackMismatch));
+
+        assert!(!guard.is_armed());
+        assert_eq!(guard.connect(Owner::Device), Err(GuardError::NotArmed));
+    }
+
+    #[test]
+    fn a_rearm_that_fails_in_the_filter_disarms_the_guard() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        guard.arm(&rules()).expect("arm failed");
+        // The board did not declare the region tables frozen, but they are.
+        guard.filter.locked[Lock::Regions as usize] = true;
+
+        let err = guard.arm(&rules()).expect_err("the tables are locked");
+
+        assert_eq!(err, GuardError::Filter(FakeError::Locked));
+        assert!(!guard.is_armed());
+        assert_eq!(guard.connect(Owner::Device), Err(GuardError::NotArmed));
+    }
+
+    /// Different rules against frozen tables are refused before anything
+    /// changes, the bus included: a running device keeps its flash.
+    #[test]
+    fn rules_refused_by_frozen_tables_change_nothing() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(ALL, true));
+        guard.arm(&rules()).expect("arm failed");
+        guard.connect(Owner::Device).expect("connect failed");
+        let before = guard.filter().calls.len();
+        let other = GuardRules {
+            writable: &[],
+            unreadable: SECRETS,
+        };
+
+        assert_eq!(guard.arm(&other), Err(GuardError::RulesLocked));
+
+        assert_eq!(guard.filter().calls.len(), before, "the filter was touched");
+        assert_eq!(guard.filter().mux, Mux::Host, "the bus moved");
+        assert!(guard.is_armed());
+    }
+
+    /// After `Ok` the root of trust owns the bus, also when the rules matched
+    /// frozen tables and nothing was rewritten.
+    #[test]
+    fn a_rearm_against_frozen_tables_leaves_the_rot_owning_the_bus() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(ALL, true));
+        guard.arm(&rules()).expect("arm failed");
+        guard.connect(Owner::Device).expect("connect failed");
+        assert_eq!(guard.filter().mux, Mux::Host);
+
+        guard
+            .arm(&rules())
+            .expect("same rules against frozen tables");
+
+        assert_eq!(guard.filter().mux, Mux::Rot);
+        assert!(guard.is_armed());
+    }
+
+    #[test]
+    fn a_refused_arm_before_programming_writes_no_rule() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(ALL, true));
+        guard.arm(&rules()).expect("arm failed");
+        let before = writes(&guard.filter().calls);
+        let other = GuardRules {
+            writable: &[],
+            unreadable: SECRETS,
+        };
+
+        assert_eq!(guard.arm(&other), Err(GuardError::RulesLocked));
+
+        assert_eq!(writes(&guard.filter().calls), before);
+    }
+
+    /// Limit: the read-back also trusts `rule`. A getter that reports every
+    /// opcode as passing hides a `set_rule` the hardware ignored.
+    #[test]
+    fn arm_trusts_the_rule_getter_to_read_the_hardware() {
+        let mut fake = Fake::new();
+        fake.ignore_set_rule = true;
+        fake.rule_reports_pass = true;
+        let mut guard = HalFlashGuard::new(fake, wiring(COMMANDS_ONLY, false));
+
+        assert!(guard.arm(&rules()).is_ok());
+
+        // `set_all(Block)` ran and the `set_rule(Pass)` calls were ignored, so
+        // the allowed opcodes are blocked in the hardware.
+        assert_eq!(guard.filter().opcodes[0x03], Action::Block);
+        assert!(guard.is_armed());
+    }
+
+    /// Limit: the read-back also trusts `is_locked`.
+    #[test]
+    fn arm_trusts_the_lock_getter_to_read_the_hardware() {
+        let mut fake = Fake::new();
+        fake.ignore_lock = true;
+        fake.lock_reports_locked = true;
+        let mut guard = HalFlashGuard::new(fake, wiring(COMMANDS_ONLY, false));
+
+        assert!(guard.arm(&rules()).is_ok());
+
+        assert_eq!(guard.filter().locked, [false; 3]);
+        assert!(guard.is_armed());
+    }
+
+    #[test]
+    fn not_armed_has_a_message_and_no_filter_kind() {
+        let err: GuardError<FakeError> = GuardError::NotArmed;
+
+        assert_eq!(
+            err.to_string(),
+            "flash guard: the device cannot own the flash before the guard is armed"
+        );
+        assert_eq!(err.kind(), None);
     }
 
     /// Compile-time fence: the adapter error satisfies `core::error::Error`.

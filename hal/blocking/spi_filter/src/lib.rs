@@ -456,6 +456,7 @@ mod tests {
     enum FakeError {
         TableFull,
         Locked,
+        Overlap,
     }
 
     impl Error for FakeError {
@@ -463,6 +464,7 @@ mod tests {
             match self {
                 FakeError::TableFull => ErrorKind::CapacityExceeded,
                 FakeError::Locked => ErrorKind::Locked,
+                FakeError::Overlap => ErrorKind::InvalidRegion,
             }
         }
     }
@@ -507,6 +509,9 @@ mod tests {
         regions: Vec<(FakeRegion, FlashOp, Action)>,
         violations: std::collections::VecDeque<u8>,
         locked: [bool; 2],
+        /// Refuses a region that overlaps one already set, as a chip whose
+        /// entries cover several kinds of access does.
+        refuse_overlap: bool,
     }
 
     impl Fake {
@@ -518,6 +523,7 @@ mod tests {
                 regions: Vec::new(),
                 violations: Default::default(),
                 locked: [false; 2],
+                refuse_overlap: false,
             }
         }
         fn op_index(op: FlashOp) -> usize {
@@ -598,6 +604,14 @@ mod tests {
             if self.regions.len() >= REGION_SLOTS {
                 return Err(FakeError::TableFull);
             }
+            if self.refuse_overlap {
+                let (first, last) = (region.0.first().offset(), region.0.last().offset());
+                if self.regions.iter().any(|(held, _, _)| {
+                    first <= held.0.last().offset() && held.0.first().offset() <= last
+                }) {
+                    return Err(FakeError::Overlap);
+                }
+            }
             self.regions.push((region, op, action));
             Ok(())
         }
@@ -619,6 +633,33 @@ mod tests {
         fn is_locked(&self, target: FakeLock) -> Result<bool, FakeError> {
             Ok(self.locked[target as usize])
         }
+    }
+
+    #[test]
+    fn a_region_the_chip_cannot_hold_next_to_another_surfaces_as_invalid_region() {
+        let mut fake = Fake::new();
+        fake.refuse_overlap = true;
+        write_protect(&mut fake, span(0, 8 * KIB - 1)).unwrap();
+
+        let err = write_protect(&mut fake, span(4 * KIB, 12 * KIB - 1))
+            .expect_err("the second span overlaps the first");
+
+        assert_eq!(err, RegionError::Filter(FakeError::Overlap));
+        assert_eq!(FakeError::Overlap.kind(), ErrorKind::InvalidRegion);
+        assert_eq!(fake.regions.len(), 1, "the refused span was stored");
+    }
+
+    #[test]
+    fn a_locked_table_refuses_set_default_and_the_helper_reports_it() {
+        let mut fake = Fake::new();
+        fake.locked[1] = true;
+
+        let err = writable_only(&mut fake, &[span(0, 4 * KIB - 1)])
+            .expect_err("the region table is locked");
+
+        assert_eq!(err, RegionError::Filter(FakeError::Locked));
+        assert!(fake.regions.is_empty());
+        assert_eq!(fake.default, [Action::Pass; 2], "the default changed");
     }
 
     #[test]
