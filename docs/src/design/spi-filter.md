@@ -61,25 +61,32 @@ disagree, the code wins.
 
 - The address filter is a table of 64 *deny* entries, the AST2700 style. Each
   entry has a start, a length in 4 KiB units, a valid bit, a read-deny bit, a
-  write-deny bit and a lock bit. The default is allow-all. There is no allow
-  entry, and no way to set a default of deny.
+  write-deny bit and a lock bit. The default is allow-all (a comment in
+  `spim_util.c` says so), and the driver has no allow entry and no call that
+  sets a default of deny.
 - One entry covers both read and write. The driver refuses a new entry that
   overlaps an existing one, and removes an entry only on an exact match of
-  start and length. A removal or clear of a locked entry is skipped (the
-  clear only logs a warning). Locking the table sets the lock bit on all 64
+  start and length. Removing a locked entry fails with an error. Clearing the
+  whole table skips a locked entry and only logs a warning. An entry can be
+  locked when it is written, and locking the table sets the lock bit on all 64
   entries, empty ones included.
-- The command allow-list is the same 32-slot descriptor table as the AST1060
-  (the driver shares `spim_allow_cmd_table_init`).
+- The command allow-list is set up by the same function as on the AST1060
+  (`spim_allow_cmd_table_init`), over the driver's 32-entry table
+  (`SPIM_CMD_TABLE_NUM`). Whether the slot descriptors are identical was not
+  checked.
 - Enabling the monitor sets multi-passthrough, enable and mux-select in one
   write, and disabling clears all three. On the AST1060 enabling clears
   single passthrough instead.
 - The external mux is two SCU registers (`0xD0` analog mux, 7 bits per
   channel, and `0xD4` SPI mode, 1 bit per channel) followed by a delay.
-- The monitor holds a copy of the flash controller's per-chip-select decode
-  window. The driver refreshes it on every enable, because at init it may
-  capture power-on defaults. The bus map has entries for three channels.
-- Violations are read from a hardware FIFO of up to 4 entries, or from a RAM
-  log when one is configured. Addresses are logged at 4 KiB granularity.
+- The monitor holds a window derived from the flash controller's per-chip-select
+  decode window. The driver recomputes it on every enable, because at init the
+  controller may still hold power-on defaults. The bus map has entries for
+  three channels.
+- Violations are read from a hardware FIFO, or from a RAM log when one is
+  configured. The FIFO parser reads at most 4 entries per pass; the FIFO depth
+  itself is not stated in the code that was read. Addresses are logged at 4 KiB
+  granularity.
 
 **OpenTitan** (one `spi_device`)
 
@@ -728,7 +735,7 @@ multi-passthrough, so the AST1060's rule of treating the other combinations as
 `set_mode(Filtering)` depends on the decode window of the flash controller
 being final, which is state outside the filter; a backend either refreshes it
 inside `set_mode` or the caller must arrange it. `take_violation` has no way to
-say that a 4-deep FIFO overflowed.
+say that the hardware FIFO overflowed.
 
 **OpenTitan**: `Rule = Action`, `PASS_CAPACITY = None`, `Mode = {Disabled,
 Flash, Passthrough}`, `CommandIntercept::Command = {Status, JedecId, Sfdp,
@@ -812,6 +819,72 @@ the lock boundary is drawn in the right place.
   same AST1060 block is recorded in
   `target/ast10x0/peripherals/spimonitor/README.md`.
 
+## AST1080 follow-up
+
+The plan for the AST1080, what is still open, and where each fact comes from.
+Nothing in the plan is implemented except item 1. The plan is a proposal from
+the review of the SPI filter pull request; it is not a settled fact about the
+hardware, and the other reviewers have not agreed to it.
+
+### Plan
+
+1. **The pull request that adds this design changes the HAL by documentation
+   only.** It adds two sentences to `RegionRules`: `set_region_rule` may fail
+   with `InvalidRegion` when the chip cannot hold the new span next to one
+   already set, and `set_default` fails with `Locked` when a locked entry
+   survives, never with success. `ErrorKind::InvalidRegion` is the kind chosen
+   for the overlap because the region is what is unacceptable; its doc now says
+   so. `Unsupported` is the alternative, and it would hide that the same call
+   can succeed for a different span.
+2. **A call that takes the whole region layout is added with the AST1080
+   backend, not before.** It is a method on `RegionRules` with a default body
+   that calls `set_default` and then `set_region_rule` for each span, so a
+   backend that programs one rule at a time needs no change. A chip whose
+   entries cover several ops overrides it. It is a method and not a new trait
+   because the module table at the top of the crate gives one trait per
+   independent question, and how regions are programmed is part of the region
+   question. The signature is not chosen: it has to carry both ops of a span
+   together, because the AST1080 stores them in one entry.
+3. **`HalFlashGuard` uses that call when it exists.** Today `program_regions`
+   in `services/orchestrator/adapters/hal/src/hal_flash_guard.rs` runs per op,
+   in this order: write default, write spans, read default, read spans. The
+   pull request is to move every default before the first span, so that a chip
+   which implements `set_default` as a clear of its shared table cannot erase
+   the other op's spans. That change is not made yet.
+4. **The AST1060 backend is written first**, as the "AST1060 backend" section
+   says. The AST1080 backend follows the whole-layout call.
+5. **Reporting lost violations is deferred.** The orchestrator reacts to the
+   first blocked write, so a lost entry affects logging only. It is added when
+   a consumer needs it.
+
+### Not verified
+
+| Question | What would settle it |
+|---|---|
+| Is the overlap refusal the hardware's or only the driver's? | A write of an overlapping entry through a raw register access on an AST1080 board |
+| Can the AST1080 command table be locked per slot, and are the slot descriptors the same as on the AST1060? | The AST1080 data sheet, or a register read after a lock |
+| What does the command-only lock policy leave open on the AST1080? | The same lock test, then the policy in `services/orchestrator/config` |
+| Does the monitor refuse to enable, or misfilter, with a stale decode window? | A run with the flash controller window changed after init |
+| How deep is the violation FIFO, and what happens on overflow? | The data sheet |
+| Does the AST1080 have a fourth monitor? | The data sheet; the bus map has three entries |
+
+### Where the AST1080 facts come from
+
+All from ASPEED's Zephyr driver. None is from a data sheet.
+
+| Fact | Source (`spi_monitor_aspeed.c` unless noted) |
+|---|---|
+| 64 entries, 4 KiB alignment, overlap refused, empty slot taken | `ast2700_address_privilege_config` |
+| Remove needs an exact match; locked entry is an error | `ast2700_address_privilege_remove` |
+| Clear skips locked entries | `ast2700_addr_priv_remove_all` |
+| Table lock sets all 64 lock bits | `ast2700_addr_priv_table_lock` |
+| Default allow-all, no allow entry, clear before re-arm | comment above `Set_SPI_Filter_Deny_Region` in `spim_util.c` |
+| Enable sets passthrough, enable and mux-select | `ast2700_monitor_enable`, `ast1080_monitor_enable` |
+| Two-register mux and delay | `ast1080_ext_mux_config` |
+| Decode window and three-channel bus map | `ast1080_spi_decoding_win_config`, `ast1080_spim_bus_map` |
+| Violation decode, 4 KiB address, 4 entries per pass | `ast2700_spim_blocked_log_parser` |
+| Which functions the AST1080 uses | `ast1080_spim_ops` |
+
 ## Open questions
 
 - AST1060: which register selects the block style (early chip-select
@@ -839,7 +912,7 @@ the lock boundary is drawn in the right place.
 - AST1080: whether the command table can be locked per slot, as on the
   AST1060, and what `FilterLockPolicy::CommandsOnly` leaves open there.
 - AST1060 and AST1080: whether `take_violation` should say that entries were
-  lost (an overrun of the RAM log, or of the 4-entry FIFO).
+  lost (an overrun of the RAM log, or of the hardware FIFO).
 - Dual flash. ASPEED's BMC can span two chips, with a region past the first
   chip's size rebased onto the second monitor. Every guard is per filter, so
   a dual-flash device is two guard entries with the spans split by the table
