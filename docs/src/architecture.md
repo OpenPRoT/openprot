@@ -62,33 +62,17 @@ openprot/
 ├── MODULE.bazel              # Bazel module + crate_universe extensions
 ├── workflows.json            # Pigweed workflow groups (./pw …)
 ├── BUILD.bazel               # Top-level Bazel package
+├── docs/                     # mdbook sources (this site)
+├── drivers/                  # Chip-independent driver APIs, clients, and servers
+├── hal/                      # Hardware abstraction trait crates
 ├── openprot/                 # Main application crate (lib.rs + main.rs)
-├── drivers/
-│   └── usart/                # Target-agnostic USART API, client, and server
-├── hal/
-│   ├── async/                # Async HAL trait crates
-│   ├── blocking/             # Blocking HAL trait crates
-│   └── nb/                   # Non-blocking (nb) HAL trait crates
-├── platform/
-│   ├── traits/               # OS-abstraction traits
-│   └── impls/                # Concrete impls per host environment
-├── services/
-│   ├── i2c/                  # I2C API, IPC transports, and server runtime
-│   ├── mctp/                 # MCTP API, transports, client, and server
-│   ├── orchestrator/         # Boot orchestration, capabilities, and HAL adapters
-│   ├── spdm/                 # SPDM requester, responder, and support crates
-│   ├── storage/              # Storage service
-│   └── telemetry/            # Telemetry service
-├── target/
-│   ├── ast10x0/              # ASPEED AST10x0 target, backends, and tests
-│   ├── earlgrey/             # OpenTitan Earl Grey target
-│   ├── mock/                 # Host/QEMU board data used by tests
-│   └── veer/                 # Caliptra VeeR-EL2 target
-├── third_party/
-│   ├── pigweed/              # Pigweed integration
-│   └── caliptra/             # caliptra-sw / caliptra-mcu-sw integration
+├── platform/                 # OS-abstraction traits and their implementations
 ├── presubmit/                # Python presubmit scripts
-└── docs/                     # mdbook sources (this site)
+├── services/                 # Protocol and service crates: APIs, clients, servers
+├── target/                   # Per-chip backends, system images, and test runners
+├── third_party/              # External code and its Bazel integration
+├── tools/                    # Host-side tools
+└── util/                     # Shared support crates
 ```
 
 The intent of the split is that hardware-facing contracts live under `hal/`
