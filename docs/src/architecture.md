@@ -1,8 +1,8 @@
 # Architecture
 
 openprot is a `no_std` Rust firmware project for Platform Root-of-Trust
-devices, organized as a Bazel module so that HAL traits, OS-abstraction
-traits, OS-agnostic services, and target-specific glue can stay decoupled.
+devices, organized as a Bazel module so that HAL traits, OS-agnostic
+services, and target-specific glue can stay decoupled.
 
 ## Terminology
 
@@ -50,8 +50,8 @@ target" or "Bazel platform".
 - The `:platform` target and the `platforms` package in
   `third_party/caliptra/`, which follow the naming in caliptra-mcu-sw.
 
-The top-level `target/` and `platform/` directories and the sections below do
-not follow these rules yet.
+The top-level `target/` directory and the sections below do not follow these
+rules yet.
 [#702](https://github.com/OpenPRoT/openprot/issues/702) tracks the work to
 apply them.
 
@@ -62,16 +62,12 @@ openprot/
 ├── MODULE.bazel              # Bazel module + crate_universe extensions
 ├── workflows.json            # Pigweed workflow groups (./pw …)
 ├── BUILD.bazel               # Top-level Bazel package
-├── openprot/                 # Main application crate (lib.rs + main.rs)
 ├── drivers/
 │   └── usart/                # Target-agnostic USART API, client, and server
 ├── hal/
 │   ├── async/                # Async HAL trait crates
 │   ├── blocking/             # Blocking HAL trait crates
 │   └── nb/                   # Non-blocking (nb) HAL trait crates
-├── platform/
-│   ├── traits/               # OS-abstraction traits
-│   └── impls/                # Concrete impls per host environment
 ├── services/
 │   ├── i2c/                  # I2C API, IPC transports, and server runtime
 │   ├── mctp/                 # MCTP API, transports, client, and server
@@ -92,12 +88,11 @@ openprot/
 ```
 
 The intent of the split is that hardware-facing contracts live under `hal/`
-or a driver's public API, host-OS contracts live under `platform/traits/`, and
-reusable protocol and service logic lives under `services/`. Concrete host
-implementations belong in `platform/impls/`; silicon-specific backends,
-peripherals, linker scripts, system images, and test runners belong under
-`target/`. For example, `drivers/usart/` defines a target-agnostic interface
-while `target/ast10x0/backend/usart/` implements it for AST10x0.
+or a driver's public API, and reusable protocol and service logic lives under
+`services/`. Silicon-specific backends, peripherals, linker scripts, system
+images, and test runners belong under `target/`. For example,
+`drivers/usart/` defines a target-agnostic interface while
+`target/ast10x0/backend/usart/` implements it for AST10x0.
 
 ## Interfaces, implementations, and protocols
 
@@ -107,9 +102,6 @@ logic can be tested on a host without importing a device PAC or kernel:
 - `hal/{async,blocking,nb}/` contains hardware abstraction traits grouped by
   execution model. The blocking HAL includes interfaces for flash, GPIO, I2C,
   cryptography, key vaults, and system control.
-- `platform/traits/` contains operating-system abstraction traits;
-  `platform/impls/` contains concrete implementations for supported host
-  environments.
 - `drivers/usart/{api,client,server}/` separates the USART wire contract,
   client facade, and server dispatcher from its target backend.
 - `services/i2c/` and `services/mctp/` follow the same pattern: public API,
