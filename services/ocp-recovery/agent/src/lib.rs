@@ -3,22 +3,32 @@
 
 //! The Recovery Agent side of OCP Secure Firmware Recovery, version 1.2.
 //!
-//! The Recovery Agent reads the recovery registers of the device through
-//! [`RegisterAccess`], which the transport implements. The crate decodes
-//! each response with the register layouts of `openprot_ocp_recovery_api`,
-//! so a read returns the decoded register or an [`AgentError`] that names
-//! the command.
+//! The Recovery Agent reads and writes the recovery registers of the device
+//! through [`RegisterAccess`], which the transport implements. The crate
+//! decodes each response with the register layouts of
+//! `openprot_ocp_recovery_api`, so a read returns the decoded register or an
+//! [`AgentError`] that names the command. [`ImagePush`] pushes 1 image
+//! through the FIFO, with 1 register access per step, and a step that fails
+//! returns a [`PushError`]. [`RecoverySequence`] runs the Recovery Agent
+//! sequence around the push (the capability check, the status waits, the
+//! `RECOVERY_CTRL` writes and the activation) and reports the end state.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod error;
+mod image_push;
+mod recovery_sequence;
 mod register_access;
 mod register_reads;
 #[cfg(test)]
 mod script;
 
 pub use error::AgentError;
+pub use image_push::{ImageMultiple, ImagePush, ImageSizeError, PushError, PushProgress};
+pub use recovery_sequence::{
+    ActivationCount, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
+};
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
