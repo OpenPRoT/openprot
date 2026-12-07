@@ -1128,26 +1128,37 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
         true
     }
 
+    /// The IBI payload `[mdb, crc8_ccitt(addr_rnw, mdb)]` of this target, or
+    /// `None` without a dynamic address.
+    ///
+    /// The PEC covers the IBI's address byte, so it follows the address the
+    /// interrupt service latched. That address moves when the controller
+    /// reassigns it (SETNEWDA, or RSTDAA and ENTDAA again). The copy in
+    /// `target_config` changes only in
+    /// [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned).
+    fn target_ibi_payload(&self) -> Option<[u8; 2]> {
+        let mdb = self.config.target_config.as_ref()?.mdb;
+        let da = self.target_dynamic_address()?;
+        let addr_rnw = (da << 1) | 0x1;
+        let crc = crc8_ccitt(crc8_ccitt(0, &[addr_rnw]), &[mdb]);
+        Some([mdb, crc])
+    }
+
     /// Build and submit the IBI payload `[mdb, crc8_ccitt(addr_rnw, mdb)]` for a
     /// pending target read, returning the number of bytes made available.
     pub fn target_get_ibi_payload(&mut self, buffer: &mut [u8]) -> Result<usize, I3cError> {
-        let (hw, config) = self.parts();
-        let (da, mdb) = match config.target_config.as_ref() {
-            Some(t) => (
-                match t.addr {
-                    Some(da) => da,
-                    None => return Ok(0),
-                },
-                t.mdb,
-            ),
-            None => return Ok(0),
+        if self
+            .config
+            .target_config
+            .as_ref()
+            .is_none_or(|t| t.addr.is_none())
+        {
+            return Ok(0);
+        }
+        let Some(payload) = self.target_ibi_payload() else {
+            return Ok(0);
         };
-
-        let addr_rnw = (da << 1) | 0x1;
-        let mut crc = crc8_ccitt(0, &[addr_rnw]);
-        crc = crc8_ccitt(crc, &[mdb]);
-
-        let payload = [mdb, crc];
+        let (hw, config) = self.parts();
         let mut ibi = I3cIbi {
             ibi_type: I3cIbiType::TargetIntr,
             payload: Some(&payload),
@@ -1158,6 +1169,87 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
             Ok(()) => Ok(buffer.len() + payload.len()),
             Err(e) => Err(e),
         }
+    }
+
+    /// Stage `data` as the response to the controller's next private read and
+    /// raise the IBI that prompts it, without waiting.
+    ///
+    /// The non-blocking counterpart of
+    /// [`target_get_ibi_payload`](Self::target_get_ibi_payload), which sends the
+    /// same IBI payload but then waits for the controller to take it and read
+    /// the data. Here the caller's own loop services the interrupt, so nothing
+    /// waits; the read shows up through
+    /// [`target_take_read_done`](Self::target_take_read_done).
+    ///
+    /// # Errors
+    ///
+    /// - `Access`: this target has no dynamic address yet, SIRs are not yet
+    ///   permitted (see
+    ///   [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned)),
+    ///   or the bus is configured as primary.
+    /// - `Invalid`: `data` is longer than `MAX_XFER_DATA_LEN`.
+    /// - `IoError`: the bus is faulted, which lasts until [`reinit`](Self::reinit)
+    ///   runs, or the recovery from a fault that the interrupt service passed to
+    ///   the thread fails. Such a fault is an engine halted after a CCC, and the
+    ///   recovery fails when the halt, the queue reset or the resume fails.
+    pub fn target_stage_response(&mut self, data: &[u8]) -> Result<(), I3cError> {
+        let payload = self.target_ibi_payload().ok_or(I3cError::Access)?;
+        let (hw, config) = self.parts();
+        let mut ibi = I3cIbi {
+            ibi_type: I3cIbiType::TargetIntr,
+            payload: Some(&payload),
+        };
+        hw.target_pending_read_stage(config, data, &mut ibi)
+    }
+
+    /// Discard a response staged with
+    /// [`target_stage_response`](Self::target_stage_response) and the IBI still
+    /// being raised for it, by resetting the hardware queues.
+    ///
+    /// What the controller already sent is kept: the interrupt service runs
+    /// before the reset, so a write that arrived reaches the work queue, and the
+    /// read of the staged response, if it happened, is still reported by
+    /// [`target_take_read_done`](Self::target_take_read_done).
+    ///
+    /// The cancel resets the hardware queues and does nothing more. It does not
+    /// re-initialize the engine, as the blocking path does when a SIR is never
+    /// answered. [`reinit`](Self::reinit) re-initializes it and drops the dynamic
+    /// address, so the controller has to assign one again.
+    ///
+    /// # Errors
+    ///
+    /// - `Access`: the bus is configured as primary.
+    /// - `IoError`: the bus is already faulted.
+    /// - `IoError`: the queue reset fails. The engine stays disabled and the bus
+    ///   is marked faulted, so the target stays off the bus, and every later
+    ///   transfer, [`target_stage_response`](Self::target_stage_response) and
+    ///   `target_cancel_response` returns `IoError` until
+    ///   [`reinit`](Self::reinit) runs.
+    pub fn target_cancel_response(&mut self) -> Result<(), I3cError> {
+        let (hw, config) = self.parts();
+        hw.target_cancel_pending(config)
+    }
+
+    /// Take (read and clear) the latch that says the controller has read a
+    /// response staged with
+    /// [`target_stage_response`](Self::target_stage_response) since the last
+    /// call.
+    #[must_use]
+    pub fn target_take_read_done(&self) -> bool {
+        super::hardware::take_target_read_done(self.hw.bus_num() as usize)
+    }
+
+    /// Take this target off the bus: the engine stops answering and receiving.
+    pub fn target_disable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_disable(config.is_secondary);
+    }
+
+    /// Bring a target disabled with [`target_disable`](Self::target_disable)
+    /// back onto the bus.
+    pub fn target_enable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_enable(config);
     }
 }
 
