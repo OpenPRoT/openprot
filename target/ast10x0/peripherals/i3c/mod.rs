@@ -87,7 +87,7 @@ pub use ccc::{
 pub use ibi::{
     i3c_ibi_work_enqueue_hotjoin, i3c_ibi_work_enqueue_target_da_assignment,
     i3c_ibi_work_enqueue_target_irq, i3c_ibi_work_enqueue_target_master_write,
-    i3c_ibi_workq_consumer, IbiConsumer, IbiWork,
+    i3c_ibi_workq_consumer, IbiConsumer, IbiWork, IBI_MWR_DATA_MAX,
 };
 
 // Constants (wildcard export for convenience)
