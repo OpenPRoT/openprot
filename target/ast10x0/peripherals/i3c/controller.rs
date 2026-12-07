@@ -1159,6 +1159,62 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
             Err(e) => Err(e),
         }
     }
+
+    /// Stage `data` as the response to the controller's next private read and
+    /// raise the IBI that prompts it, without waiting.
+    ///
+    /// The non-blocking counterpart of
+    /// [`target_get_ibi_payload`](Self::target_get_ibi_payload), which sends the
+    /// same IBI payload but then waits for the controller to take it and read
+    /// the data. Here the caller's own loop services the interrupt, so nothing
+    /// waits; the read shows up through [`take_target_read_done`].
+    ///
+    /// # Errors
+    ///
+    /// `Access` if this target has no dynamic address yet or SIRs are not yet
+    /// permitted (see
+    /// [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned)).
+    ///
+    /// [`take_target_read_done`]: super::hardware::take_target_read_done
+    pub fn target_stage_response(&mut self, data: &[u8]) -> Result<(), I3cError> {
+        let (hw, config) = self.parts();
+        let (da, mdb) = match config.target_config.as_ref() {
+            Some(t) => (t.addr.ok_or(I3cError::Access)?, t.mdb),
+            None => return Err(I3cError::Access),
+        };
+
+        let addr_rnw = (da << 1) | 0x1;
+        let mut crc = crc8_ccitt(0, &[addr_rnw]);
+        crc = crc8_ccitt(crc, &[mdb]);
+
+        let payload = [mdb, crc];
+        let mut ibi = I3cIbi {
+            ibi_type: I3cIbiType::TargetIntr,
+            payload: Some(&payload),
+        };
+        hw.target_pending_read_stage(config, data, &mut ibi)
+    }
+
+    /// Discard a response staged with
+    /// [`target_stage_response`](Self::target_stage_response) and the IBI still
+    /// being raised for it, by resetting the hardware queues.
+    pub fn target_cancel_response(&mut self) -> Result<(), I3cError> {
+        let (hw, config) = self.parts();
+        hw.target_cancel_pending(config)
+    }
+
+    /// Take this target off the bus: the engine stops answering and receiving.
+    pub fn target_disable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_disable(config.is_secondary);
+    }
+
+    /// Bring a target disabled with [`target_disable`](Self::target_disable)
+    /// back onto the bus.
+    pub fn target_enable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_enable(config);
+    }
 }
 
 // =============================================================================
