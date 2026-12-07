@@ -337,8 +337,11 @@ pub enum Effect {
     /// component is gated without triggering (or continuing) a recovery cycle.
     AssertReset(ComponentId),
     SignAttestation,
-    AuthenticateUpdate,
-    StageUpdate,
+    /// Stage and authenticate the update candidate. The state machine emits
+    /// the effect on entry into [`Updating`](crate::State::Updating), and
+    /// receives the verdict on the candidate as [`Event::UpdateVerified`] or
+    /// [`Event::UpdateRejected`].
+    AuthenticateStageUpdate,
     ActivateUpdate,
     DiscardStaged,
     /// Advance the anti-rollback (SVN) floor past `id`'s now-confirmed image.

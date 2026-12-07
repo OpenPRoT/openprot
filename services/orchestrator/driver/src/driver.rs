@@ -477,11 +477,10 @@ impl<B: BoardCapabilities, const N: usize> Platform for PlatformDriver<B, N> {
             // gains an executor when its capability joins
             // [`BoardCapabilities`], as BootControl did above: recovery
             // sourcing for RecoverComponent; update staging, authentication
-            // and trial activation for the update quartet; evidence signing
+            // and trial activation for the update effects; evidence signing
             // for SignAttestation; the terminal latch for LatchLockdown.
             Effect::RecoverComponent { .. }
-            | Effect::AuthenticateUpdate
-            | Effect::StageUpdate
+            | Effect::AuthenticateStageUpdate
             | Effect::ActivateUpdate
             | Effect::DiscardStaged
             | Effect::SignAttestation
