@@ -482,6 +482,10 @@ mod tests {
             self.frame_count -= 1;
             Ok(Some(n))
         }
+        fn has_pending_events(&self) -> bool {
+            false
+        }
+
         fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
             let n = data.len().min(MAX_PAYLOAD);
             self.sent[..n].copy_from_slice(&data[..n]);
