@@ -1,0 +1,86 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+//! A scripted device for the unit tests. A test lists the accesses it
+//! expects from the Recovery Agent, in order, with the response of each read.
+
+use std::collections::VecDeque;
+
+use openprot_ocp_recovery_api::RecoveryCommand;
+
+use crate::RegisterAccess;
+
+/// The transport lost the device during the access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusFault;
+
+impl core::fmt::Display for BusFault {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("bus fault")
+    }
+}
+
+/// An access the test expects from the Recovery Agent.
+#[derive(Debug)]
+pub enum Expect {
+    /// A read of the command, and the bytes of the response the device
+    /// returns.
+    Read(RecoveryCommand, Vec<u8>),
+    /// An access to the command that fails with [`BusFault`].
+    BusFault(RecoveryCommand),
+}
+
+/// Serves the accesses of a test in the order the test lists them.
+///
+/// An access the test did not list next fails the test.
+pub struct ScriptedDevice {
+    expected: VecDeque<Expect>,
+}
+
+impl ScriptedDevice {
+    pub fn new(expected: impl IntoIterator<Item = Expect>) -> Self {
+        Self {
+            expected: expected.into_iter().collect(),
+        }
+    }
+
+    /// Fails the test if the Recovery Agent skipped an access the test
+    /// listed.
+    pub fn assert_done(&self) {
+        assert!(
+            self.expected.is_empty(),
+            "accesses left: {:?}",
+            self.expected
+        );
+    }
+
+    fn next(&mut self, command: RecoveryCommand) -> Expect {
+        let expected = self
+            .expected
+            .pop_front()
+            .expect("the test lists no further access");
+        let listed = match &expected {
+            Expect::Read(listed, _) | Expect::BusFault(listed) => *listed,
+        };
+        assert_eq!(
+            command, listed,
+            "the Recovery Agent accessed another command"
+        );
+        expected
+    }
+}
+
+impl RegisterAccess for ScriptedDevice {
+    type Error = BusFault;
+
+    fn read<T>(
+        &mut self,
+        command: RecoveryCommand,
+        parse: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, BusFault> {
+        match self.next(command) {
+            Expect::Read(_, response) => Ok(parse(&response)),
+            Expect::BusFault(_) => Err(BusFault),
+        }
+    }
+}
