@@ -155,11 +155,12 @@ mod tests {
 
     #[test]
     fn read_device_status_skips_the_vendor_status() {
-        // Byte 0 holds device state 0x3, which section 9.2 defines as
-        // recovery mode, ready for an image. Bytes 2 to 3 hold reason code
-        // 0x12, which Table 3 defines as flashless or streaming boot. Byte 6,
-        // the length of the vendor status, holds 2, so 2 bytes of vendor
-        // status follow, which `read_device_status` skips.
+        // Byte 0 holds device state 0x3. OCP Secure Firmware Recovery,
+        // version 1.2, section 9.2 defines 0x3 as recovery mode, ready for an
+        // image. Bytes 2 to 3 hold reason code 0x12, which Table 3 defines as
+        // flashless or streaming boot. Byte 6, the length of the vendor
+        // status, holds 2, so 2 bytes of vendor status follow, which
+        // `read_device_status` skips.
         let response = [0x03, 0x00, 0x12, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb];
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
@@ -172,8 +173,8 @@ mod tests {
 
     #[test]
     fn read_device_status_refuses_a_reserved_state() {
-        // Device state 0x6, which section 9.2 marks "Reserved" and gives no
-        // meaning.
+        // Device state 0x6, which OCP Secure Firmware Recovery section 9.2
+        // marks "Reserved" and gives no meaning.
         let response = [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
@@ -184,9 +185,9 @@ mod tests {
 
     #[test]
     fn read_recovery_status_splits_the_state_and_the_image_index() {
-        // Section 9.2 puts the state in bits 0 to 3 and the image index in
-        // bits 4 to 7. The byte holds state 0x1 (awaiting recovery image) and
-        // image index 2.
+        // OCP Secure Firmware Recovery section 9.2 puts the state in bits
+        // 0 to 3 and the image index in bits 4 to 7. The byte holds state 0x1
+        // (awaiting recovery image) and image index 2.
         let result = read_scripted(
             RecoveryCommand::RecoveryStatus,
             &[0x21, 0x00],
@@ -200,8 +201,9 @@ mod tests {
 
     #[test]
     fn read_recovery_status_refuses_a_state_the_spec_does_not_define() {
-        // State 0x4, for which section 9.2 gives no meaning. Image index 0
-        // keeps bits 4 to 7 clear, so the state equals the whole byte.
+        // State 0x4, for which OCP Secure Firmware Recovery section 9.2 gives
+        // no meaning. Image index 0 keeps bits 4 to 7 clear, so the state
+        // equals the whole byte.
         const UNDEFINED_STATE: u8 = 0x4;
         let result = read_scripted(
             RecoveryCommand::RecoveryStatus,
