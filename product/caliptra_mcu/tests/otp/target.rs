@@ -13,7 +13,7 @@ use caliptra_ss_registers::fuses;
 use entry::exit;
 use kernel_config::OTP_BASE;
 use target_common::{declare_target, TargetInterface};
-use veer_otp::{Error, ErrorCode, Otp};
+use veer_otp::{Error, ErrorCode, MmioBlock, Otp, Reg};
 use {codegen as _, console_backend as _};
 
 /// The last word of the `VENDOR_TEST` fuses.
@@ -42,6 +42,21 @@ const VENDOR_PK_HASH: [u32; 12] = [
 const WRITE_BLANK: ErrorCode = ErrorCode::MacroWriteBlank;
 #[cfg(not(feature = "fpga"))]
 const WRITE_BLANK: ErrorCode = ErrorCode::None;
+
+/// Sets `DIRECT_ACCESS_REGWEN`, which is 0 after reset in the emulator's
+/// model. The driver takes the DAI as locked while the register reads 0.
+///
+/// TODO: remove this when the emulator implements the register:
+/// <https://github.com/chipsalliance/caliptra-mcu-sw/issues/2455>.
+#[cfg(not(feature = "fpga"))]
+fn enable_dai_writes(mmio: &mut MmioBlock<Reg>) {
+    use veer_otp::Mmio;
+    mmio.write(Reg::DirectAccessRegwen, 1);
+}
+
+/// The controller sets `DIRECT_ACCESS_REGWEN` on reset.
+#[cfg(feature = "fpga")]
+fn enable_dai_writes(_mmio: &mut MmioBlock<Reg>) {}
 
 fn run(otp: &mut Otp) -> Result<(), &'static str> {
     let status = otp.status();
@@ -115,7 +130,9 @@ impl TargetInterface for Target {
         // SAFETY: this code runs in the kernel, which can access the
         // registers of the OTP fuse controller, and this image has no other
         // user of the DAI.
-        let mut otp = unsafe { Otp::new(OTP_BASE) };
+        let mut mmio = unsafe { MmioBlock::new(OTP_BASE) };
+        enable_dai_writes(&mut mmio);
+        let mut otp = Otp::with_mmio(mmio);
         match run(&mut otp) {
             Ok(()) => {
                 pw_log::info!("PASS");
