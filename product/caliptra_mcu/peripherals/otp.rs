@@ -37,10 +37,11 @@
 //! The driver returns the result of the command. [`Status::dai_error`] is set
 //! until the next command.
 //!
-//! After software clears `DIRECT_ACCESS_REGWEN`, the controller ignores writes
-//! to the DAI registers until reset. Before each command the driver writes two
-//! different addresses to the address register and reads each one back. It
-//! returns [`Error::Locked`] when a value read differs from the value written.
+//! `DIRECT_ACCESS_REGWEN` reads 1 when the controller takes writes to the DAI
+//! registers. It reads 0 while a command runs, and until reset after software
+//! writes 0 to it. Before each command the driver waits for the DAI to be idle
+//! and reads the register. It returns [`Error::Locked`] when the register
+//! reads 0.
 //!
 //! The caliptra-mcu-sw ROM sets up the controller's background checks and
 //! locks their configuration before it starts the runtime image (`Otp::init`
@@ -55,6 +56,9 @@
 //!   new command.
 //! - It does not lock partitions. An access that the controller rejects with
 //!   [`ErrorCode::Access`] succeeds.
+//! - Its `DIRECT_ACCESS_REGWEN` reads 0 after reset and holds the value that
+//!   software writes. The driver returns [`Error::Locked`] until software
+//!   writes 1 to the register.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -62,17 +66,13 @@ use core::marker::PhantomData;
 use core::mem::offset_of;
 
 use caliptra_ss_registers::{fuses, otp_ctrl};
-use otp_ctrl::bits::{DirectAccessCmd, ErrCodeRegT, OtpStatus};
+use otp_ctrl::bits::{DirectAccessCmd, DirectAccessRegwen, ErrCodeRegT, OtpStatus};
 use tock_registers::LocalRegisterCopy;
 use veer_mmio::Register;
 pub use veer_mmio::{Mmio, MmioBlock};
 
 /// Status reads that one DAI command may take.
 const IDLE_POLLS: u32 = 1_000_000;
-
-/// The address bit that differs between the two addresses the driver writes
-/// to find a locked DAI.
-const ADDRESS_PROBE_BIT: u32 = 1 << 2;
 
 /// The error bits of the status register: all bits below `DAI_IDLE`.
 const STATUS_ERRORS: u32 = (1 << OtpStatus::DaiIdle.shift) - 1;
@@ -84,6 +84,9 @@ pub enum Reg {
     Status,
     /// `ERR_CODE` of the DAI. The error codes of the partitions come first.
     DaiErrCode,
+    /// `DIRECT_ACCESS_REGWEN`. 1 when the controller takes writes to the
+    /// other DAI registers.
+    DirectAccessRegwen,
     /// `DIRECT_ACCESS_CMD`. A write starts a command.
     DirectAccessCmd,
     /// `DIRECT_ACCESS_ADDRESS`.
@@ -106,6 +109,7 @@ impl Reg {
         match self {
             Reg::Status => offset_of!(OtpCtrl, otp_status),
             Reg::DaiErrCode => offset_of!(OtpCtrl, err_code_rf_err_code_24),
+            Reg::DirectAccessRegwen => offset_of!(OtpCtrl, direct_access_regwen),
             Reg::DirectAccessCmd => offset_of!(OtpCtrl, direct_access_cmd),
             Reg::DirectAccessAddress => offset_of!(OtpCtrl, direct_access_address),
             Reg::DirectAccessWdata0 => offset_of!(OtpCtrl, dai_wdata_rf_direct_access_wdata_0),
@@ -169,8 +173,8 @@ pub enum Error {
     Address,
     /// A write covers part of an 8-byte place.
     Granule,
-    /// The controller did not take an address. `DIRECT_ACCESS_REGWEN` is
-    /// clear, and the DAI takes no commands until reset.
+    /// `DIRECT_ACCESS_REGWEN` read 0 after the DAI became idle. The DAI takes
+    /// no commands until reset.
     Locked,
     /// The DAI did not become idle.
     Timeout,
@@ -393,16 +397,16 @@ impl<M: Mmio<Reg>> Otp<M> {
         wdata: Option<(u32, Option<u32>)>,
     ) -> Result<(u32, u32), Error> {
         self.wait_idle()?;
-        // The partitions end below 4 GiB, so the cast keeps the address.
-        let address = address as u32;
-        // A locked DAI keeps the value of its address register, so it reads
-        // back at most one of two different addresses.
-        for value in [address ^ ADDRESS_PROBE_BIT, address] {
-            self.mmio.write(Reg::DirectAccessAddress, value);
-            if self.mmio.read(Reg::DirectAccessAddress) != value {
-                return Err(Error::Locked);
-            }
+        // The register reads 0 while a command runs, so the driver reads it
+        // with the DAI idle.
+        let regwen = LocalRegisterCopy::<u32, DirectAccessRegwen::Register>::new(
+            self.mmio.read(Reg::DirectAccessRegwen),
+        );
+        if !regwen.is_set(DirectAccessRegwen::Regwen) {
+            return Err(Error::Locked);
         }
+        // The partitions end below 4 GiB, so the cast keeps the address.
+        self.mmio.write(Reg::DirectAccessAddress, address as u32);
         if let Some((low, high)) = wdata {
             self.mmio.write(Reg::DirectAccessWdata0, low);
             if let Some(high) = high {
@@ -530,7 +534,8 @@ mod tests {
         busy: Cell<u32>,
         /// The DAI is in its terminal error state.
         terminal: bool,
-        /// `DIRECT_ACCESS_REGWEN`.
+        /// `DIRECT_ACCESS_REGWEN` as software left it
+        /// (`direct_access_regwen_q` in `otp_ctrl.sv`).
         regwen: bool,
         /// Offsets of the accesses in which the macro corrects an ECC error.
         ecc_corrected: Vec<usize>,
@@ -671,6 +676,7 @@ mod tests {
                     }
                 }
                 Reg::DaiErrCode => self.code,
+                Reg::DirectAccessRegwen => self.writable().into(),
                 Reg::DirectAccessAddress => self.address,
                 Reg::DirectAccessWdata0 => self.wdata[0],
                 Reg::DirectAccessWdata1 => self.wdata[1],
@@ -681,10 +687,10 @@ mod tests {
         }
 
         fn write(&mut self, reg: Reg, value: u32) {
-            if !self.writable() {
-                return;
-            }
             match reg {
+                // A write of 0 clears the bit, also while a command runs.
+                Reg::DirectAccessRegwen => self.regwen &= value & 1 != 0,
+                _ if !self.writable() => {}
                 Reg::DirectAccessAddress => self.address = value,
                 Reg::DirectAccessWdata0 => self.wdata[0] = value,
                 Reg::DirectAccessWdata1 => self.wdata[1] = value,
@@ -949,26 +955,34 @@ mod tests {
         otp.mmio.regwen = false;
         assert_eq!(otp.read_word(SVN), Err(Error::Locked));
         assert_eq!(otp.write(SVN, &[1]), Err(Error::Locked));
+        assert_eq!(otp.write_hw_digest(SECRET_MANUF), Err(Error::Locked));
         assert!(otp.mmio.commands.is_empty());
     }
 
     #[test]
-    fn detects_a_locked_dai_that_holds_the_address() {
+    fn detects_a_dai_that_software_locks_after_a_command() {
         let mut otp = otp();
         otp.mmio.set_word(SVN, 5);
         assert_eq!(otp.read_word(SVN), Ok(5));
         let commands = otp.mmio.commands.len();
-        otp.mmio.regwen = false;
-        // The address register holds the address of the last command.
-        assert_eq!(otp.mmio.address, SVN as u32);
+        otp.mmio.write(Reg::DirectAccessRegwen, 0);
         assert_eq!(otp.read_word(SVN), Err(Error::Locked));
         assert_eq!(otp.write(SVN, &[1]), Err(Error::Locked));
-        // The address register holds the other address the driver writes.
-        otp.mmio.address = SVN as u32 ^ ADDRESS_PROBE_BIT;
+        // A write of 1 does not set the bit.
+        otp.mmio.write(Reg::DirectAccessRegwen, 1);
         assert_eq!(otp.read_word(SVN), Err(Error::Locked));
-        assert_eq!(otp.write(SVN, &[1]), Err(Error::Locked));
         assert_eq!(otp.mmio.commands.len(), commands);
         assert_eq!(otp.mmio.word(SVN), 5);
+    }
+
+    #[test]
+    fn reads_regwen_after_the_dai_becomes_idle() {
+        let mut otp = otp();
+        otp.mmio.set_word(SVN, 5);
+        // `DIRECT_ACCESS_REGWEN` reads 0 while the DAI is busy.
+        otp.mmio.busy.set(BUSY_READS);
+        assert_eq!(otp.mmio.read(Reg::DirectAccessRegwen), 0);
+        assert_eq!(otp.read_word(SVN), Ok(5));
     }
 
     #[test]
