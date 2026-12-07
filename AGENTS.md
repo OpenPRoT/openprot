@@ -26,6 +26,7 @@ Wildcard builds need the tag filters: `//...` includes hardware-only and verilat
 - Review rules and forbidden patterns: `.github/copilot-instructions.md`.
 - Reviewing public Rust APIs by their contract (preconditions, failure and error semantics, concurrency, invariants): `docs/src/api-contract-review.md`.
 - Contribution process, RFCs, and CLA: `docs/src/contributing.md` and `docs/src/development-process.md`.
+- Steps from branch to merged pull request (tests to run, prose editing, commit and PR description format, pushing, review updates): `docs/src/pr-workflow.md`.
 - Pigweed integration: `docs/src/design/pigweed-overview.md`.
 - MMIO and register access policy: `docs/src/design/mmio.md`, plus `target/<name>/MMIO.md` for target rules.
 - `pw_kernel` IPC: `docs/src/design/pw-kernel-ipc.md`; example in `target/veer/ipc/`.
