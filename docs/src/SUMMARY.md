@@ -30,6 +30,7 @@
 * [API Contract Review](./api-contract-review.md)
 * [Contributing](./contributing.md)
 * [Development Process](./development-process.md)
+* [Pull Request Workflow](./pr-workflow.md)
 * [Supply Chain Security (SLSA)](./supply-chain.md)
 * [Design](./design/README.md)
   * [Pigweed Integration Overview](./design/pigweed-overview.md)
