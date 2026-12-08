@@ -958,8 +958,11 @@ Verdict for the cancelled session can still arrive and must not be read as the
 next session's answer. `channel_async_cancel` is the mechanism, and cancelling
 before the channel is reused has to be part of that callback. It does not
 settle the race where crypto responds just as the cancel goes in: the syscall
-returns Unavailable when no transaction is pending, and the docs do not say
-whether a response that already landed counts.
+returns Unavailable when no transaction is pending and discards a response that
+already landed. The race stays open for a response to the cancelled check
+request that the crypto service sends after the FD starts the next request on
+the same channel, because the kernel writes that response into the transaction
+of the next request, as Gaps against the tree says.
 
 How the orchestrator opens and closes the SMC write filter: an IPC op on the
 device server, which already manages the SPI flash, or a register the
