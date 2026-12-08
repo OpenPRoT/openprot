@@ -1,0 +1,148 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//target/ast10x0:defs.bzl", "TARGET_COMPATIBLE_WITH", "system_image_test")
+
+# Two Test Harness devices on I2C bus 2: device A runs the MCTP control
+# responder, device B plays the bus owner and sends it control requests. The
+# I2C and MCTP server apps are the ones tests/mctp/server uses (A at EID 8 and
+# I2C address 0x10, B at EID 9 and 0x42); only the third app differs.
+
+filegroup(
+    name = "system_config",
+    srcs = ["system.json5"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "peer_system_config",
+    srcs = ["peer_system.json5"],
+    visibility = ["//visibility:public"],
+)
+
+target_codegen(
+    name = "codegen",
+    arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
+    system_config = ":system_config",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
+target_linker_script(
+    name = "linker_script",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    template = "//target/ast10x0:linker_script_template",
+)
+
+rust_binary(
+    name = "target",
+    srcs = ["target.rs"],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        ":codegen",
+        ":linker_script",
+        "//target/ast10x0:entry",
+        "//target/ast10x0/board:ast10x0_board",
+        "//target/ast10x0/peripherals",
+        "@ast1060_pac",
+        "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/subsys/console:console_backend",
+        "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
+    ],
+)
+
+rust_app(
+    name = "mctp_control_responder",
+    srcs = ["responder_main.rs"],
+    codegen_crate_name = "app_mctp_control_responder",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//services/mctp/api:mctp_api",
+        "//services/mctp/client-ipc:mctp_client_ipc",
+        "//services/mctp/control:mctp_control",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_crates//:mctp-lib",
+    ],
+)
+
+rust_app(
+    name = "mctp_control_requester",
+    srcs = ["requester_main.rs"],
+    codegen_crate_name = "app_mctp_control_requester",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//services/mctp/api:mctp_api",
+        "//services/mctp/client-ipc:mctp_client_ipc",
+        "//services/mctp/control:mctp_control",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+# Device A: the control responder.
+system_image(
+    name = "mctp_control_responder_image",
+    apps = [
+        "//target/ast10x0/tests/mctp/server:i2c_server",
+        "//target/ast10x0/tests/mctp/server:mctp_server",
+        ":mctp_control_responder",
+    ],
+    kernel = ":target",
+    platform = "//target/ast10x0",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//visibility:public"],
+)
+
+# Device B: the requester.
+system_image(
+    name = "mctp_control_requester_image",
+    apps = [
+        "//target/ast10x0/tests/mctp/server:i2c_server_peer",
+        "//target/ast10x0/tests/mctp/server:mctp_server_peer",
+        ":mctp_control_requester",
+    ],
+    kernel = ":target",
+    platform = "//target/ast10x0",
+    system_config = ":peer_system_config",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//visibility:public"],
+)
+
+# Both boards end the run with a sentinel: B passes once every reply matches,
+# A once it has answered B's closing request. Needs the two devices wired on
+# I2C bus 2.
+# Run with: bazel test --config=k_ast1060_evb //target/ast10x0/tests/mctp/control_pair:mctp_control_pair_test
+
+system_image_test(
+    name = "mctp_control_pair_test",
+    timeout = "moderate",
+    image = ":mctp_control_responder_image",
+    slave_image = ":mctp_control_requester_image",
+    tags = ["hardware"],
+    target_compatible_with = select({
+        "//target/ast10x0:qemu_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
