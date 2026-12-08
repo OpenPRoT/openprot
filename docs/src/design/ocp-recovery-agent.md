@@ -81,10 +81,9 @@ downstream device identifies the image that booted.
 
 A lost `Released` post or a Recovery Agent app that stopped keeps the
 evidence at `Booting`, and the checkpoint timeout of the downstream
-device ends the wait. The report table maps some causes of a repeated
-read to `Booting`, because a later read can return the value that the
-sequence waits for. While the Recovery Agent repeats such a read, the
-report names the cause and the orchestrator reads `Booting`. A
+device ends the wait. While the Recovery Agent repeats a read, the
+report names the cause and the orchestrator reads `Booting`, because a
+later read can return the value that the sequence waits for. A
 downstream device that reports no end state also reads `Booting` until
 the checkpoint timeout. For such a downstream device the board compares
 the count of activated images in the report with the count of images the
@@ -186,8 +185,8 @@ chunk with zero bytes up to the multiple and writes the unpadded image
 size to `INDIRECT_FIFO_CTRL`, because the downstream device takes the
 image size from `INDIRECT_FIFO_CTRL`. The Caliptra runtime hashes the
 MCU image over that size. The eRoT as Device refuses a write that
-carries bytes past the announced size, see [Deviations from the
-spec](#deviations-from-the-spec).
+carries bytes past the announced size, as [OCP Recovery: the eRoT as
+Device](./ocp-recovery-device.md) describes.
 
 A board with a Caliptra subsystem changes both settings together: the
 chunk cap off and an `ImageMultiple` of 64 entries (256 bytes). Each
@@ -199,7 +198,7 @@ the Caliptra core before the activation, as [Open
 questions](#open-questions) describes.
 
 After a failed access the eRoT repeats the same step, except in the
-cases below. Each of the cases ends the sequence in `Failed`:
+cases below. Each case ends the sequence in `Failed`:
 
 - A failed chunk write. The downstream device may have stored the chunk,
   so a second write could store the chunk twice.

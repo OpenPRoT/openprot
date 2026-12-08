@@ -276,16 +276,17 @@ from any other transport. Section 7.7 states that the activated image
 "executes as an operational image", and section 7.8 requires `Healthy`
 from a Device that runs operational firmware, so by default
 `DEVICE_STATUS` reads `Healthy` (0x1) while the streamed image runs
-unconfirmed. `dispatch` refuses a `DEVICE_RESET` write with a supported
-reset value while `DEVICE_STATUS` reads `Healthy`, so `dispatch` also
-refuses the write while the streamed image runs unconfirmed. The spec
-has no requirement for 0x5, and the board configuration can set
-`RunningRecoveryImage` (0x5) for the unconfirmed streamed image.
-`DEVICE_STATUS` then reads 0x5 until a successful boot confirms the
-image, and the eRoT writes `Healthy` at the confirm. The trial record
-stores the interface that received the image, so on such a board the
-eRoT reports 0x5 only for an image from the Recovery Agent, and
-`Healthy` for an unconfirmed image from another transport.
+unconfirmed. The spec has no requirement for 0x5, and the board
+configuration can set `RunningRecoveryImage` (0x5) for the unconfirmed
+streamed image. `DEVICE_STATUS` then reads 0x5 until a successful boot
+confirms the image, and the eRoT writes `Healthy` at the confirm. The
+trial record stores the interface that received the image, so on such a
+board the eRoT reports 0x5 only for an image from the Recovery Agent,
+and `Healthy` for an unconfirmed image from another transport. By
+default, `dispatch` refuses a `DEVICE_RESET` write with a supported
+reset value while `DEVICE_STATUS` reads `Healthy` or
+`RunningRecoveryImage`, so the refusal covers the whole time the
+streamed image runs unconfirmed, with either `DEVICE_STATUS` setting.
 
 When the eRoT resets before the confirm, the image that boots next reads
 the open trial record, and the eRoT reports that the image from the
@@ -403,7 +404,7 @@ stateDiagram-v2
     VerifyingAtBoot --> Booting: the image verifies again
     VerifyingAtBoot --> ImageRefused: the image changed since the first verify
     ImageRefused --> AwaitingImage: the eRoT writes the failure row,<br/>then RecoveryMode and AwaitingImage
-    Booting --> RunningUnconfirmed: the image starts,<br/>Successful and Healthy
+    Booting --> RunningUnconfirmed: the image starts,<br/>Successful, and Healthy<br/>or RunningRecoveryImage
     RunningUnconfirmed --> [*]: a successful boot confirms the image
     Booting --> FailedToBoot: the image does not start,<br/>and the eRoT resets
     RunningUnconfirmed --> FailedToBoot: the eRoT resets before the confirm
@@ -557,25 +558,25 @@ of the Device. First, in every state, `dispatch` latches protocol error
 recovery, because the Device reports `PROT_CAP` bit 1 as 0, and a reset
 value in byte 0 whose `PROT_CAP` bit reads 0 (bit 3 for 0x1, the Device
 reset, and bit 2 for 0x2, the management reset). Second, while
-`DEVICE_STATUS` reads `Healthy`, `dispatch` refuses a write whose byte 0
-holds a reset value the Device supports, because the Device treats the
-transport as unauthenticated. The eRoT stores no reset request and no
-other byte of the write, and `dispatch` latches protocol error 0xff. The
-board configuration can set a refusal without a protocol error, or let
-the eRoT honor the reset in `Healthy` ([Board
-parameters](#board-parameters)). In every other state, `dispatch` stores
-the reset request, and the image that serves the interface takes the
-reset request with `take_reset_request` and resets the eRoT through
-`SelfReset`.
+`DEVICE_STATUS` reads `Healthy` or `RunningRecoveryImage`, `dispatch`
+refuses a write whose byte 0 holds a reset value the Device supports,
+because the Device treats the transport as unauthenticated. The eRoT
+stores no reset request and no other byte of the write, and `dispatch`
+latches protocol error 0xff. The board configuration can set a refusal
+without a protocol error, or let the eRoT honor the reset in both states
+([Board parameters](#board-parameters)). In every other state,
+`dispatch` stores the reset request, and the image that serves the
+interface takes the reset request with `take_reset_request` and resets
+the eRoT through `SelfReset`.
 
 Byte 1 of `RECOVERY_CTRL` selects the recovery image. For an activate
 write, the eRoT verifies the image in the `FifoSink` when byte 1 holds
 0x1, the image from the CMS that byte 0 selects. The eRoT does the same
-for 0x0, which the spec defines as no operation, because the spec does
-not say whether an activation without an image selection is valid. The
-board configuration can refuse 0x0. For 0x2, the image stored on the
-Device, `dispatch` latches protocol error 0x2, as section 9.1 of the
-spec requires for an image selection the Device does not support.
+for 0x0, which the spec defines as no operation. The spec does not say
+whether an activation without an image selection is valid, so the board
+configuration can refuse 0x0. For 0x2, the image stored on the Device,
+`dispatch` latches protocol error 0x2, as section 9.1 of the spec
+requires for an image selection the Device does not support.
 
 Protocol error values by refusal:
 
@@ -585,7 +586,7 @@ Protocol error values by refusal:
 | 0x2, unsupported parameter | a byte value the field does not define or the Device does not support: forced recovery, a reset the Device does not support, image selection 0x2, an image size above the staging capacity |
 | 0x3, length write error | a write whose length differs from the length of the command |
 | 0x4, CRC error | a write whose integrity check fails, latched by the transport server |
-| 0xff, general protocol error | a FIFO command in a state outside `RecoveryMode` and `RecoveryPending`, a `DEVICE_RESET` write refused in `Healthy`, an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining, a second `INDIRECT_FIFO_CTRL` write when the `FifoSink` cannot restart |
+| 0xff, general protocol error | a FIFO command in a state outside `RecoveryMode` and `RecoveryPending`, a `DEVICE_RESET` write refused in `Healthy` or `RunningRecoveryImage`, an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining, a second `INDIRECT_FIFO_CTRL` write when the `FifoSink` cannot restart |
 
 ## Board parameters
 
@@ -599,7 +600,7 @@ parameter has a default.
 | Reason code for used-up boot retries, and for a streamed image that resets before the confirm | 0x80 | a value from 0x81 to 0xff |
 | `DEVICE_STATUS` state while the streamed image runs unconfirmed | `Healthy` (0x1) | `RunningRecoveryImage` (0x5) |
 | Hold of the failure row before the return to recovery mode | hold time 0 | a hold time above 0, or a hold until a Recovery Agent has read `RECOVERY_STATUS` once |
-| `DEVICE_RESET` write with a supported reset value while `DEVICE_STATUS` reads `Healthy` | refuse with protocol error 0xff | refuse without a protocol error, or honor the reset |
+| `DEVICE_RESET` write with a supported reset value while `DEVICE_STATUS` reads `Healthy` or `RunningRecoveryImage` | refuse with protocol error 0xff | refuse without a protocol error, or honor the reset |
 | Activate write with image selection 0x0 in `RECOVERY_CTRL` byte 1 | verify the image in the `FifoSink` | refuse with protocol error 0x2 |
 
 ## Deviations from the spec
@@ -618,9 +619,9 @@ Secure Firmware Recovery 1.2 in these points:
   `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining
   without the NACK that section 8.2.5 requires.
 - `dispatch` refuses a `DEVICE_RESET` write with a supported reset value
-  while `DEVICE_STATUS` reads `Healthy`, unless the board configuration
-  sets otherwise. The command summary of the spec gives `DEVICE_RESET`
-  scope A, always available.
+  while `DEVICE_STATUS` reads `Healthy` or `RunningRecoveryImage`,
+  unless the board configuration sets otherwise. The command summary of
+  the spec gives `DEVICE_RESET` scope A, always available.
 - The board configuration can set `RunningRecoveryImage` (0x5) for the
   time a streamed image runs unconfirmed, so that a Recovery Agent reads
   from `DEVICE_STATUS` that the image still runs unconfirmed. Section
@@ -757,7 +758,8 @@ over PLDM firmware update.
   and the draft `RecoveryInterface` does not record that a Recovery
   Agent read `RECOVERY_STATUS`.
 - The draft `dispatch` stores a `DEVICE_RESET` write in every state and
-  has no board parameter for the refusal in `Healthy`.
+  has no board parameter for the refusal in `Healthy` and
+  `RunningRecoveryImage`.
 - The `services/ocp-recovery/api` crate names the states
   `DeviceState::RecoveryModeReady` and
   `RecoveryState::EnterRecoveryError`, where this page and the HAL write
