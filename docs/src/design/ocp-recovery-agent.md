@@ -222,15 +222,20 @@ The eRoT runs 1 sequence per boot cycle. After a sequence that ends in
 decides about a retry and bounds the retries with `max_retry`.
 
 `MaxImages` bounds the activations in 1 boot cycle. The board
-configuration sets the value, and the default is no limit. When the
-downstream device requests an image after as many activations as
-`MaxImages` allows, the eRoT pushes nothing, reports the image limit and
-ends the sequence. `MaxImages` also bounds the pushes to a downstream
-device that returns to `RecoveryMode` after it refused an image. Without
-the limit, a downstream device that requests image after image keeps the
-eRoT pushing until a `Held` post or a `Stop` post, and the orchestrator
-reads `Booting` until then. With the limit, the orchestrator reads
-`FailedFatal` when the eRoT stops.
+configuration sets the value. The default covers the images that the
+Caliptra ROM and runtime request in a Caliptra streaming boot and a
+repeated request for an index by a downstream device. A board whose
+downstream device boots from more images, such as MCU firmware that
+requests further images, sets a larger value. When the downstream device
+requests an image after as many activations as `MaxImages` allows, the
+eRoT pushes nothing, reports the image limit and ends the sequence, and
+the orchestrator reads `FailedFatal`. `MaxImages` also bounds the pushes
+to a downstream device that returns to `RecoveryMode` after it refused
+an image. Without the limit, a downstream device that requests image
+after image would keep the eRoT pushing until a `Held` post or a `Stop`
+post, and the orchestrator would read `Booting` until then. The eRoT
+cannot authenticate a register read, so a faulty or compromised
+downstream device can make those requests.
 
 A downstream device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
@@ -273,7 +278,7 @@ parameter has a default.
 | Multiple of the image size that the downstream device needs (`ImageMultiple`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
 | Image whose size is not the multiple | refuse before the first write | pad the last chunk with zero bytes |
 | Chunk cap at the FIFO size minus 1 entry | on | off |
-| Limit on the activations in 1 boot cycle (`MaxImages`) | no limit | a count of activations |
+| Limit on the activations in 1 boot cycle (`MaxImages`) | 4: the 3 images of a Caliptra streaming boot and 1 repeated request | a count of activations |
 
 ## Deviations from the spec
 
@@ -305,8 +310,7 @@ spec:
 - What does the orchestrator do with a report that arrives after the
   `Stop` post of the same boot cycle?
 - What ends the polls of the Recovery Agent after a lost `Stop` post?
-  `MaxImages` bounds the pushes when the board configuration sets a
-  limit, and no limit bounds the polls.
+  `MaxImages` bounds the pushes, and no limit bounds the polls.
 - How does the eRoT tell a refused image from a request for the next
   image? A downstream device can return to `RecoveryMode` after it
   refused an image. The eRoT as Device returns right after the failure
@@ -315,12 +319,11 @@ spec:
   activation that reads the failure state in `RECOVERY_STATUS` ends the
   sequence in `Failed`. A poll that misses the failure state reads
   `RecoveryMode` and `AwaitingImage` with the same recovery image index,
-  and the eRoT pushes the same image again, up to the image limit, or
-  without an image limit until a `Held` post or a `Stop` post. At the
-  image limit the orchestrator reads `FailedFatal`, also for a failure
-  state that the report table maps to `FailedRetriable`. The eRoT can
-  compare the recovery image index with the index of the last push, or
-  read the recovery reason code in `DEVICE_STATUS`.
+  and the eRoT pushes the same image again, up to the image limit. At
+  the image limit the orchestrator reads `FailedFatal`, also for a
+  failure state that the report table maps to `FailedRetriable`. The
+  eRoT can compare the recovery image index with the index of the last
+  push, or read the recovery reason code in `DEVICE_STATUS`.
 
 ## Gaps
 
