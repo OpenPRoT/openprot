@@ -28,7 +28,7 @@ boots independently of the eRoT takes the Recovery Agent role, for
 example a rack manager.
 
 This design covers the device layer below any transport. The serving
-function `dispatch` in `services/ocp-recovery/server` takes a command
+function `dispatch` in `services/ocp-recovery/device-server` takes a command
 byte and a payload and leaves the framing to the transport server, so
 any transport whose server feeds `dispatch` works: I3C, SMBus, USB, I2C
 or another bus. Whether a `dispatch` in firmware answers a read in time
@@ -59,7 +59,7 @@ compatible with the spec and not compliant, because the design departs
 from the requirements that [Deviations from the
 spec](#deviations-from-the-spec) lists.
 
-`services/ocp-recovery/server` holds the registers and the dispatch
+`services/ocp-recovery/device-server` holds the registers and the dispatch
 function. `RecoveryInterface` holds the single copy of the register
 state, `dispatch` serves one Recovery Agent read or write against it,
 and `FifoSink` is the seam the streamed bytes leave through. A

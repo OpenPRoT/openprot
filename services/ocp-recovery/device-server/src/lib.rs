@@ -1,0 +1,33 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Device side of the OCP Recovery interface, which the eRoT plays
+//! while a Recovery Agent recovers it.
+//!
+//! The crate follows OCP Secure Firmware Recovery, version 1.2, and holds the
+//! register values the Recovery Agent addresses ([`RecoveryInterface`]) and
+//! the staging memory that receives the pushed image ([`FifoSink`],
+//! [`RamStaging`]). The crate does no bus I/O, so the host tests run the
+//! crate without hardware.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+// A test calls `expect` on a call it set up, so a panic marks a test bug.
+#![cfg_attr(test, allow(clippy::expect_used))]
+
+mod ram_staging;
+mod registers;
+mod staging;
+
+pub use ram_staging::RamStaging;
+pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
+pub use staging::{FifoSink, StagingError};
