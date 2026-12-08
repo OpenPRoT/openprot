@@ -38,8 +38,9 @@ question. The transport server applies the rules of the bus around
 transfer that the Device cannot take yet. On I3C, for example, the
 transport server checks the PEC of each write, drops a write whose PEC
 does not match, and latches protocol error 0x4, the CRC error, in
-`DEVICE_STATUS`. On a bus with a NACK, the transport server answers with
-a NACK while the Device cannot take a transfer.
+`DEVICE_STATUS`. On a bus where a NACK refuses every command, the
+transport server answers with a NACK only while the FIFO Space Remaining
+is 0.
 
 ## The wire layer
 
@@ -53,7 +54,10 @@ whole write again, because no field of the write took effect. The
 Device advertises `OCP RECV` as the `PROT_CAP` magic, with major version
 0x1 in byte 8 and minor version 0x1 in byte 9, the values that OCP
 Secure Firmware Recovery 1.2 states for both bytes. Every value in this
-document follows OCP Secure Firmware Recovery 1.2.
+document follows OCP Secure Firmware Recovery 1.2. This design is
+compatible with the spec and not compliant, because the design departs
+from the requirements that [Deviations from the
+spec](#deviations-from-the-spec) lists.
 
 `services/ocp-recovery/server` holds the registers and the dispatch
 function. `RecoveryInterface` holds the single copy of the register
@@ -66,10 +70,15 @@ image back.
 
 The board configuration names the staging region, the storage the
 `FifoSink` writes the streamed image to. The board builds the `FifoSink`
-over that region and derives the FIFO region size and the `PROT_CAP`
+over that region and derives the staging capacity and the `PROT_CAP`
 capability bits from the same entry. The storage has to keep the image
 across the reset before the boot, only the eRoT may write the storage,
 and the storage has to hold the largest image the board accepts.
+
+The staging capacity bounds the image. The FIFO size in bytes 12 to 15
+of `INDIRECT_FIFO_STATUS` is a separate value of the board
+configuration. The FIFO size bounds a chunk, and both indices wrap at
+the FIFO size.
 
 ## The streaming-boot sequence
 
@@ -87,13 +96,38 @@ Recovery Agent starts polling, how often it polls and how many times it
 streams again are Recovery Agent policy, outside this design.
 
 The reason code in `DEVICE_STATUS` says why the eRoT entered recovery.
-The boot selector starts the OCP recovery firmware after it has
-rejected the local images or used up the retries of the active slot,
-so the eRoT reports the error of the previous boot, for example
-`MainFirmwareAuthFailure` (0xc). The sequence diagram starts after the
-boot selector rejected the signature of the operational image. After the
-verify refuses a streamed image, the reason code names the failure of
-the refused image and replaces the error of the previous boot.
+When the OCP recovery firmware is the first rung of the boot ladder, or
+the board holds no local image, the eRoT reports
+`FlashlessStreamingBoot` (0x12). When the boot selector starts the OCP
+recovery firmware after a failed local boot, the eRoT reports the reason
+code of the failed local boot from Table 3 of the spec: 0xb for a
+missing or corrupt image, `MainFirmwareAuthFailure` (0xc) for an image
+the boot selector rejects on the signature, and 0xd for an anti-rollback
+failure. The sequence diagram starts after the boot selector rejected
+the signature of the operational image. After the verify refuses a
+streamed image, the reason code names the failure of the refused image
+and replaces the error of the previous boot.
+
+Table 3 has no code for a mix of causes and no code for used-up boot
+retries, so the board configuration sets both codes ([Board
+parameters](#board-parameters)). When the boot selector rejects 1 local
+image as corrupt and another on the signature, the eRoT reports 0xb
+unless the board configuration sets 0xc. The signature verification also
+returns an error for an image whose signature bytes are damaged, so a
+0xc result can come from a corrupt image. The eRoT reports 0xc when the
+boot selector rejects every local image on the signature. When the
+active slot uses up the retries, the eRoT reports a vendor-defined code
+from the range 0x80 to 0xff. After a streamed image failed to boot, the
+OCP recovery firmware reports the same vendor-defined code in place of
+`FlashlessStreamingBoot` (0x12) or the reason code of the failed local
+boot.
+
+An image that the eRoT activated runs unconfirmed until a successful
+boot confirms the image. `TrialBoot` keeps the trial record of an
+unconfirmed image, and the trial record survives a reset. A trial record
+is open while no boot has confirmed the image. The boot side hands the
+reason for the recovery and an open trial record to the OCP recovery
+firmware. How the boot side stores both is a board decision.
 
 The serving loop and the recovery flow of the OCP recovery firmware run
 as separate execution contexts. The recovery flow blocks on
@@ -126,7 +160,7 @@ sequenceDiagram
     RA->>RF: read INDIRECT_FIFO_CTRL (0x2d)
     RF-->>RA: reset field zeroed, reset done
     RA->>RF: read INDIRECT_FIFO_STATUS (0x2e)
-    RF-->>RA: region size, max transfer size, EMPTY
+    RF-->>RA: FIFO size, max transfer size, EMPTY
 
     loop one chunk per write, sized by INDIRECT_FIFO_STATUS
         RA->>RF: write INDIRECT_FIFO_DATA (0x2f)
@@ -149,11 +183,13 @@ sequenceDiagram
     Note over Staging,Flow: the boot path verifies the image again and boots the image
 
     Flow->>RF: set_recovery_status(Successful, image 0)
-    Flow->>RF: set_device_state(RunningRecoveryImage, NoFailure)
+    Flow->>RF: set_device_state(Healthy, NoFailure)
     RA->>RF: read RECOVERY_STATUS (0x27)
     RF-->>RA: state Successful (0x3), image 0
     RA->>RF: read DEVICE_STATUS (0x24)
-    RF-->>RA: device state RunningRecoveryImage (0x5)
+    RF-->>RA: device state Healthy (0x1)
+
+    Note over RF,Flow: the image runs unconfirmed until a successful boot confirms the image
 ```
 
 After the reset, the "eRoT recovery flow" and "eRoT recovery interface"
@@ -171,15 +207,24 @@ while the FIFO Space Remaining is 0, which means that 1 more entry would
 advance the write index to the read index.
 
 `INDIRECT_FIFO_CTRL` and `INDIRECT_FIFO_STATUS` count 4-byte units, so
-the image size, the region size, the max transfer size and both indices
+the image size, the FIFO size, the max transfer size and both indices
 are 4-byte counts on the wire and the server converts them to bytes.
 
-The announced size bounds the push. `begin_image` refuses a size larger
-than the `FifoSink` holds, and `dispatch` refuses the whole of a write
-that would carry the received bytes past the announced size: the
-`FifoSink` keeps the bytes it holds, the indices do not move, and
-`dispatch` latches a protocol error the next `DEVICE_STATUS` read
-returns.
+The announced size bounds the push. `begin_image` refuses an image size
+above the staging capacity, and `dispatch` refuses the whole of an
+`INDIRECT_FIFO_DATA` write that would carry the received bytes past the
+announced size. The `FifoSink` then keeps the bytes it holds and the
+indices do not move. For each refusal, `dispatch` latches a protocol
+error the next `DEVICE_STATUS` read returns. [The scope rule and the
+protocol-error latch](#the-scope-rule-and-the-protocol-error-latch)
+lists the protocol error values, and the value for a write past the
+announced size is an open question.
+
+A second `INDIRECT_FIFO_CTRL` write in `ReceivingImage` or
+`AwaitingActivation` starts a new image: the eRoT empties the
+`FifoSink`, drops a verifier session and calls `begin_image` with the
+new size. When the `FifoSink` cannot restart, `dispatch` refuses the
+write.
 
 The FIFO Space Remaining bounds each write. `dispatch` refuses the whole
 of an `INDIRECT_FIFO_DATA` write that is larger than the FIFO Space
@@ -187,13 +232,26 @@ Remaining, because the write would advance the write index to the read
 index or past the read index. The FIFO keeps the entries it holds, and
 the indices do not move. FULL stays clear while the FIFO Space Remaining
 is above 0, so a Recovery Agent that paces by polling can send an
-`INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining. On a
-bus where the Device can NACK only before the data arrives, the
-transport server decides before the data arrives and does not know the
-length of the write, so the transport server answers with a NACK only
-while the Device cannot take a transfer. This design sets the max
-transfer size in `INDIRECT_FIFO_STATUS` to at most the FIFO size minus 1
-entry, so an empty FIFO takes a write of the max transfer size.
+`INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining.
+
+Section 8.2.5 of the spec requires a NACK for any transfer that would
+cause the write index to advance to equal the read index. On I3C, the
+Block Write figure of section 8.4 shows the only ACK of the Device after
+the address, before the command code and the length. The transport
+server decides at the address and knows neither the command nor the
+length of the write, so a NACK refuses every command, also the write
+that starts a read of `DEVICE_STATUS` or `INDIRECT_FIFO_STATUS`. On a
+bus where a NACK refuses every command, the transport server reads the
+FIFO Space Remaining from `RecoveryInterface` and answers with a NACK
+only while the FIFO Space Remaining is 0, and `dispatch` refuses a
+larger write after the data arrived, without the NACK that section 8.2.5
+requires. On such a bus the Device reports a max transfer size in
+`INDIRECT_FIFO_STATUS` of at most the FIFO size minus 2 entries. A write
+of the max transfer size into an empty FIFO then leaves a FIFO Space
+Remaining of 1 entry, and the Device answers the status read that
+follows. On every other bus the max transfer size is at most the FIFO
+size minus 1 entry, so an empty FIFO takes a write of the max transfer
+size.
 
 ## Verifying the streamed image
 
@@ -213,17 +271,44 @@ staging region can change after the verify before the reset, by an
 attack or by accident, so the verify at boot covers the bytes the boot
 runs.
 
-If the streamed image fails after it boots, the Recovery Agent commands
-a reset over `DEVICE_RESET` and streams again. The flow takes that
-command with `take_reset_request` and performs the reset through
-`SelfReset`.
+After the activation, the streamed image runs unconfirmed, like an image
+from any other transport. Section 7.7 states that the activated image
+"executes as an operational image", and section 7.8 requires `Healthy`
+from a Device that runs operational firmware, so by default
+`DEVICE_STATUS` reads `Healthy` (0x1) while the streamed image runs
+unconfirmed. `dispatch` refuses a `DEVICE_RESET` write with a supported
+reset value while `DEVICE_STATUS` reads `Healthy`, so `dispatch` also
+refuses the write while the streamed image runs unconfirmed. The spec
+has no requirement for 0x5, and the board configuration can set
+`RunningRecoveryImage` (0x5) for the unconfirmed streamed image.
+`DEVICE_STATUS` then reads 0x5 until a successful boot confirms the
+image, and the eRoT writes `Healthy` at the confirm. The trial record
+stores the interface that received the image, so on such a board the
+eRoT reports 0x5 only for an image from the Recovery Agent, and
+`Healthy` for an unconfirmed image from another transport.
 
-Proposed mapping from the verify outcome to `RECOVERY_STATUS` and
+When the eRoT resets before the confirm, the image that boots next reads
+the open trial record, and the eRoT reports that the image from the
+Recovery Agent failed to boot: `Failed` (0xc) in `RECOVERY_STATUS`. When
+the OCP recovery firmware serves the interface after the reset,
+`DEVICE_STATUS` reads `BootFailure` (0xe) with the vendor-defined reason
+code that the eRoT reports for used-up boot retries. After the hold time
+for the failure row ([Board parameters](#board-parameters)), the OCP
+recovery firmware writes `RecoveryMode` with the same reason code and
+`AwaitingImage`, as after a refused image. The spec populates the reason
+code only for `RecoveryMode`, `RecoveryPending` and `BootFailure`, so
+the `DEVICE_STATUS` value of a local image that boots next is an open
+question. Section 7.6 of the spec requires 0xc when a recovery image
+stage fails to activate, and this design reads the requirement as
+covering an image that activated and then failed to boot.
+
+Proposed mapping from the outcome to `RECOVERY_STATUS` and
 `DEVICE_STATUS`:
 
-| Verify outcome | RECOVERY_STATUS state | DEVICE_STATUS state and reason |
+| Outcome | RECOVERY_STATUS state | DEVICE_STATUS state and reason |
 | --- | --- | --- |
-| Image passes the verify before the reset and the verify at boot, and boots | `Successful` (0x3) | `RunningRecoveryImage` (0x5), no reason code |
+| Image passes the verify before the reset and the verify at boot, and boots | `Successful` (0x3) | `Healthy` (0x1), or `RunningRecoveryImage` (0x5) until the confirm on a board that sets 0x5, no reason code |
+| The streamed image resets before the confirm | `Failed` (0xc) | `BootFailure` (0xe) and the vendor-defined reason code when the OCP recovery firmware serves the interface after the reset, an open question for a local image that boots next |
 | Signature does not verify | `AuthenticationError` (0xd) | `BootFailure` (0xe), `RecoveryFirmwareAuthFailure` (0xf) |
 | The verify at boot refuses the image | `AuthenticationError` (0xd) | `BootFailure` (0xe), `RecoveryFirmwareAuthFailure` (0xf) |
 | Image SVN below the SVN floor | `Failed` (0xc) | `BootFailure` (0xe), `RecoveryFirmwareRollback` (0x10) |
@@ -231,26 +316,43 @@ Proposed mapping from the verify outcome to `RECOVERY_STATUS` and
 | Device cannot enter recovery | `ErrorEnteringRecovery` (0xe) | `BootFailure` (0xe), `GenericHardwareError` (0x1) |
 
 A Device that cannot enter recovery reports `BootFailure` rather than
-`FatalError`, because a Recovery Agent that reads `FatalError` stops
-pushing images.
+`FatalError`. The Recovery Agent that [OCP Recovery: the eRoT as
+Recovery Agent](./ocp-recovery-agent.md) describes ends the sequence on
+both values, and reports `FailedRetriable` for `BootFailure` and
+`FailedFatal` for `FatalError`.
 
-The image that runs after the reset writes the values of
-the `Successful` row and of the row for the verify at boot.
+The streamed image writes the values of the `Successful` row. The image
+that serves the interface after the reset writes the row for the verify
+at boot and the row for a streamed image that resets before the confirm.
 
 After the verify refuses a streamed image, the eRoT writes the failure
 row and then returns to recovery mode without a `DEVICE_RESET` write
 from the Recovery Agent. The eRoT returns to recovery mode after each of
 these outcomes: the signature does not verify, the verify at boot
 refuses the image, the image SVN is below the SVN floor, and the image
-is malformed or short. After the verify before the reset refuses the
-image, the recovery flow empties the `FifoSink`, drops the verifier
-session, writes `RecoveryMode` to `DEVICE_STATUS` with the recovery
-reason code of the failure, and writes `AwaitingImage` to
+is malformed or short. The eRoT also returns to recovery mode after a
+streamed image resets before the confirm, when the OCP recovery firmware
+serves the interface after the reset. After the verify before the reset
+refuses the image, the recovery flow empties the `FifoSink`, drops the
+verifier session, writes `RecoveryMode` to `DEVICE_STATUS` with the
+recovery reason code of the failure, and writes `AwaitingImage` to
 `RECOVERY_STATUS`. The Recovery Agent then announces and pushes a new
 image. OCP Secure Firmware Recovery 1.2 marks `DEVICE_RESET` as not
 required for a Device, so a Recovery Agent does not have to implement
 the `DEVICE_RESET` write. If the eRoT kept `BootFailure`, a Recovery
 Agent without the `DEVICE_RESET` write could not start a second push.
+
+Section 7.6 of the spec gives no duration for the failure row, so the
+board configuration sets how long the eRoT holds the failure row before
+the return to recovery mode ([Board parameters](#board-parameters)).
+With a hold time of 0, the eRoT writes `RecoveryMode` and
+`AwaitingImage` right after the failure row. The other settings are a
+hold time above 0, and a hold until a Recovery Agent has read
+`RECOVERY_STATUS` once. During the hold, `DEVICE_STATUS` reads
+`BootFailure`, so `dispatch` refuses the FIFO commands. The hold covers
+every failure row that precedes a return to recovery mode, including the
+row for a streamed image that resets before the confirm when the OCP
+recovery firmware serves the interface after the reset.
 
 The verify at boot runs after the eRoT has reset through `SelfReset`.
 The image that serves the interface after the reset starts with an empty
@@ -270,7 +372,11 @@ boot, so a Recovery Agent that polls after the return to recovery mode
 cannot read the error of the previous boot in `DEVICE_STATUS`. The eRoT
 accepts a new push after every refused image, so a Recovery Agent that
 pushes the same refused image again repeats the sequence, and the eRoT
-sets no limit on the pushes. The Recovery Agent has to bound the pushes.
+sets no limit on the pushes. The eRoT as Recovery Agent, which [OCP
+Recovery: the eRoT as Recovery Agent](./ocp-recovery-agent.md)
+describes, stops at `MaxImages` when the board configuration sets a
+limit, or when the orchestrator ends the recovery after the checkpoint
+timeout.
 
 ## The execution model
 
@@ -286,6 +392,8 @@ stateDiagram-v2
     [*] --> AwaitingImage: enter recovery mode,<br/>error of the previous boot
     AwaitingImage --> ReceivingImage: INDIRECT_FIFO_CTRL announces a size
     ReceivingImage --> ReceivingImage: each INDIRECT_FIFO_DATA write appends
+    ReceivingImage --> ReceivingImage: a second INDIRECT_FIFO_CTRL write<br/>starts a new image
+    AwaitingActivation --> ReceivingImage: a second INDIRECT_FIFO_CTRL write<br/>starts a new image
     ReceivingImage --> AwaitingActivation: every announced byte received,<br/>DEVICE_STATUS reports RecoveryPending
     ReceivingImage --> Verifying: take_activation() returns a request,<br/>image short
     AwaitingActivation --> Verifying: take_activation() returns a request
@@ -295,9 +403,12 @@ stateDiagram-v2
     VerifyingAtBoot --> Booting: the image verifies again
     VerifyingAtBoot --> ImageRefused: the image changed since the first verify
     ImageRefused --> AwaitingImage: the eRoT writes the failure row,<br/>then RecoveryMode and AwaitingImage
-    Booting --> [*]: Successful, then RunningRecoveryImage
-    Booting --> Failed: the image does not run
-    Failed --> [*]: terminal, the Recovery Agent commands a reset and streams again
+    Booting --> RunningUnconfirmed: the image starts,<br/>Successful and Healthy
+    RunningUnconfirmed --> [*]: a successful boot confirms the image
+    Booting --> FailedToBoot: the image does not start,<br/>and the eRoT resets
+    RunningUnconfirmed --> FailedToBoot: the eRoT resets before the confirm
+    FailedToBoot --> AwaitingImage: the OCP recovery firmware boots next,<br/>writes the failure row, then RecoveryMode and AwaitingImage
+    FailedToBoot --> [*]: a local image boots next<br/>and writes Failed (0xc)
 ```
 
 `RECOVERY_STATUS` names none of `Verifying`, `Resetting`,
@@ -314,8 +425,15 @@ image, the recovery flow empties the `FifoSink` and drops the verifier
 session before the return to recovery mode. When the verify in
 `VerifyingAtBoot` refuses the image, the eRoT has reset through
 `SelfReset`, and the image that serves the interface after the reset
-starts with an empty `FifoSink` and no verifier session. `Failed` ends
-when the Recovery Agent writes `DEVICE_RESET`.
+starts with an empty `FifoSink` and no verifier session. In
+`RunningUnconfirmed`, `DEVICE_STATUS` reads `Healthy` by default. On a
+board that sets `RunningRecoveryImage` for the unconfirmed streamed
+image, `DEVICE_STATUS` reads `RunningRecoveryImage` until the eRoT
+writes `Healthy` at the confirm. In `FailedToBoot`, the image that boots
+next reads the open trial record and writes `Failed` (0xc) to
+`RECOVERY_STATUS`. When the OCP recovery firmware boots next, the OCP
+recovery firmware then writes `RecoveryMode` and `AwaitingImage`, the
+same writes as after `ImageRefused`.
 
 The serving loop and the recovery flow are split, so the recovery flow
 can block without stalling the Recovery Agent:
@@ -374,17 +492,16 @@ HAL. The recovery flow differs from `RecoveryDevice` in these points:
   `read_fifo`, and `dispatch` pushes each chunk into the `FifoSink`.
 - The recovery flow resets the eRoT between the verify and the boot, and
   `RecoveryDevice` has no step for a reset.
-- `RecoveryDevice::complete` reports `Healthy`, and the recovery flow
-  reports `RunningRecoveryImage`.
 - `RecoveryDriver` has no call for `DEVICE_RESET`, the heartbeat or the
   protocol error.
 
 ## Which image serves the interface
 
 Up to the reset before the boot, the OCP recovery firmware serves the
-interface. The eRoT boots the OCP recovery firmware when every local
-image failed, before the Recovery Agent sends any bytes. How the eRoT
-starts the OCP recovery firmware, what the OCP recovery firmware
+interface. The boot selector starts the OCP recovery firmware at the
+rung that the board configuration gives, after every local image failed
+or as the first rung, before the Recovery Agent sends any bytes. How the
+eRoT starts the OCP recovery firmware, what the OCP recovery firmware
 contains and who may rewrite it are open questions on the boot side.
 
 Whether a board serves OCP streaming at all is board configuration, and
@@ -417,7 +534,8 @@ the streamed image already runs and the FIFO holds nothing the Recovery
 Agent can use.
 
 For each FIFO command that `dispatch` refuses because of the device
-state, `dispatch` latches a protocol error.
+state, `dispatch` latches protocol error 0xff, the general protocol
+error.
 
 `BootFailure` (0xe) is neither `RecoveryMode` nor `RecoveryPending`, so
 `dispatch` refuses the FIFO commands while `DEVICE_STATUS` reads the
@@ -433,9 +551,89 @@ and answers zero bytes. The latch clears when the Recovery Agent reads
 `DEVICE_STATUS`, and the read returns the error that was latched before
 the clear.
 
+`dispatch` checks the values of a `DEVICE_RESET` write before the state
+of the Device. First, in every state, `dispatch` latches protocol error
+0x2 for a value the Device does not support: 0xf in byte 1, forced
+recovery, because the Device reports `PROT_CAP` bit 1 as 0, and a reset
+value in byte 0 whose `PROT_CAP` bit reads 0 (bit 3 for 0x1, the Device
+reset, and bit 2 for 0x2, the management reset). Second, while
+`DEVICE_STATUS` reads `Healthy`, `dispatch` refuses a write whose byte 0
+holds a reset value the Device supports, because the Device treats the
+transport as unauthenticated. The eRoT stores no reset request and no
+other byte of the write, and `dispatch` latches protocol error 0xff. The
+board configuration can set a refusal without a protocol error, or let
+the eRoT honor the reset in `Healthy` ([Board
+parameters](#board-parameters)). In every other state, `dispatch` stores
+the reset request, and the image that serves the interface takes the
+reset request with `take_reset_request` and resets the eRoT through
+`SelfReset`.
+
+Byte 1 of `RECOVERY_CTRL` selects the recovery image. For an activate
+write, the eRoT verifies the image in the `FifoSink` when byte 1 holds
+0x1, the image from the CMS that byte 0 selects. The eRoT does the same
+for 0x0, which the spec defines as no operation, because the spec does
+not say whether an activation without an image selection is valid. The
+board configuration can refuse 0x0. For 0x2, the image stored on the
+Device, `dispatch` latches protocol error 0x2, as section 9.1 of the
+spec requires for an image selection the Device does not support.
+
+Protocol error values by refusal:
+
+| Protocol error | Refusal |
+| --- | --- |
+| 0x1, unsupported command | a command the Device does not serve (`0x29` to `0x2c`), a write to a read-only command |
+| 0x2, unsupported parameter | a byte value the field does not define or the Device does not support: forced recovery, a reset the Device does not support, image selection 0x2, an image size above the staging capacity |
+| 0x3, length write error | a write whose length differs from the length of the command |
+| 0x4, CRC error | a write whose integrity check fails, latched by the transport server |
+| 0xff, general protocol error | a FIFO command in a state outside `RecoveryMode` and `RecoveryPending`, a `DEVICE_RESET` write refused in `Healthy`, an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining, a second `INDIRECT_FIFO_CTRL` write when the `FifoSink` cannot restart |
+
+## Board parameters
+
+Where OCP Secure Firmware Recovery 1.2 leaves a behaviour to the
+implementer, the board configuration sets the behaviour, and each
+parameter has a default.
+
+| Parameter | Default | Other settings |
+| --- | --- | --- |
+| Reason code when the boot selector rejects 1 local image as corrupt and another on the signature | 0xb | 0xc |
+| Reason code for used-up boot retries, and for a streamed image that resets before the confirm | 0x80 | a value from 0x81 to 0xff |
+| `DEVICE_STATUS` state while the streamed image runs unconfirmed | `Healthy` (0x1) | `RunningRecoveryImage` (0x5) |
+| Hold of the failure row before the return to recovery mode | hold time 0 | a hold time above 0, or a hold until a Recovery Agent has read `RECOVERY_STATUS` once |
+| `DEVICE_RESET` write with a supported reset value while `DEVICE_STATUS` reads `Healthy` | refuse with protocol error 0xff | refuse without a protocol error, or honor the reset |
+| Activate write with image selection 0x0 in `RECOVERY_CTRL` byte 1 | verify the image in the `FifoSink` | refuse with protocol error 0x2 |
+
+## Deviations from the spec
+
+This design, or the board setting that a point names, departs from OCP
+Secure Firmware Recovery 1.2 in these points:
+
+- The OCP recovery firmware is a signed image. Section 5.2 states that
+  "Immutable hardware SHALL serve as the Device root-of-trust for
+  recovery purposes", and for the SMBus interface the spec states that
+  the recovery protocol "MUST be embedded into ROM or dedicated
+  hardware".
+- `dispatch` serves the FIFO group only in `RecoveryMode` and
+  `RecoveryPending`. Scope R covers every non-zero `DEVICE_STATUS`.
+- On a bus where a NACK refuses every command, `dispatch` refuses an
+  `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining
+  without the NACK that section 8.2.5 requires.
+- `dispatch` refuses a `DEVICE_RESET` write with a supported reset value
+  while `DEVICE_STATUS` reads `Healthy`, unless the board configuration
+  sets otherwise. The command summary of the spec gives `DEVICE_RESET`
+  scope A, always available.
+- The board configuration can set `RunningRecoveryImage` (0x5) for the
+  time a streamed image runs unconfirmed, so that a Recovery Agent reads
+  from `DEVICE_STATUS` that the image still runs unconfirmed. Section
+  7.7 states that the activated image "executes as an operational
+  image", and section 7.8 requires `Healthy` from a Device that runs
+  operational firmware. The spec names 0x5 only in the `DEVICE_STATUS`
+  table.
+
 ## Out of scope
 
-- Forced recovery
+- Forced recovery. The Device reports `PROT_CAP` bit 1 as 0 and latches
+  protocol error 0x2 for a `DEVICE_RESET` write that requests forced
+  recovery.
 - Multi-stage activation
 - The indirect memory window and the vendor command
 - The transport binding
@@ -447,69 +645,74 @@ the clear.
 
 - Which image serves the interface after the reset? That image reports
   the outcome to the Recovery Agent. After the verify at boot refuses
-  the streamed image, the boot path does not boot the streamed image, so
+  the streamed image, or the streamed image resets before the confirm,
   the streamed image can neither write the failure row nor take the next
-  push. The mapping table has no row for the `Failed` state of the
-  execution model, a streamed image that does not run after the boot
-  path booted the streamed image. Which record does the eRoT keep across
-  the reset?
-- Which state does the eRoT report after a streamed image boots? The
-  spec has a Device that runs operational firmware report `Healthy`, and
-  this design reports `RunningRecoveryImage`.
-- Which reason code does the eRoT report when the boot selector rejects
-  one local image as corrupt (0xb) and another on its signature (0xc),
-  or when the active slot uses up its retries? How does the boot
-  selector pass the error to the OCP recovery firmware? Does
-  `FlashlessStreamingBoot` (0x12) also fit a streaming boot after the
-  boot selector rejected every local image?
+  push. When a confirmed operational image boots next, how long does
+  that image report `Failed` (0xc), and which `DEVICE_STATUS` state does
+  that image report? The spec populates the reason code only for
+  `RecoveryMode`, `RecoveryPending` and `BootFailure`, so an image that
+  reports `Healthy` has no reason code for the streamed image that
+  failed to boot.
+- What resets the eRoT when an unconfirmed streamed image hangs? A
+  streamed image that hangs serves no `DEVICE_RESET` write, so the reset
+  has to come from a watchdog, and the boot path has to tell a watchdog
+  reset of the unconfirmed image from any other reset.
+- Who owns the staged image after the reset? How does the boot path
+  learn that a staged image waits, when does the eRoT invalidate the
+  staged image, and does the streamed image repair the local slots or
+  advance the SVN floor? Does the verify at boot compare the SVN, and
+  which mechanism keeps unverified bytes out of executable memory?
+- What does `dispatch` do with a write during `Verifying` and
+  `Resetting`? `DEVICE_STATUS` still reads `RecoveryPending`, so
+  `dispatch` serves the FIFO commands while the verifier reads the
+  `FifoSink`, and a second `INDIRECT_FIFO_CTRL` write would empty the
+  `FifoSink` under the verifier. How long does a pending activation or a
+  pending reset request stay valid?
+- Who writes `RecoveryPending`? The sequence diagram has the recovery
+  flow write `RecoveryPending` after the last chunk. An activation in
+  `ReceivingImage` starts the verify of a short image, so
+  `DEVICE_STATUS` goes from `RecoveryMode` to the failure row without
+  `RecoveryPending` in between. After a second `INDIRECT_FIFO_CTRL`
+  write in `AwaitingActivation`, does the recovery flow write
+  `RecoveryMode` again, or does `DEVICE_STATUS` keep `RecoveryPending`
+  for an image that the eRoT holds only in part?
+- Which protocol error does `dispatch` latch for an `INDIRECT_FIFO_DATA`
+  write that would carry the received bytes past the announced size?
+  Section 9.1 of the spec defines the length write error (0x3) for a
+  command with an incorrect number of bytes, and the general protocol
+  error (0xff) is the other candidate.
+- Which protocol error does the latch keep when `dispatch` refuses 2
+  writes between 2 `DEVICE_STATUS` reads: the first or the second?
+- Which of `PROT_CAP` bit 2 (management reset), bit 3 (Device reset) and
+  bit 11 (flashless boot) does the eRoT set, and what does the eRoT do
+  with byte 2 of `DEVICE_RESET`, the interface control?
+- Does the eRoT limit the pushes? The transport is unauthenticated, the
+  eRoT accepts a new push after every refused image, and each push
+  writes the staging region.
+- What does the eRoT do when 2 transport servers feed 1
+  `RecoveryInterface`? Section 8.4 of the spec has the Recovery Agent
+  select and use only 1 bus protocol per recovery session.
+- Which I3C dynamic address does the eRoT answer on after the reset
+  before the boot? The Recovery Agent reads the outcome after the reset,
+  and a reset of the I3C target drops the dynamic address.
+- Can firmware command the I3C hardware to refuse a single write? A NACK
+  at the address refuses every command, so this design answers with a
+  NACK only while the FIFO Space Remaining is 0.
 - Can the recovery flow run on `RecoveryDevice`, over a `RecoveryDriver`
   that `RecoveryInterface` implements? The eRoT and a Device with a
   recovery block would then share one sequence, and the differences
   under "How this design relates to the HAL" need an answer first.
-- Does the design keep the FIFO refusal? The spec has the Device serve
-  the FIFO commands at any non-zero `DEVICE_STATUS`, and this design
-  serves the FIFO commands only in `RecoveryMode` and `RecoveryPending`.
-- What does the eRoT do when the Recovery Agent writes
-  `INDIRECT_FIFO_CTRL` again in `ReceivingImage` or
-  `AwaitingActivation`? Either the new write empties the `FifoSink`,
-  drops a verifier session and starts a new image, or the eRoT refuses
-  the write.
-- Does the eRoT keep the failure row readable for a minimum time before
-  the return to recovery mode? Section 7.6 of OCP Secure Firmware
-  Recovery 1.2 states that the Device SHALL set "Recovery failed" in
-  `RECOVERY_STATUS` and gives no duration.
-- Does the OCP recovery firmware meet the spec requirement on where the
-  recovery code lives? For the SMBus interface, OCP Secure Firmware
-  Recovery 1.2 states that the recovery protocol "MUST be embedded into
-  ROM or dedicated hardware", and this design serves the interface from
-  the OCP recovery firmware, a separate signed image. Who may rewrite
-  the OCP recovery firmware?
-- What does the eRoT do with a `DEVICE_RESET` write while the eRoT runs
-  normally and `DEVICE_STATUS` reads `Healthy`? `DEVICE_RESET` is always
-  available, the transport is unauthenticated, and this page describes
-  the reset only for a streamed image that fails after it boots.
-- What does the eRoT do with an activate write whose recovery image
-  selection in byte 1 of `RECOVERY_CTRL` is 0x0, no operation? The
-  sequence diagram shows 0x1, the image from the CMS that byte 0
-  selects, and the Recovery Agent in the Caliptra MCU SW BMC emulator
-  writes 0x0 together with the activate value 0xf. Either the eRoT
-  verifies the image in the `FifoSink`, or the eRoT refuses the
-  activation.
-- Does the transport server read the FIFO Space Remaining from
-  `RecoveryInterface` before it takes an `INDIRECT_FIFO_DATA` write? The
-  spec states that the Device SHALL return a NACK for a transfer that
-  would advance the write index to the read index. On a bus where the
-  Device can NACK only before the data arrives, the transport server
-  cannot wait until `dispatch` refuses the write. The transport server
-  also does not know the length of the write before the data arrives.
-- Does `dispatch` latch a protocol error for an `INDIRECT_FIFO_DATA`
-  write larger than the FIFO Space Remaining? The spec defines no
-  protocol error for a FIFO without space and names only the NACK, and
-  protocol error 0xff is the general protocol error. Without a protocol
-  error, a Recovery Agent on a bus without a NACK sees the refused write
-  only in the write index of `INDIRECT_FIFO_STATUS`, which keeps the
-  value from before the write.
-- Does a `dispatch` in firmware answer a read on I3C in time?
+- Who may rewrite the OCP recovery firmware? The OCP recovery firmware
+  is a signed image and not ROM, so an update can replace the code that
+  serves the interface.
+- May firmware that the ROM verifies run the recovery protocol? The spec
+  requires the recovery protocol in ROM or dedicated hardware for SMBus
+  and does not repeat the rule for I3C or USB. The list of deviations
+  holds the placement of the OCP recovery firmware until the question
+  has an answer.
+- Does a `dispatch` in firmware answer a read on I3C in time? The time
+  the interrupt handler takes decides the answer: probably yes on
+  silicon, and on an FPGA only with a careful interrupt handler.
 
 Further questions concern the boot side and platform policy: the OCP
 recovery firmware, the boot order, the reset wiring, `LockdownLatch`,
@@ -540,3 +743,22 @@ over PLDM firmware update.
 - The draft `RecoveryInterface` has no call through which the transport
   server latches protocol error 0x4, the CRC error, so the transport
   server cannot report a write whose PEC did not match.
+- No code holds the boot selector, no code connects the boot path with
+  `TrialBoot`, and no code hands the reason for the recovery or an open
+  trial record to the OCP recovery firmware.
+- No code holds the setting that writes `RunningRecoveryImage` for an
+  unconfirmed streamed image and `Healthy` at the confirm.
+- The draft `dispatch` latches protocol error 0x1 for a FIFO command
+  that `dispatch` refuses because of the device state, where this page
+  states 0xff. `StagingError` in the draft has no variant for a
+  `FifoSink` that cannot restart, and the draft `dispatch` latches 0x2
+  for every `StagingError`.
+- No code gives the recovery flow a time source for a hold time above 0,
+  and the draft `RecoveryInterface` does not record that a Recovery
+  Agent read `RECOVERY_STATUS`.
+- The draft `dispatch` stores a `DEVICE_RESET` write in every state and
+  has no board parameter for the refusal in `Healthy`.
+- The `services/ocp-recovery/api` crate names the states
+  `DeviceState::RecoveryModeReady` and
+  `RecoveryState::EnterRecoveryError`, where this page and the HAL write
+  `RecoveryMode` and `ErrorEnteringRecovery`.
