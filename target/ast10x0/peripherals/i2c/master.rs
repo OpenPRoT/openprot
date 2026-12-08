@@ -29,10 +29,15 @@
 //!   - Reference: `ast1060_i2c.rs:849-870` (`aspeed_i2c_master_irq`)
 
 use super::{
-    constants, controller::Ast1060I2c, dma::ArmedDma, error::I2cError, types::I2cXferMode,
+    constants,
+    device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock},
+    dma::ArmedDma,
+    error::I2cError,
+    types::I2cXferMode,
 };
+use crate::block::Block;
 
-impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Write bytes to an I2C device
     pub fn write(&mut self, addr: u8, bytes: &[u8]) -> Result<(), I2cError> {
         if bytes.is_empty() {
@@ -474,7 +479,7 @@ impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
 
     /// Write in DMA mode (up to 4096 bytes in a single transaction)
     ///
-    /// The DMA buffer supplied to [`Ast1060I2c::new_with_dma`] is used as the
+    /// The DMA buffer supplied to [`I2c::new_with_dma`] is used as the
     /// staging area. For transfers larger than `DMA_MODE_MAX_SIZE` the data is
     /// chunked into successive START-less continuation transactions (i.e. the bus
     /// is NOT released between chunks).
@@ -516,7 +521,7 @@ impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
 
             // Arm the DMA engine (i2cm1c length + i2cm30 base addr). The guard
             // tears the engine down automatically if we return before commit.
-            let dma = ArmedDma::arm_tx(self.mmio(), phy_addr, chunk_len);
+            let dma = ArmedDma::arm_tx(self.regs_ptr(), phy_addr, chunk_len);
 
             self.clear_interrupts(0xffff_ffff);
             self.completion = false;
@@ -592,7 +597,7 @@ impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
 
             // Arm the DMA engine (i2cm1c length + i2cm34 base addr). The guard
             // tears the engine down automatically if we return before commit.
-            let dma = ArmedDma::arm_rx(self.mmio(), phy_addr, chunk_len);
+            let dma = ArmedDma::arm_rx(self.regs_ptr(), phy_addr, chunk_len);
 
             self.clear_interrupts(0xffff_ffff);
             self.completion = false;

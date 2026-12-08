@@ -27,7 +27,7 @@ jobs:
     # Fails only on violations that the pull request introduces. Legacy ones in
     # the base commit are ignored. The root .semgrepignore skips target/, so it
     # is ignored here.
-    - name: Check raw MMIO outside registers.rs
+    - name: Check raw MMIO and raw dereferences outside the boundary
       run: >-
         pipx run --spec semgrep==1.186.0 semgrep
         --config target/ast10x0/mmio.semgrep.yml --error --metrics=off

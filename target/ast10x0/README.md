@@ -22,7 +22,9 @@ backed tests are skipped unless a runner is configured.
 ## MMIO Policy
 
 Raw register access (`Pac::ptr()`, `steal()`, volatile) is allowed only in a
-peripheral's `registers.rs`. See [`MMIO.md`](MMIO.md) for the rules, the safety
+legacy peripheral's `registers.rs` and in `peripherals/tokens.rs`, where the ownership
+tokens are made. Token-owned drivers reach their registers through the PAC peripheral they
+own. See [`MMIO.md`](MMIO.md) for the rules, the safety
 invariants, and how CI checks them.
 
 ## Running Tests Under QEMU

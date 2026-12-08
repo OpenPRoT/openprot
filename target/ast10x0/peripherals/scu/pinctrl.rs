@@ -13,7 +13,7 @@
 //! here, so that would fail every one of those targets instead of just flagging intent. New
 //! peripheral code should use the token model; this module stays until the rest migrate.
 
-use super::ScuRegisters;
+use super::Scu;
 use paste::paste;
 
 /// Describes a single pin configuration operation.
@@ -1089,7 +1089,7 @@ macro_rules! modify_reg {
     }};
 }
 
-impl ScuRegisters {
+impl Scu {
     /// Apply a pinctrl group configuration.
     ///
     /// Iterates through pin descriptors and applies each to the corresponding
@@ -1097,11 +1097,10 @@ impl ScuRegisters {
     ///
     /// # Example
     /// ```no_run
-    /// # use ast10x0_peripherals::scu::{ScuRegisters, pinctrl};
-    /// # unsafe {
-    /// let scu = ScuRegisters::new_global();
+    /// # use ast10x0_peripherals::{scu::{Scu, pinctrl}, Peripherals};
+    /// let p = Peripherals::take().unwrap();
+    /// let scu = Scu::new(p.scu);
     /// scu.apply_pinctrl_group(&[pinctrl::CLR_PIN_SCU41C_0]);
-    /// # }
     /// ```
     pub fn apply_pinctrl_group(&self, pins: &[PinctrlPin]) {
         self.unlock_and_lock_after(|scu| {

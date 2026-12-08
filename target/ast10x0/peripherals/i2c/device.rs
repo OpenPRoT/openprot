@@ -1,30 +1,41 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! AST1060 I2C controller implementation
+//! AST1060 I2C controller implementation.
+//!
+//! [`I2c`] owns one controller's register block and its buffer block, each through the PAC
+//! peripheral its ownership token handed over, and reaches the registers through the PAC's safe
+//! `Deref`.
 
-use super::registers::Ast1060I2cRegisters;
 use super::timing::configure_timing;
 use super::types::{I2cConfig, I2cXferMode};
 use super::{constants, error::I2cError};
+use crate::block::Block;
+use crate::tokens::Owned;
 use ast1060_pac::{i2c::RegisterBlock, i2cbuff::RegisterBlock as BuffRegisterBlock};
+
+/// The controller register block type of one bus.
+pub type I2cRegisterBlock = RegisterBlock;
+
+/// The buffer register block type of one bus.
+pub type I2cBuffRegisterBlock = BuffRegisterBlock;
 
 /// Main I2C hardware abstraction.
 ///
-/// Holds the [`Ast1060I2cRegisters`] MMIO façade for one controller; **all**
-/// `unsafe` register access is confined to that façade (the *Confined-`unsafe`
-/// MMIO Façade* pattern — see `registers.rs`). This type is the driver/state
-/// layer above it and is itself `unsafe`-free for construction.
+/// `C` and `B` are the controller and buffer blocks of one bus, for example
+/// `ast1060_pac::I2c2` and `ast1060_pac::I2cbuff2`. Build it from the matching tokens:
+/// `I2c::new(p.i2c2, p.i2cbuff2, &config, yield_ns)`.
 ///
 /// `Y` is the caller-supplied yield closure. [`wait_completion`] calls
 /// it as `(yield_ns)(100_000)` between status polls so the runtime can
 /// hand the CPU back to a scheduler instead of busy-looping. For a
 /// pure busy-wait, pass `|_| core::hint::spin_loop()`.
 #[allow(clippy::struct_excessive_bools)]
-pub struct Ast1060I2c<'a, Y: FnMut(u32)> {
-    /// MMIO façade — the sole site of register-pointer `unsafe`. Not `Sync`
-    /// (and not `Send`) by construction, so `Ast1060I2c` isn't either.
-    mmio: Ast1060I2cRegisters,
+pub struct I2c<'a, C, B, Y: FnMut(u32)> {
+    /// This bus's controller register block.
+    ctrl: C,
+    /// This bus's buffer register block.
+    buff: B,
 
     /// Transfer mode (visible to other modules for optimization decisions)
     pub(crate) xfer_mode: I2cXferMode,
@@ -56,43 +67,121 @@ pub struct Ast1060I2c<'a, Y: FnMut(u32)> {
     pub(crate) yield_ns: Y,
 }
 
-impl<'a, Y: FnMut(u32)> Ast1060I2c<'a, Y> {
-    /// Create a new I2C instance and initialize hardware.
+impl<'a, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    I2c<'a, C, B, Y>
+{
+    /// Take ownership of one bus, proven by its controller and buffer tokens, and initialize
+    /// the hardware.
     ///
-    /// Performs full hardware init (controller reset, multi-master,
-    /// timing, interrupts). Use [`from_initialized`] when the bus has
-    /// already been brought up by application code or a previous
-    /// `new()` call.
+    /// `ctrl` and `buff` are the same bus's tokens, for example `p.i2c2` and `p.i2cbuff2`.
+    /// Performs full hardware init (controller reset, multi-master, timing, interrupts). Use
+    /// [`from_initialized`](Self::from_initialized) when the bus has already been brought up
+    /// by the board or a previous `new()` call.
     ///
-    /// Safe: the `unsafe` register-pointer perimeter was discharged once at
-    /// [`Ast1060I2cRegisters::new`]; this only consumes the resulting façade.
-    pub fn new(
-        mmio: Ast1060I2cRegisters,
+    /// # Errors
+    /// Returns the hardware init failure, for example an invalid timing configuration.
+    pub fn new<TC, TB>(
+        ctrl: TC,
+        buff: TB,
         config: &I2cConfig,
         yield_ns: Y,
-    ) -> Result<Self, I2cError> {
-        let mut i2c = Self::from_initialized(mmio, config, yield_ns);
+    ) -> Result<Self, I2cError>
+    where
+        TC: Owned<Pac = C>,
+        TB: Owned<Pac = B>,
+    {
+        let mut i2c = Self::from_initialized(ctrl, buff, config, yield_ns);
         i2c.init_hardware(config)?;
         Ok(i2c)
     }
 
-    /// Create I2C instance from pre-initialized hardware (NO hardware init).
+    /// Take ownership of one bus from pre-initialized hardware (NO hardware init).
     ///
-    /// Lightweight constructor that wraps register pointers without
-    /// writing to hardware. Use when:
-    /// - Hardware was already initialized by app `main.rs` before kernel start
-    /// - Hardware was initialized by a previous `new()` call
+    /// Lightweight constructor that writes nothing to hardware. Use when:
+    /// - The board initialized the bus before this driver was built
+    /// - The bus was initialized by a previous `new()` call
     /// - You want to avoid redundant re-initialization overhead
     ///
-    /// Precondition (caller-ensured, not a safety obligation of this fn):
-    /// hardware is already configured — I2C global registers (I2CG0C,
-    /// I2CG10) set (call [`super::global::init_i2c_global`] ONCE in the app
-    /// before use); controller enabled (I2CC00); timing configured; pin mux
-    /// configured.
+    /// Precondition (caller-ensured): hardware is already configured. The I2C global registers
+    /// (I2CG0C, I2CG10) are set (see [`super::global::init_i2c_global`]), the controller is
+    /// enabled (I2CC00), timing is configured and pin mux is configured.
     #[must_use]
-    pub fn from_initialized(mmio: Ast1060I2cRegisters, config: &I2cConfig, yield_ns: Y) -> Self {
+    pub fn from_initialized<TC, TB>(ctrl: TC, buff: TB, config: &I2cConfig, yield_ns: Y) -> Self
+    where
+        TC: Owned<Pac = C>,
+        TB: Owned<Pac = B>,
+    {
+        Self::from_blocks(ctrl.release(), buff.release(), config, yield_ns)
+    }
+
+    /// Like [`new`](Self::new), and attach separate master and slave DMA buffers.
+    ///
+    /// Both buffers must reside in non-cached SRAM (e.g. `#[link_section = ".ram_nc"]`) so that
+    /// the DMA engine and CPU see the same data without cache maintenance.
+    ///
+    /// - `master_dma_buf`: staging buffer for master TX/RX DMA (up to 4096 B)
+    /// - `slave_dma_buf`: receive buffer for slave RX DMA (256 B recommended)
+    ///
+    /// # Errors
+    /// Returns the hardware init failure.
+    pub fn new_with_dma<TC, TB>(
+        ctrl: TC,
+        buff: TB,
+        config: &I2cConfig,
+        master_dma_buf: &'a mut [u8],
+        slave_dma_buf: &'a mut [u8],
+        yield_ns: Y,
+    ) -> Result<Self, I2cError>
+    where
+        TC: Owned<Pac = C>,
+        TB: Owned<Pac = B>,
+    {
+        let mut i2c = Self::from_initialized_with_dma(
+            ctrl,
+            buff,
+            config,
+            master_dma_buf,
+            slave_dma_buf,
+            yield_ns,
+        );
+        i2c.init_hardware(config)?;
+        Ok(i2c)
+    }
+
+    /// Like [`from_initialized`](Self::from_initialized), and attach separate master and slave
+    /// DMA buffers (NO hardware init).
+    ///
+    /// Both buffers must reside in non-cached SRAM and remain valid for this driver's
+    /// lifetime.
+    #[must_use]
+    pub fn from_initialized_with_dma<TC, TB>(
+        ctrl: TC,
+        buff: TB,
+        config: &I2cConfig,
+        master_dma_buf: &'a mut [u8],
+        slave_dma_buf: &'a mut [u8],
+        yield_ns: Y,
+    ) -> Self
+    where
+        TC: Owned<Pac = C>,
+        TB: Owned<Pac = B>,
+    {
+        let mut i2c = Self::from_initialized(ctrl, buff, config, yield_ns);
+        i2c.master_dma_buf = Some(master_dma_buf);
+        i2c.slave_dma_buf = Some(slave_dma_buf);
+        i2c
+    }
+
+    /// Build the driver over register blocks that are not reached through a token, with NO
+    /// hardware init.
+    ///
+    /// For code that owns its register blocks by other means, such as the userspace I2C
+    /// backend, which maps them by grant. Kernel code should use the token constructors.
+    #[must_use]
+    pub fn from_blocks(ctrl: C, buff: B, config: &I2cConfig, yield_ns: Y) -> Self {
         Self {
-            mmio,
+            ctrl,
+            buff,
             xfer_mode: config.xfer_mode,
             multi_master: config.multi_master,
             smbus_alert: config.smbus_alert,
@@ -108,70 +197,49 @@ impl<'a, Y: FnMut(u32)> Ast1060I2c<'a, Y> {
         }
     }
 
-    /// Create I2C instance with DMA mode support.
-    ///
-    /// Like [`new`] but also attaches separate master and slave DMA buffers.
-    /// Both buffers must reside in non-cached SRAM (e.g. `#[link_section = ".ram_nc"]`)
-    /// so that the DMA engine and CPU see the same data without cache maintenance.
-    ///
-    /// - `master_dma_buf`: staging buffer for master TX/RX DMA (up to 4096 B)
-    /// - `slave_dma_buf`: receive buffer for slave RX DMA (256 B recommended)
-    pub fn new_with_dma(
-        mmio: Ast1060I2cRegisters,
-        config: &I2cConfig,
-        master_dma_buf: &'a mut [u8],
-        slave_dma_buf: &'a mut [u8],
-        yield_ns: Y,
-    ) -> Result<Self, I2cError> {
-        let mut i2c = Self::from_initialized(mmio, config, yield_ns);
-        i2c.master_dma_buf = Some(master_dma_buf);
-        i2c.slave_dma_buf = Some(slave_dma_buf);
-        i2c.init_hardware(config)?;
-        Ok(i2c)
-    }
-
-    /// Create I2C instance from pre-initialized hardware with DMA buffers
-    /// (NO hardware init).
-    ///
-    /// Like [`from_initialized`] but attaches separate master and slave DMA
-    /// buffers. Use when the bus was already initialized via [`new_with_dma`]
-    /// or `init_bus` and you want to avoid redundant hardware init.
-    ///
-    /// Both buffers must reside in non-cached SRAM and remain valid for this
-    /// `Ast1060I2c`'s lifetime.
+    /// Like [`from_blocks`](Self::from_blocks), and attach separate master and slave DMA
+    /// buffers.
     #[must_use]
-    pub fn from_initialized_with_dma(
-        mmio: Ast1060I2cRegisters,
+    pub fn from_blocks_with_dma(
+        ctrl: C,
+        buff: B,
         config: &I2cConfig,
         master_dma_buf: &'a mut [u8],
         slave_dma_buf: &'a mut [u8],
         yield_ns: Y,
     ) -> Self {
-        let mut i2c = Self::from_initialized(mmio, config, yield_ns);
+        let mut i2c = Self::from_blocks(ctrl, buff, config, yield_ns);
         i2c.master_dma_buf = Some(master_dma_buf);
         i2c.slave_dma_buf = Some(slave_dma_buf);
         i2c
     }
 
-    /// Copy of the MMIO façade, for handing to short-lived helpers (e.g. the
-    /// [`super::dma::ArmedDma`] teardown guard) that must outlive an `&mut self`
-    /// borrow. Sound because the façade is `Copy` and access stays serialized.
-    #[inline]
-    pub(crate) fn mmio(&self) -> super::registers::Ast1060I2cRegisters {
-        self.mmio
+    /// Give the register blocks back, for code that reuses one bus for another driver.
+    ///
+    /// The hardware is left as it is. The DMA buffers, if any, are released.
+    #[must_use]
+    pub fn release(self) -> (C, B) {
+        (self.ctrl, self.buff)
     }
 
-    /// I2C register block, via the MMIO façade (sole `unsafe` deref is inside
-    /// [`Ast1060I2cRegisters`]). Driver-internal use.
+    /// Pointer to the controller block, for the short-lived DMA teardown guard
+    /// ([`super::dma::ArmedDma`]) that must outlive an `&mut self` borrow. The pointer targets
+    /// MMIO, not a Rust object, and is only dereferenced under this driver's exclusive use.
+    #[inline]
+    pub(crate) fn regs_ptr(&self) -> *const RegisterBlock {
+        core::ptr::from_ref::<RegisterBlock>(self.regs())
+    }
+
+    /// I2C register block. Driver-internal use.
     #[inline]
     pub(crate) fn regs(&self) -> &RegisterBlock {
-        self.mmio.i2c()
+        &self.ctrl
     }
 
-    /// I2CBUFF register block, via the MMIO façade. Driver-internal use.
+    /// I2CBUFF register block. Driver-internal use.
     #[inline]
     pub(crate) fn buff_regs(&self) -> &BuffRegisterBlock {
-        self.mmio.buff()
+        &self.buff
     }
 
     /// Initialize hardware

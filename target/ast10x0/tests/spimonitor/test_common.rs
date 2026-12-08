@@ -9,13 +9,15 @@ use core::cell::UnsafeCell;
 
 use ast10x0_board::{apply_spim_external_mux, apply_spim_pinctrl, spim_external_mux_state};
 use ast10x0_peripherals::scu::{
-    ScuError, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough,
-    SpiMonitorSource,
+    Scu, ScuError, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
 };
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, SpiMonitor,
-    SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorState, Uninitialized,
+    SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorRegs, SpiMonitorState,
+    SpimRegisterBlock, SpimToken,
 };
+use ast10x0_peripherals::tokens::ScuToken;
+use ast10x0_peripherals::Block;
 
 pub const PROTECTED_LENGTH: u32 = 0x0010_0000;
 const LOG_RAM_BYTES: usize = 0x200;
@@ -27,6 +29,8 @@ const LOCK_REQUIRED: u32 = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 30)
 pub trait TestConfig {
     const INSTANCE: SpiMonitorInstance;
     const CONTROLLER: SpiMonitorController;
+    /// The monitor's ownership token (`Peripherals::spipf`..`spipf3`).
+    type Token: SpimToken;
 }
 
 #[repr(align(16))]
@@ -70,7 +74,7 @@ fn log_buffer() -> &'static mut [u32] {
     unsafe { &mut *LOG_RAM.0.get() }
 }
 
-pub fn configure_wiring<C: TestConfig>(scu: &ScuRegisters) -> Result<(), TestError> {
+pub fn configure_wiring<C: TestConfig>(scu: &Scu) -> Result<(), TestError> {
     pw_log::info!("START: external monitor pinctrl, routing, and mux");
     apply_spim_pinctrl(scu, C::INSTANCE);
     scu.disable_spim_cs_internal_pull_down(C::INSTANCE);
@@ -90,7 +94,7 @@ pub fn configure_wiring<C: TestConfig>(scu: &ScuRegisters) -> Result<(), TestErr
     // This board provides ext-mux-sel-gpios. Match the Zephyr driver by
     // driving those GPIOs only; SCU0F0[15:12] is used only when no external
     // mux GPIOs are described.
-    apply_spim_external_mux(C::INSTANCE, ScuExtMuxSelect::Mux1);
+    apply_spim_external_mux(scu, C::INSTANCE, ScuExtMuxSelect::Mux1);
     test_check!(
         spim_external_mux_state(C::INSTANCE) == Some(ScuExtMuxSelect::Mux1),
         "FAIL: external mux 1 GPIO readback"
@@ -119,17 +123,19 @@ pub fn build_policy() -> SpiMonitorPolicy {
 }
 
 pub fn initialize_monitor<C: TestConfig>(
+    token: C::Token,
     buffer: &'static mut [u32],
-) -> Result<ConfiguredSpiMonitor, TestError> {
-    initialize_monitor_with_policy::<C>(buffer, &build_policy())
+) -> Result<ConfiguredSpiMonitor<<C::Token as SpimToken>::Block>, TestError> {
+    initialize_monitor_with_policy::<C>(token, buffer, &build_policy())
 }
 
 pub fn initialize_monitor_with_policy<C: TestConfig>(
+    token: C::Token,
     buffer: &'static mut [u32],
     policy: &SpiMonitorPolicy,
-) -> Result<ConfiguredSpiMonitor, TestError> {
+) -> Result<ConfiguredSpiMonitor<<C::Token as SpimToken>::Block>, TestError> {
     pw_log::info!("START: monitor reset, policy, and log RAM");
-    let monitor = unsafe { SpiMonitor::<Uninitialized>::new(C::CONTROLLER) };
+    let monitor = SpiMonitor::new(token);
     monitor.software_reset();
     test_check!(
         monitor.regs().read_ctrl() & (1 << 15) == 0,
@@ -164,8 +170,8 @@ pub fn initialize_monitor_with_policy<C: TestConfig>(
 }
 
 #[allow(dead_code)]
-pub fn dump_policy(
-    configured: &ConfiguredSpiMonitor,
+pub fn dump_policy<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
     write_protected_length: u32,
 ) -> Result<(), TestError> {
     pw_log::info!("allow-command table:");
@@ -189,7 +195,9 @@ pub fn dump_policy(
 }
 
 #[allow(dead_code)]
-pub fn validate_filtering(configured: &ConfiguredSpiMonitor) -> Result<(), TestError> {
+pub fn validate_filtering<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
+) -> Result<(), TestError> {
     test_check!(
         configured.regs().read_ctrl() & 0x7 == 0x4,
         "FAIL: SPIPF filtering mode readback"
@@ -199,8 +207,8 @@ pub fn validate_filtering(configured: &ConfiguredSpiMonitor) -> Result<(), TestE
 }
 
 #[allow(dead_code)]
-pub fn validate_one_mib_write_protection(
-    configured: &ConfiguredSpiMonitor,
+pub fn validate_one_mib_write_protection<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
 ) -> Result<(), TestError> {
     test_check!(
         configured.privilege_word(PrivilegeDirection::Read, 0)? == u32::MAX
@@ -223,13 +231,15 @@ pub fn validate_one_mib_write_protection(
 }
 
 #[allow(dead_code)]
-pub fn lock_monitor(
-    configured: ConfiguredSpiMonitor,
-) -> Result<ast10x0_peripherals::spimonitor::LockedSpiMonitor, TestError> {
+pub fn lock_monitor<B: Block<SpimRegisterBlock>>(
+    configured: ConfiguredSpiMonitor<B>,
+) -> Result<ast10x0_peripherals::spimonitor::LockedSpiMonitor<B>, TestError> {
     Ok(configured.lock()?)
 }
 
-fn test_passthrough_control(configured: &ConfiguredSpiMonitor) -> Result<(), TestError> {
+fn test_passthrough_control<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
+) -> Result<(), TestError> {
     pw_log::info!("START: passthrough control readback");
     configured.set_passthrough(PassthroughMode::Enabled);
     test_check!(
@@ -250,7 +260,9 @@ fn test_passthrough_control(configured: &ConfiguredSpiMonitor) -> Result<(), Tes
     Ok(())
 }
 
-fn test_command_policy(configured: &ConfiguredSpiMonitor) -> Result<(), TestError> {
+fn test_command_policy<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
+) -> Result<(), TestError> {
     pw_log::info!("START: command table add and remove");
     configured.remove_command(0x05)?;
     let status_slot = configured.add_command(0x05, false)?;
@@ -273,7 +285,9 @@ fn test_command_policy(configured: &ConfiguredSpiMonitor) -> Result<(), TestErro
     Ok(())
 }
 
-fn test_address_policy(configured: &ConfiguredSpiMonitor) -> Result<(), TestError> {
+fn test_address_policy<B: Block<SpimRegisterBlock>>(
+    configured: &ConfiguredSpiMonitor<B>,
+) -> Result<(), TestError> {
     pw_log::info!("START: protected and unprotected address policy");
     test_check!(
         configured.privilege_word(PrivilegeDirection::Write, 0)? == 0,
@@ -287,7 +301,9 @@ fn test_address_policy(configured: &ConfiguredSpiMonitor) -> Result<(), TestErro
     Ok(())
 }
 
-fn test_policy_locking(configured: ConfiguredSpiMonitor) -> Result<(), TestError> {
+fn test_policy_locking<B: Block<SpimRegisterBlock>>(
+    configured: ConfiguredSpiMonitor<B>,
+) -> Result<(), TestError> {
     pw_log::info!("START: policy locking and readback");
     configured.lock_command(0x9f)?;
     let locked = configured.lock()?;
@@ -309,13 +325,13 @@ fn test_policy_locking(configured: ConfiguredSpiMonitor) -> Result<(), TestError
     Ok(())
 }
 
-pub fn run<C: TestConfig>() -> Result<(), TestError> {
+pub fn run<C: TestConfig>(scu: ScuToken, token: C::Token) -> Result<(), TestError> {
     pw_log::info!("=== AST10x0 external SPI monitor configuration test ===");
 
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(scu);
 
     scu.unlock_and_lock_after(|scu| configure_wiring::<C>(scu))?;
-    let configured = initialize_monitor::<C>(log_buffer())?;
+    let configured = initialize_monitor::<C>(token, log_buffer())?;
     test_passthrough_control(&configured)?;
     test_command_policy(&configured)?;
     test_address_policy(&configured)?;

@@ -15,10 +15,12 @@
 
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i2c::{
-    Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cSpeed, I2cXferMode, SlaveConfig,
-    SlaveEvent,
+    ClockConfig, I2c, I2cBuffRegisterBlock, I2cConfig, I2cRegisterBlock, I2cSpeed, I2cXferMode,
+    SlaveConfig, SlaveEvent,
 };
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::{Block, Peripherals};
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -44,7 +46,10 @@ fn i2c2_config() -> I2cConfig {
 }
 
 /// Poll handle_slave_interrupt until an event arrives or the budget runs out.
-fn wait_event<Y: FnMut(u32)>(slave: &mut Ast1060I2c<'_, Y>, max_polls: u32) -> Option<SlaveEvent> {
+fn wait_event<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>(
+    slave: &mut I2c<'_, C, B, Y>,
+    max_polls: u32,
+) -> Option<SlaveEvent> {
     for _ in 0..max_polls {
         if let Some(ev) = slave.handle_slave_interrupt() {
             return Some(ev);
@@ -61,18 +66,18 @@ fn run_slave() -> Result<(), &'static str> {
         SLAVE_ADDR as u32
     );
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to SCU/I2C global regs.
-    unsafe { board.init() }.expect("board init failed");
+    board.init(&scu);
+    ast10x0_peripherals::i2c::init_i2c_global(p.i2cglobal);
 
-    // SAFETY: single MMIO-pointer perimeter — the test owns I2C2 for the process lifetime.
-    let mut slave = unsafe {
-        let mmio = Ast1060I2cRegisters::new(ast1060_pac::I2c2::ptr(), ast1060_pac::I2cbuff2::ptr());
-        Ast1060I2c::new(mmio, &i2c2_config(), |_| core::hint::spin_loop())
-    }
+    let mut slave = I2c::new(p.i2c2, p.i2cbuff2, &i2c2_config(), |_| {
+        core::hint::spin_loop()
+    })
     .map_err(|_| "slave I2C2 init failed")?;
 
     let slave_cfg = SlaveConfig::new(SLAVE_ADDR).map_err(|_| "SlaveConfig::new failed")?;

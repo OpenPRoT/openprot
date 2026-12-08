@@ -12,6 +12,9 @@
 use core::cell::{RefCell, RefMut};
 use core::num::NonZero;
 
+use ast1060_pac::fmc::RegisterBlock as FmcRegisterBlock;
+
+use ast10x0_peripherals::mmio::Mmio;
 use ast10x0_peripherals::smc::{
     ChipSelect, Cs, FlashConfig, FlashGeometry, FmcReady, FmcUninit, SmcConfig, SmcController,
     SmcError, SmcInstance, SmcTopology, SpiNorFlash, SpiNorFlashDevice,
@@ -25,6 +28,7 @@ struct FmcInstance;
 
 impl SmcInstance for FmcInstance {
     const CONTROLLER: SmcController = SmcController::Fmc;
+    type Block = Mmio<FmcRegisterBlock>;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(FlashConfig { spi_clock_mhz: 50 }),
         cs1: Some(FlashConfig { spi_clock_mhz: 50 }),
@@ -84,8 +88,9 @@ impl FmcController {
     /// applied by the kernel target's pre-task init; this driver never touches
     /// the shared SCU. Call at most once per process.
     pub unsafe fn new() -> Result<Self, ErrorCode> {
+        let base = SmcController::Fmc.base_address() as *const FmcRegisterBlock;
         // SAFETY: sole ownership of the FMC hardware block per the contract above.
-        let uninit = unsafe { FmcUninit::<FmcInstance>::new() }.map_err(map_smc_error)?;
+        let uninit = FmcUninit::<FmcInstance>::from_block(unsafe { Mmio::from_ptr(base) });
         let fmc = uninit.init().map_err(map_smc_error)?;
         Ok(Self {
             fmc: RefCell::new(fmc),

@@ -206,7 +206,7 @@ impl Default for I2cConfig {
     ///
     /// For DMA mode, set `xfer_mode` to [`I2cXferMode::DmaMode`] and
     /// pass a DMA buffer via
-    /// [`Ast1060I2c::new_with_dma`](super::controller::Ast1060I2c::new_with_dma).
+    /// [`I2c::new_with_dma`](super::device::I2c::new_with_dma).
     fn default() -> Self {
         Self {
             xfer_mode: I2cXferMode::BufferMode,
@@ -250,7 +250,7 @@ pub enum I2cXferMode {
     /// DMA mode (up to 4096 bytes via system memory DMA)
     ///
     /// Requires a pre-allocated, cache-coherent DMA buffer passed to
-    /// [`Ast1060I2c::new_with_dma`]. The buffer must be placed in a
+    /// [`I2c::new_with_dma`]. The buffer must be placed in a
     /// non-cached memory region (e.g. `#[link_section = ".ram_nc"]`).
     DmaMode,
 }

@@ -4,9 +4,8 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::wdt::{
-    ResetMode, Watchdog, WdtConfig, WdtError, WdtRegisters, WDT_CLOCK_HZ,
-};
+use ast10x0_peripherals::wdt::{ResetMode, Watchdog, WdtConfig, WdtError, WDT_CLOCK_HZ};
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {codegen as _, entry as _};
@@ -16,8 +15,11 @@ pub struct Target {}
 fn run_smoke_test() -> bool {
     pw_log::info!("=== AST10x0 watchdog smoke test ===");
 
-    // SAFETY: The test owns WDT0 access for its runtime.
-    let mut wdt = Watchdog::new(unsafe { WdtRegisters::new_wdt0() });
+    let Some(p) = Peripherals::take() else {
+        pw_log::error!("peripherals already taken");
+        return false;
+    };
+    let mut wdt = Watchdog::new(p.wdt);
 
     // A zero window cannot be programmed into the counter.
     if wdt.start(WdtConfig {
@@ -43,16 +45,13 @@ fn run_smoke_test() -> bool {
         return false;
     }
 
-    // SAFETY: The test owns WDT0 access for its runtime.
-    let regs = unsafe { &*ast1060_pac::Wdt::ptr() };
-
     let expected_ticks = WDT_CLOCK_HZ / 1000 * 1000;
-    if regs.wdt004().read().bits() != expected_ticks {
+    if wdt.regs().wdt004().read().bits() != expected_ticks {
         pw_log::error!("reload value not programmed");
         return false;
     }
 
-    let ctrl = regs.wdt00c().read();
+    let ctrl = wdt.regs().wdt00c().read();
     if !ctrl.wdtenbl_sig().is_enable() {
         pw_log::error!("enable bit not set after start");
         return false;
@@ -76,7 +75,7 @@ fn run_smoke_test() -> bool {
 
     // Feeding must not fault and must leave the watchdog running.
     wdt.feed();
-    if !regs.wdt00c().read().wdtenbl_sig().is_enable() {
+    if !wdt.regs().wdt00c().read().wdtenbl_sig().is_enable() {
         pw_log::error!("feed disturbed the enable bit");
         return false;
     }
@@ -93,7 +92,7 @@ fn run_smoke_test() -> bool {
         pw_log::error!("re-arm failed");
         return false;
     }
-    let ctrl = regs.wdt00c().read();
+    let ctrl = wdt.regs().wdt00c().read();
     if !ctrl.rst_sys_after_timeout().is_enable() || !ctrl.rst_sys_mode().is_full_chip() {
         pw_log::error!("reset configuration mismatch");
         return false;
@@ -101,7 +100,7 @@ fn run_smoke_test() -> bool {
 
     // Disabling must clear the enable bit so no reset can fire.
     wdt.disable();
-    if regs.wdt00c().read().wdtenbl_sig().is_enable() {
+    if wdt.regs().wdt00c().read().wdtenbl_sig().is_enable() {
         pw_log::error!("disable did not clear the enable bit");
         return false;
     }
