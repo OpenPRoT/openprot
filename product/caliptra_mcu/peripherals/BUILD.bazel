@@ -161,7 +161,8 @@ rust_library(
     ],
 )
 
-# Host tests of the driver against a model of the controller's registers.
+# Host tests of the driver against a model of the controller's registers and
+# transition FSM.
 rust_test(
     name = "lc_ctrl_test",
     crate = ":lc_ctrl",
