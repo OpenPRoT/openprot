@@ -43,6 +43,9 @@ pub const MCI_BASE: usize = MCU_MEMORY_MAP.mci_offset as usize;
 /// Base of the OTP fuse controller registers.
 pub const OTP_BASE: usize = MCU_MEMORY_MAP.otp_offset as usize;
 
+/// Base of the lifecycle controller registers.
+pub const LC_BASE: usize = MCU_MEMORY_MAP.lc_offset as usize;
+
 /// Base of the Caliptra mailbox registers.
 pub const MBOX_BASE: usize = MCU_MEMORY_MAP.mbox_offset as usize;
 
