@@ -40,7 +40,8 @@ pub enum I3cError {
     /// end of a DAA walk, not a fault like other `RespError` cases).
     DaaNack,
     /// Target-address phase NACK on a direct transfer, e.g. unsupported
-    /// optional CCC — kept distinct from other response failures.
+    /// optional CCC, or on a private transfer, e.g. a private read from a
+    /// target with nothing staged — kept distinct from other response failures.
     AddressNack,
     /// Address already in use
     AddrInUse,
