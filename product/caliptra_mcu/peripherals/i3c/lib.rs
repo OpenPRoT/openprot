@@ -28,12 +28,13 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::i3c;
 use i3c::bits::{InterruptEnable, InterruptStatus, Status, StbyCrDeviceAddr, TtiResetControl};
 use tock_registers::fields::FieldValue;
 use tock_registers::LocalRegisterCopy;
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 // I3C register block base for the selected target type, from upstream
 // caliptra-mcu-sw's memory maps (same selection as product/caliptra_mcu's kernel config).
 #[cfg(feature = "ast1080")]
@@ -118,40 +119,9 @@ impl Reg {
     }
 }
 
-/// Access to the I3C registers. The driver is generic over it so that host
-/// tests can stand in for the hardware.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// The I3C controller's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the Caliptra-SS I3C register block. It
-    /// must be mapped for the caller, and no other code may access it.
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `Reg` is the offset of a register inside the block that
-        // the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        Reg::offset(self)
     }
 }
 
@@ -191,7 +161,7 @@ fn store_word_le(buf: &mut [u8], index: usize, word: u32) {
 }
 
 /// Driver for the Caliptra-SS i3c-core in target (secondary) mode.
-pub struct CaliptraI3cTarget<M: Mmio = MmioBlock> {
+pub struct CaliptraI3cTarget<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
     // Mandatory Data Byte raised with each pending-read IBI.
     ibi_mdb: u8,
@@ -215,7 +185,7 @@ const fn core_base(i3c0: u32, i3c1: u32, active_i3c: u8) -> usize {
     (if active_i3c == 1 { i3c1 } else { i3c0 }) as usize
 }
 
-impl CaliptraI3cTarget<MmioBlock> {
+impl CaliptraI3cTarget<MmioBlock<Reg>> {
     /// Construct the driver over the Caliptra-SS I3C core that the platform
     /// straps select for MCTP (`active_i3c`): core 0, or core 1.
     ///
@@ -236,7 +206,7 @@ impl CaliptraI3cTarget<MmioBlock> {
     }
 }
 
-impl<M: Mmio> CaliptraI3cTarget<M> {
+impl<M: Mmio<Reg>> CaliptraI3cTarget<M> {
     /// Construct the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -376,7 +346,7 @@ impl<M: Mmio> CaliptraI3cTarget<M> {
 /// the narrow surface the pigweed server-runtime hooks to. The Caliptra ROM has
 /// already run dynamic-address assignment, so no `AddressAssigned` event is
 /// synthesized here — `dynamic_address` reads the assignment the ROM programmed.
-impl<M: Mmio> I3cTarget for CaliptraI3cTarget<M> {
+impl<M: Mmio<Reg>> I3cTarget for CaliptraI3cTarget<M> {
     // Register access on this peripheral cannot fail.
     type Error = core::convert::Infallible;
 
@@ -579,7 +549,7 @@ mod tests {
         }
     }
 
-    impl Mmio for FakeMmio {
+    impl Mmio<Reg> for FakeMmio {
         fn read(&self, reg: Reg) -> u32 {
             self.regs.get(&reg.offset()).copied().unwrap_or(0)
         }

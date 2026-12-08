@@ -33,11 +33,12 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::mci;
 use mci::bits::{Error0IntrT, WdtStatus, WdtTimer1Ctrl, WdtTimer1En};
 use tock_registers::LocalRegisterCopy;
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 /// The MCI registers this driver uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,52 +82,20 @@ impl Reg {
     }
 }
 
-/// Access to the MCI registers. The driver is generic over this trait so that
-/// host tests can use a model in place of the hardware.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// The MCI's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the MCI register block. The block must be
-    /// mapped for the caller, and no other code may access the registers in
-    /// [`Reg`].
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `Reg` is the offset of a register inside the block that
-        // the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        Reg::offset(self)
     }
 }
 
 /// The MCU watchdog.
-pub struct Wdt<M: Mmio = MmioBlock> {
+pub struct Wdt<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
     // !Send + !Sync: exclusive ownership of one physical peripheral
     _not_send_sync: PhantomData<*mut ()>,
 }
 
-impl Wdt<MmioBlock> {
+impl Wdt<MmioBlock<Reg>> {
     /// `mci_base` is the address of the MCI register block (`mci_offset` in
     /// the caliptra-mcu-sw memory map).
     ///
@@ -141,7 +110,7 @@ impl Wdt<MmioBlock> {
     }
 }
 
-impl<M: Mmio> Wdt<M> {
+impl<M: Mmio<Reg>> Wdt<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -325,7 +294,7 @@ mod tests {
         *period = (*period & 0xffff_ffff) | (u64::from(value) << 32);
     }
 
-    impl Mmio for FakeMci {
+    impl Mmio<Reg> for FakeMci {
         fn read(&self, reg: Reg) -> u32 {
             let mut timers = self.timers.borrow_mut();
             timers.tick(Pulses::default());

@@ -45,16 +45,15 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::axicdma;
 use veer_mailbox::AxiAddr;
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 mod axi_cdma_fpga;
 
-pub use axi_cdma_fpga::{
-    FpgaCdmaUser, WrapperMmio, WrapperMmioBlock, WrapperReg, FPGA_WRAPPER_ADDR,
-};
+pub use axi_cdma_fpga::{FpgaCdmaUser, WrapperReg, FPGA_WRAPPER_ADDR};
 
 /// Address of the CDMA's registers on the MCU's bus, on the FPGA and on the
 /// emulator.
@@ -116,40 +115,9 @@ impl Reg {
     }
 }
 
-/// Access to the CDMA registers. The driver is generic over this trait so
-/// that host tests can use a model in place of the hardware.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// The CDMA's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the CDMA's registers. They must be
-    /// mapped for the caller, and no other code on the MCU may access them.
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `Reg` is the offset of a register inside the block
-        // that the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        Reg::offset(self)
     }
 }
 
@@ -244,7 +212,7 @@ pub enum Error {
 }
 
 /// The AXI CDMA.
-pub struct AxiCdma<M: Mmio = MmioBlock> {
+pub struct AxiCdma<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
     /// The CDMA can read the slices passed to [`AxiCdma::copy_from`].
     reads_mcu_memory: bool,
@@ -252,7 +220,7 @@ pub struct AxiCdma<M: Mmio = MmioBlock> {
     _not_send_sync: PhantomData<*mut ()>,
 }
 
-impl AxiCdma<MmioBlock> {
+impl AxiCdma<MmioBlock<Reg>> {
     /// # Safety
     ///
     /// The CDMA's registers must be at `base` ([`AXI_CDMA_ADDR`] on the FPGA
@@ -265,7 +233,7 @@ impl AxiCdma<MmioBlock> {
     }
 }
 
-impl<M: Mmio> AxiCdma<M> {
+impl<M: Mmio<Reg>> AxiCdma<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -526,7 +494,7 @@ mod tests {
         }
     }
 
-    impl Mmio for FakeCdma {
+    impl Mmio<Reg> for FakeCdma {
         fn read(&self, reg: Reg) -> u32 {
             let mut state = self.state.borrow_mut();
             match reg {

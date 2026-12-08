@@ -61,11 +61,12 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::mci;
 use mci::bits::{MboxCmdStatus, MboxExecute, MboxHwStatus};
 use tock_registers::LocalRegisterCopy;
+pub use veer_mmio::Mmio;
+use veer_mmio::{MmioBlock, Register};
 
 /// Offset of MCU mailbox 0 from the base of the MCI block.
 pub const MBOX0_OFFSET: usize = offset_of!(mci::regs::Mci, mcu_mbox0_csr_mbox_sram);
@@ -134,21 +135,29 @@ impl Reg {
 /// Access to the registers and the SRAM of a mailbox. The driver is generic
 /// over this trait so that host tests can use a model in place of the
 /// hardware.
-pub trait Mmio {
+pub trait MboxMmio: Mmio<Reg> {
     /// Size of the SRAM in bytes: a multiple of 4 that is at most
     /// [`MAX_SRAM_SIZE`].
     fn sram_size(&self) -> usize;
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
+}
+
+/// A register of a mailbox, or a word that is inside its SRAM.
+#[derive(Clone, Copy)]
+struct Mapped(Reg);
+
+impl Register for Mapped {
+    fn offset(self) -> usize {
+        self.0.offset()
+    }
 }
 
 /// The memory-mapped registers and SRAM of a mailbox.
-pub struct MmioBlock {
-    base: usize,
+pub struct MboxMmioBlock {
+    mapped: MmioBlock<Mapped>,
     sram_size: usize,
 }
 
-impl MmioBlock {
+impl MboxMmioBlock {
     /// `sram_size` is rounded down to a multiple of 4 and limited to
     /// [`MAX_SRAM_SIZE`].
     ///
@@ -165,43 +174,44 @@ impl MmioBlock {
             sram_size
         };
         Self {
-            base,
+            // SAFETY: a `Mapped` is made only by `mapped`, so each is a
+            // register, or a word inside the SRAM, of the mailbox that the
+            // caller guarantees is mapped and used by nothing else.
+            mapped: unsafe { MmioBlock::new(base) },
             sram_size: sram_size & !3,
         }
     }
 
-    /// The address of `reg`, or `None` for an SRAM word outside the SRAM.
-    fn address(&self, reg: Reg) -> Option<usize> {
+    /// Returns `reg`, or `None` for an SRAM word outside the SRAM.
+    fn mapped(&self, reg: Reg) -> Option<Mapped> {
         if matches!(reg, Reg::Sram(_)) && reg.offset() >= self.sram_size {
             return None;
         }
-        Some(self.base.wrapping_add(reg.offset()))
+        Some(Mapped(reg))
     }
 }
 
-impl Mmio for MmioBlock {
-    fn sram_size(&self) -> usize {
-        self.sram_size
-    }
-
+impl Mmio<Reg> for MboxMmioBlock {
     /// An SRAM word outside the SRAM reads as 0, as it does in the hardware.
     fn read(&self, reg: Reg) -> u32 {
-        let Some(addr) = self.address(reg) else {
-            return 0;
-        };
-        // SAFETY: `addr` is a register, or a word inside the SRAM, of the
-        // mailbox that the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
+        match self.mapped(reg) {
+            Some(mapped) => self.mapped.read(mapped),
+            None => 0,
+        }
     }
 
     /// A write to an SRAM word outside the SRAM has no effect, as in the
     /// hardware.
     fn write(&mut self, reg: Reg, value: u32) {
-        let Some(addr) = self.address(reg) else {
-            return;
-        };
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+        if let Some(mapped) = self.mapped(reg) {
+            self.mapped.write(mapped, value);
+        }
+    }
+}
+
+impl MboxMmio for MboxMmioBlock {
+    fn sram_size(&self) -> usize {
+        self.sram_size
     }
 }
 
@@ -243,13 +253,13 @@ pub enum Error {
 }
 
 /// An MCU mailbox.
-pub struct McuMailbox<M: Mmio = MmioBlock> {
+pub struct McuMailbox<M: MboxMmio = MboxMmioBlock> {
     mmio: M,
     // !Send + !Sync: exclusive ownership of one physical peripheral
     _not_send_sync: PhantomData<*mut ()>,
 }
 
-impl McuMailbox<MmioBlock> {
+impl McuMailbox<MboxMmioBlock> {
     /// `base` is the address of the mailbox: the base of the MCI block plus
     /// [`MBOX0_OFFSET`] or [`MBOX1_OFFSET`]. `sram_size` is the size of its
     /// SRAM in bytes, which the hardware configuration of the MCI reports
@@ -264,11 +274,11 @@ impl McuMailbox<MmioBlock> {
     pub const unsafe fn new(base: usize, sram_size: usize) -> Self {
         // SAFETY: the caller guarantees that the mailbox is mapped and that
         // nothing else uses it.
-        Self::with_mmio(unsafe { MmioBlock::new(base, sram_size) })
+        Self::with_mmio(unsafe { MboxMmioBlock::new(base, sram_size) })
     }
 }
 
-impl<M: Mmio> McuMailbox<M> {
+impl<M: MboxMmio> McuMailbox<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -434,7 +444,7 @@ impl<M: Mmio> McuMailbox<M> {
 /// reads what it needs of the request before it writes over it.
 ///
 /// A `Request` that is dropped without an answer fails the command.
-pub struct Request<'a, M: Mmio = MmioBlock> {
+pub struct Request<'a, M: MboxMmio = MboxMmioBlock> {
     mbox: &'a mut McuMailbox<M>,
     command: u32,
     user: u32,
@@ -446,7 +456,7 @@ pub struct Request<'a, M: Mmio = MmioBlock> {
     answered: bool,
 }
 
-impl<M: Mmio> Request<'_, M> {
+impl<M: MboxMmio> Request<'_, M> {
     /// The command.
     pub fn command(&self) -> u32 {
         self.command
@@ -547,7 +557,7 @@ impl<M: Mmio> Request<'_, M> {
     }
 }
 
-impl<M: Mmio> Drop for Request<'_, M> {
+impl<M: MboxMmio> Drop for Request<'_, M> {
     fn drop(&mut self) {
         if !self.answered {
             let _ = self.answer(Status::Failure, 0);
@@ -560,11 +570,11 @@ impl<M: Mmio> Drop for Request<'_, M> {
 /// The SRAM keeps its contents until the mailbox is released. Dropping a
 /// `LockedMailbox` does not release it.
 #[must_use = "a dropped `LockedMailbox` keeps the lock"]
-pub struct LockedMailbox<M: Mmio = MmioBlock> {
+pub struct LockedMailbox<M: MboxMmio = MboxMmioBlock> {
     mbox: McuMailbox<M>,
 }
 
-impl<M: Mmio> LockedMailbox<M> {
+impl<M: MboxMmio> LockedMailbox<M> {
     /// Size of the SRAM in bytes.
     pub fn sram_size(&self) -> usize {
         self.mbox.sram_size()
@@ -768,11 +778,13 @@ mod tests {
         }
     }
 
-    impl Mmio for FakeMbox {
+    impl MboxMmio for FakeMbox {
         fn sram_size(&self) -> usize {
             SRAM_SIZE
         }
+    }
 
+    impl Mmio<Reg> for FakeMbox {
         fn read(&self, reg: Reg) -> u32 {
             let mut state = self.0.borrow_mut();
             match state.release_after_reads {
@@ -809,11 +821,13 @@ mod tests {
     }
 
     /// A second driver over the same mailbox, as after a reset of the MCU.
-    impl Mmio for &FakeMbox {
+    impl MboxMmio for &FakeMbox {
         fn sram_size(&self) -> usize {
             SRAM_SIZE
         }
+    }
 
+    impl Mmio<Reg> for &FakeMbox {
         fn read(&self, reg: Reg) -> u32 {
             Mmio::read(*self, reg)
         }
@@ -914,18 +928,20 @@ mod tests {
 
     #[test]
     fn the_memory_mapped_block_keeps_sram_access_inside_the_sram() {
-        // SAFETY: the test only asks for addresses.
-        let block = unsafe { MmioBlock::new(0x1000_0000, 18) };
+        let offset = |block: &MboxMmioBlock, reg| block.mapped(reg).map(Register::offset);
+
+        // SAFETY: the test only asks for offsets.
+        let block = unsafe { MboxMmioBlock::new(0x1000_0000, 18) };
         assert_eq!(block.sram_size(), 16);
-        assert_eq!(block.address(Reg::Sram(3)), Some(0x1000_000c));
-        assert_eq!(block.address(Reg::Sram(4)), None);
-        assert_eq!(block.address(Reg::Sram(usize::MAX)), None);
-        assert_eq!(block.address(Reg::Lock), Some(0x1020_0000));
+        assert_eq!(offset(&block, Reg::Sram(3)), Some(0xc));
+        assert_eq!(offset(&block, Reg::Sram(4)), None);
+        assert_eq!(offset(&block, Reg::Sram(usize::MAX)), None);
+        assert_eq!(offset(&block, Reg::Lock), Some(0x20_0000));
 
         // SAFETY: as above.
-        let block = unsafe { MmioBlock::new(0x1000_0000, usize::MAX) };
+        let block = unsafe { MboxMmioBlock::new(0x1000_0000, usize::MAX) };
         assert_eq!(block.sram_size(), MAX_SRAM_SIZE);
-        assert_eq!(block.address(Reg::Sram(MAX_SRAM_SIZE / 4)), None);
+        assert_eq!(offset(&block, Reg::Sram(MAX_SRAM_SIZE / 4)), None);
     }
 
     #[test]
