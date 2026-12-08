@@ -11,7 +11,8 @@ use caliptra_mcu_config::{McuMemoryMap, McuStraps};
 use caliptra_mcu_config_emulator::{EMULATOR_MCU_STRAPS, EMULATOR_MEMORY_MAP};
 use caliptra_mcu_config_fpga::{FPGA_MCU_STRAPS, FPGA_MEMORY_MAP};
 use caliptra_ss_registers::primary_flash_ctrl::PRIMARY_FLASH_CTRL_ADDR;
-use veer_flash::FPGA_PRIMARY_FLASH_CTRL_ADDR;
+use caliptra_ss_registers::secondary_flash_ctrl::SECONDARY_FLASH_CTRL_ADDR;
+use veer_flash::{FPGA_PRIMARY_FLASH_CTRL_ADDR, FPGA_SECONDARY_FLASH_CTRL_ADDR};
 use veer_mcu_mbox::{CSR_OFFSET, MAX_SRAM_SIZE, MBOX0_OFFSET, MBOX1_OFFSET};
 
 /// Sizes in bytes of the SRAMs of MCU mailbox 0 and 1 of the emulator
@@ -54,28 +55,32 @@ fn main() {
     // The memory maps do not include the flash controllers, so their
     // addresses come from the register definitions and the flash driver. The
     // maps do not include the sizes of the MCU mailboxes either.
-    let (map, straps, primary_flash_ctrl, mcu_mbox_sram_sizes): (
+    let (map, straps, primary_flash_ctrl, secondary_flash_ctrl, mcu_mbox_sram_sizes): (
         &McuMemoryMap,
         &McuStraps,
         u32,
+        Option<u32>,
         [u32; 2],
     ) = match platform.as_str() {
         "emulator" => (
             &EMULATOR_MEMORY_MAP,
             &EMULATOR_MCU_STRAPS,
             PRIMARY_FLASH_CTRL_ADDR,
+            Some(SECONDARY_FLASH_CTRL_ADDR),
             EMULATOR_MCU_MBOX_SRAM_SIZES,
         ),
         "fpga" => (
             &FPGA_MEMORY_MAP,
             &FPGA_MCU_STRAPS,
             FPGA_PRIMARY_FLASH_CTRL_ADDR as u32,
+            Some(FPGA_SECONDARY_FLASH_CTRL_ADDR as u32),
             FPGA_MCU_MBOX_SRAM_SIZES,
         ),
         "ast1080" => (
             &AST1080_MEMORY_MAP,
             &AST1080_MCU_STRAPS,
             AST1080_FMC_CTRL_ADDR,
+            None,
             AST1080_MCU_MBOX_SRAM_SIZES,
         ),
         other => panic!("unknown platform {other:?}; expected emulator, fpga or ast1080"),
@@ -101,6 +106,8 @@ fn main() {
     //                         The same for MCU mailbox 1.
     //   @SOC_IFC_BASE@        Caliptra SoC interface registers.
     //   @PRIMARY_FLASH_CTRL@  Registers of the primary flash controller.
+    //   @SECONDARY_FLASH_CTRL@ Registers of the secondary flash controller.
+    //                         Not defined for ast1080, which has none.
     //   @I3C_BASE@            Register block of the active Caliptra-SS I3C core.
     //   @I3C_IRQ@             PIC interrupt number of that core.
     //   @HANDOFF_BASE@        Handoff table that the MCU ROM leaves in DCCM.
@@ -141,6 +148,9 @@ fn main() {
         std::fs::read_to_string(template).unwrap_or_else(|e| panic!("reading {template}: {e}"));
     for (placeholder, value) in substitutions {
         rendered = rendered.replace(placeholder, &format!("{value:#x}"));
+    }
+    if let Some(addr) = secondary_flash_ctrl {
+        rendered = rendered.replace("@SECONDARY_FLASH_CTRL@", &format!("{addr:#x}"));
     }
 
     std::fs::write(output, rendered).unwrap_or_else(|e| panic!("writing {output}: {e}"));
