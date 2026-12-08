@@ -86,8 +86,8 @@ pub enum Error<E> {
 /// Each operation blocks until the [`Flash`] returns. The layer adds no other
 /// wait.
 pub struct PartitionFlash<F> {
-    primary: F,
-    secondary: F,
+    pub(crate) primary: F,
+    pub(crate) secondary: F,
 }
 
 impl<F: Flash> PartitionFlash<F> {
@@ -160,7 +160,7 @@ impl<F: Flash> PartitionFlash<F> {
             .map_err(Error::Flash)
     }
 
-    fn device(&mut self, device: Device) -> &mut F {
+    pub(crate) fn device(&mut self, device: Device) -> &mut F {
         match device {
             Device::Primary => &mut self.primary,
             Device::Secondary => &mut self.secondary,
@@ -182,68 +182,8 @@ fn locate<E>(partition: Partition, offset: usize, len: usize) -> Result<FlashAdd
 
 #[cfg(test)]
 mod tests {
-    use core::num::NonZero;
-
     use super::*;
-
-    const DEVICE_SIZE: usize = 4 * 1024 * 1024;
-    const ERASE_SIZE: usize = 4096;
-
-    /// A flash that keeps its contents in memory and counts accesses.
-    struct FakeFlash {
-        data: Vec<u8>,
-        accesses: usize,
-        fail: bool,
-    }
-
-    impl FakeFlash {
-        fn new() -> Self {
-            Self {
-                data: vec![0xff; DEVICE_SIZE],
-                accesses: 0,
-                fail: false,
-            }
-        }
-
-        fn access(&mut self, addr: FlashAddress, len: usize) -> Result<usize, ()> {
-            self.accesses += 1;
-            let start = addr.offset() as usize;
-            if self.fail || start + len > self.data.len() {
-                return Err(());
-            }
-            Ok(start)
-        }
-    }
-
-    impl Flash for FakeFlash {
-        type Error = ();
-
-        fn geometry(&mut self) -> Result<(NonZero<usize>, PowerOf2Usize, u32), ()> {
-            Ok((
-                NonZero::new(DEVICE_SIZE).unwrap(),
-                PowerOf2Usize::new(ERASE_SIZE).unwrap(),
-                ERASE_SIZE as u32,
-            ))
-        }
-
-        fn read(&mut self, addr: FlashAddress, buf: &mut [u8]) -> Result<(), ()> {
-            let start = self.access(addr, buf.len())?;
-            buf.copy_from_slice(&self.data[start..start + buf.len()]);
-            Ok(())
-        }
-
-        fn erase(&mut self, addr: FlashAddress, size: PowerOf2Usize) -> Result<(), ()> {
-            let start = self.access(addr, size.get())?;
-            self.data[start..start + size.get()].fill(0xff);
-            Ok(())
-        }
-
-        fn program(&mut self, addr: FlashAddress, data: &[u8]) -> Result<(), ()> {
-            let start = self.access(addr, data.len())?;
-            self.data[start..start + data.len()].copy_from_slice(data);
-            Ok(())
-        }
-    }
+    use crate::fake_flash::{FakeFlash, ERASE_SIZE};
 
     fn flash() -> PartitionFlash<FakeFlash> {
         PartitionFlash::new(FakeFlash::new(), FakeFlash::new())
