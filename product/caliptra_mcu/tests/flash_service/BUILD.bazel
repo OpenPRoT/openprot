@@ -10,8 +10,10 @@ load("//product:app_no_panics_test.bzl", "app_no_panics_test")
 load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
-# A flash server that serves the primary flash with the VeeR flash driver, and
-# a client that tests it over IPC.
+# A flash server that serves the primary and secondary flash with the VeeR
+# flash driver, and a client that tests it over IPC. On the emulator, the client
+# also runs the partition layer and boot configuration of
+# //product/caliptra_mcu/flash_layout.
 veer_system_image(
     name = "flash_service",
     apps = [
@@ -48,8 +50,16 @@ rust_app(
 
 rust_app(
     name = "flash_client",
-    srcs = ["client_main.rs"],
+    srcs = [
+        "client_main.rs",
+        "partitions.rs",
+    ],
     codegen_crate_name = "app_flash_client",
+    crate_features = select({
+        "//product/caliptra_mcu:emulator": ["partitions"],
+        "//conditions:default": [],
+    }),
+    crate_root = "client_main.rs",
     edition = "2024",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -61,7 +71,11 @@ rust_app(
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
-    ],
+    ] + select({
+        # The partition layout is defined only for the emulator.
+        "//product/caliptra_mcu:emulator": ["//product/caliptra_mcu/flash_layout"],
+        "//conditions:default": [],
+    }),
 )
 
 target_linker_script(
