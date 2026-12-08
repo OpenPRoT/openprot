@@ -92,6 +92,7 @@ rust_app(
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
         "//services/mctp/control:mctp_control",
+        "//target/ast10x0/tests/mctp/control_cases",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
