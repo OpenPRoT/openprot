@@ -60,11 +60,12 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::{fuses, otp_ctrl};
 use otp_ctrl::bits::{DirectAccessCmd, ErrCodeRegT, OtpStatus};
 use tock_registers::LocalRegisterCopy;
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 /// Status reads that one DAI command may take.
 const IDLE_POLLS: u32 = 1_000_000;
@@ -115,41 +116,9 @@ impl Reg {
     }
 }
 
-/// Access to the `otp_ctrl` registers. The driver is generic over this trait
-/// so that host tests can use a model in place of the hardware.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// The controller's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the `otp_ctrl` register block. The block
-    /// must be mapped for the caller, and no other code may access the
-    /// registers in [`Reg`].
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `Reg` is the offset of a register inside the block that
-        // the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        Reg::offset(self)
     }
 }
 
@@ -283,13 +252,13 @@ fn granule(offset: usize) -> Option<Granule> {
 }
 
 /// The OTP fuse controller.
-pub struct Otp<M: Mmio = MmioBlock> {
+pub struct Otp<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
     // !Send + !Sync: exclusive ownership of one physical peripheral
     _not_send_sync: PhantomData<*mut ()>,
 }
 
-impl Otp<MmioBlock> {
+impl Otp<MmioBlock<Reg>> {
     /// `base` is the address of the controller's registers (`otp_offset` in
     /// the caliptra-mcu-sw memory map).
     ///
@@ -304,7 +273,7 @@ impl Otp<MmioBlock> {
     }
 }
 
-impl<M: Mmio> Otp<M> {
+impl<M: Mmio<Reg>> Otp<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -682,7 +651,7 @@ mod tests {
         }
     }
 
-    impl Mmio for FakeOtp {
+    impl Mmio<Reg> for FakeOtp {
         fn read(&self, reg: Reg) -> u32 {
             match reg {
                 Reg::Status => {

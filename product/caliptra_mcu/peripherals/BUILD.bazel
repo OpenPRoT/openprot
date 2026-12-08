@@ -14,6 +14,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mailbox",
+        ":mmio",
         "//product/caliptra_mcu/registers",
     ],
 )
@@ -90,6 +91,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//hal/blocking/flash:driver",
         "//product/caliptra_mcu/registers",
         "//util/error",
@@ -153,6 +155,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//product/caliptra_mcu/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
@@ -178,6 +181,20 @@ rust_library(
 )
 
 rust_library(
+    name = "mmio",
+    srcs = ["mmio.rs"],
+    crate_name = "veer_mmio",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+# Host test of the block over memory.
+rust_test(
+    name = "mmio_test",
+    crate = ":mmio",
+)
+
+rust_library(
     name = "mldsa",
     srcs = ["mldsa.rs"],
     crate_name = "veer_mldsa",
@@ -198,6 +215,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//product/caliptra_mcu/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
@@ -216,6 +234,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//product/caliptra_mcu/registers",
         "//third_party/caliptra:crate_tock-registers",
         "@rust_crates//:bitflags",
@@ -235,6 +254,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//product/caliptra_mcu/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
@@ -320,6 +340,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        ":mmio",
         "//product/caliptra_mcu/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],

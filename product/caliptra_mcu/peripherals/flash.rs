@@ -24,13 +24,14 @@
 
 use core::num::NonZero;
 use core::ops::Range;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::primary_flash_ctrl::bits::FlControl;
 use hal_flash_driver::{FlashAddress, FlashDriver};
 use pw_status::Error;
 use util_error::{self as error, ErrorCode, ErrorModule};
 use util_types::{Blocking, PowerOf2Usize};
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 mod flash_emulator;
 mod flash_fpga;
@@ -89,41 +90,9 @@ impl Op {
     }
 }
 
-/// Access to the registers that both controllers have.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// A controller's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of a flash controller's registers, which are
-    /// 0x20 bytes at a multiple of 4. They must be mapped for the caller, and
-    /// no other code on the MCU may access them.
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg as usize);
-        // SAFETY: every `Reg` is the offset of a register inside the registers
-        // that the caller of `new` guaranteed are mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg as usize);
-        // SAFETY: every `Reg` is the offset of a register inside the registers
-        // that the caller of `new` guaranteed are mapped.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        self as usize
     }
 }
 

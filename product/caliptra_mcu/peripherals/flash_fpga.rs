@@ -12,14 +12,13 @@
 //! an erase clears one page.
 
 use core::num::NonZero;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::primary_flash_ctrl::bits::OpStatus;
 use util_error::{self as error, ErrorCode};
 
 use crate::{
-    page_range, Mmio, MmioBlock, Op, PageController, Reg, FLASH_VEER_OP_FAILED, FLASH_VEER_TIMEOUT,
-    PAGE_SIZE, POLL_LIMIT,
+    page_range, Mmio, MmioBlock, Op, PageController, Reg, Register, FLASH_VEER_OP_FAILED,
+    FLASH_VEER_TIMEOUT, PAGE_SIZE, POLL_LIMIT,
 };
 
 /// Address of the primary flash controller's registers on the MCU's bus. The
@@ -53,9 +52,15 @@ impl BufWord {
     }
 }
 
+impl Register for BufWord {
+    fn offset(self) -> usize {
+        FLASH_BUF_OFFSET.wrapping_add(self.0)
+    }
+}
+
 /// Access to the registers of an FPGA controller, which include the page
 /// buffer.
-pub trait FpgaMmio: Mmio {
+pub trait FpgaMmio: Mmio<Reg> {
     /// Reads `word` of the page buffer.
     fn read_buf(&self, word: BufWord) -> u32;
     /// Writes `value` to `word` of the page buffer.
@@ -64,7 +69,8 @@ pub trait FpgaMmio: Mmio {
 
 /// An FPGA controller's memory-mapped registers.
 pub struct FpgaMmioBlock {
-    regs: MmioBlock,
+    regs: MmioBlock<Reg>,
+    buf: MmioBlock<BufWord>,
 }
 
 impl FpgaMmioBlock {
@@ -75,24 +81,21 @@ impl FpgaMmioBlock {
     /// They must be mapped for the caller, and no other code on the MCU may
     /// access them.
     pub const unsafe fn new(base: usize) -> Self {
-        // SAFETY: the caller upholds the contract of `MmioBlock::new`, because
-        // `MmioBlock` accesses only the first 0x20 bytes of the registers at
-        // `base`.
-        Self {
-            regs: unsafe { MmioBlock::new(base) },
+        // SAFETY: the caller upholds the contract of `MmioBlock::new` for
+        // both blocks. Every `Reg` is a register in the first 0x20 bytes at
+        // `base`, and every `BufWord` is a word of the page buffer, which is
+        // the 0x100 bytes at `base + FLASH_BUF_OFFSET`. Only the returned
+        // value uses the two blocks.
+        unsafe {
+            Self {
+                regs: MmioBlock::new(base),
+                buf: MmioBlock::new(base),
+            }
         }
-    }
-
-    /// Returns the address of `word` of the page buffer.
-    fn buf_addr(&self, word: BufWord) -> usize {
-        self.regs
-            .base
-            .wrapping_add(FLASH_BUF_OFFSET)
-            .wrapping_add(word.0)
     }
 }
 
-impl Mmio for FpgaMmioBlock {
+impl Mmio<Reg> for FpgaMmioBlock {
     fn read(&self, reg: Reg) -> u32 {
         self.regs.read(reg)
     }
@@ -104,15 +107,11 @@ impl Mmio for FpgaMmioBlock {
 
 impl FpgaMmio for FpgaMmioBlock {
     fn read_buf(&self, word: BufWord) -> u32 {
-        // SAFETY: every `BufWord` is a word of the page buffer, which is inside
-        // the registers that the caller of `new` guaranteed are mapped.
-        unsafe { with_exposed_provenance::<u32>(self.buf_addr(word)).read_volatile() }
+        self.buf.read(word)
     }
 
     fn write_buf(&mut self, word: BufWord, value: u32) {
-        // SAFETY: every `BufWord` is a word of the page buffer, which is inside
-        // the registers that the caller of `new` guaranteed are mapped.
-        unsafe { with_exposed_provenance_mut::<u32>(self.buf_addr(word)).write_volatile(value) }
+        self.buf.write(word, value);
     }
 }
 

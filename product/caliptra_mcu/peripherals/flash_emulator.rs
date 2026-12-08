@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// One of the emulator's flash controllers.
-pub struct EmulatorFlashCtrl<M: Mmio> {
+pub struct EmulatorFlashCtrl<M: Mmio<Reg>> {
     mmio: M,
     /// The page buffer. The controller reads and writes it without the
     /// compiler's knowledge, so the driver only accesses it with volatile
@@ -24,7 +24,7 @@ pub struct EmulatorFlashCtrl<M: Mmio> {
     page: [u8; PAGE_SIZE],
 }
 
-impl EmulatorFlashCtrl<MmioBlock> {
+impl EmulatorFlashCtrl<MmioBlock<Reg>> {
     /// # Safety
     ///
     /// The primary flash controller's registers must be mapped for the caller,
@@ -46,7 +46,7 @@ impl EmulatorFlashCtrl<MmioBlock> {
     }
 }
 
-impl<M: Mmio> EmulatorFlashCtrl<M> {
+impl<M: Mmio<Reg>> EmulatorFlashCtrl<M> {
     /// The controller copies pages to and from the page buffer in the returned
     /// value, and fails an operation if the buffer is not in MCU RAM. The
     /// driver gives the controller the buffer's address at the start of each
@@ -106,7 +106,7 @@ impl<M: Mmio> EmulatorFlashCtrl<M> {
     }
 }
 
-impl<M: Mmio> PageController for EmulatorFlashCtrl<M> {
+impl<M: Mmio<Reg>> PageController for EmulatorFlashCtrl<M> {
     // `DummyFlashCtrl::MAX_PAGES * PAGE_SIZE` in caliptra-mcu-sw.
     const SIZE: NonZero<usize> = NonZero::new(64 * 1024 * 1024).unwrap();
     // `DummyFlashCtrl::ERASE_SECTOR_SIZE` in caliptra-mcu-sw.
@@ -155,7 +155,7 @@ mod tests {
     /// Registers that read as zero and ignore writes.
     struct NoMmio;
 
-    impl Mmio for NoMmio {
+    impl Mmio<Reg> for NoMmio {
         fn read(&self, _reg: Reg) -> u32 {
             0
         }

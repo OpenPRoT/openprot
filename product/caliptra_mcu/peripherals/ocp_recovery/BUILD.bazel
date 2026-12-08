@@ -13,6 +13,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//hal/blocking/ocp_recovery",
+        "//product/caliptra_mcu/peripherals:mmio",
         "//product/caliptra_mcu/registers",
         "//util/error",
         "@pigweed//pw_status/rust:pw_status",

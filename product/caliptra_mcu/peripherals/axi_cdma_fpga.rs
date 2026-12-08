@@ -12,7 +12,7 @@
 //! The register definitions are in caliptra-infra,
 //! `hw/2.1/subsystem/fpga/src/caliptra_fpga_realtime_regs.rdl`.
 
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
+use crate::{Mmio, MmioBlock, Register};
 
 /// Address of the FPGA wrapper's `interface_regs` on the MCU's bus.
 pub const FPGA_WRAPPER_ADDR: usize = 0xA401_0000;
@@ -42,49 +42,18 @@ impl WrapperReg {
     }
 }
 
-/// Access to the FPGA wrapper registers.
-pub trait WrapperMmio {
-    fn read(&self, reg: WrapperReg) -> u32;
-    fn write(&mut self, reg: WrapperReg, value: u32);
-}
-
-/// The FPGA wrapper's memory-mapped registers.
-pub struct WrapperMmioBlock {
-    base: usize,
-}
-
-impl WrapperMmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the FPGA wrapper's `interface_regs`.
-    /// They must be mapped for the caller, and no other code on the MCU may
-    /// access the registers in [`WrapperReg`].
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl WrapperMmio for WrapperMmioBlock {
-    fn read(&self, reg: WrapperReg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `WrapperReg` is the offset of a register inside the
-        // block that the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: WrapperReg, value: u32) {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: as for `read`.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for WrapperReg {
+    fn offset(self) -> usize {
+        WrapperReg::offset(self)
     }
 }
 
 /// The AxUSER value of the CDMA's transfers.
-pub struct FpgaCdmaUser<M: WrapperMmio = WrapperMmioBlock> {
+pub struct FpgaCdmaUser<M: Mmio<WrapperReg> = MmioBlock<WrapperReg>> {
     mmio: M,
 }
 
-impl FpgaCdmaUser<WrapperMmioBlock> {
+impl FpgaCdmaUser<MmioBlock<WrapperReg>> {
     /// # Safety
     ///
     /// The code must run on the Caliptra MCU FPGA with the wrapper's
@@ -92,12 +61,12 @@ impl FpgaCdmaUser<WrapperMmioBlock> {
     /// may access the registers in [`WrapperReg`].
     pub const unsafe fn new() -> Self {
         // SAFETY: the address is the wrapper's. The caller guarantees the
-        // rest of `WrapperMmioBlock::new`'s contract.
-        Self::with_mmio(unsafe { WrapperMmioBlock::new(FPGA_WRAPPER_ADDR) })
+        // rest of `MmioBlock::new`'s contract.
+        Self::with_mmio(unsafe { MmioBlock::new(FPGA_WRAPPER_ADDR) })
     }
 }
 
-impl<M: WrapperMmio> FpgaCdmaUser<M> {
+impl<M: Mmio<WrapperReg>> FpgaCdmaUser<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self { mmio }
@@ -139,7 +108,7 @@ mod tests {
         cdma_axi_user: u32,
     }
 
-    impl WrapperMmio for FakeWrapper {
+    impl Mmio<WrapperReg> for FakeWrapper {
         fn read(&self, reg: WrapperReg) -> u32 {
             match reg {
                 WrapperReg::LsuUser => self.lsu_user,

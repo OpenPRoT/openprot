@@ -306,7 +306,7 @@ struct McuBus<'a> {
     board: &'a Board,
 }
 
-impl Mmio for McuBus<'_> {
+impl Mmio<Reg> for McuBus<'_> {
     fn read(&self, reg: Reg) -> u32 {
         self.board.tick();
         self.regs.read(reg)

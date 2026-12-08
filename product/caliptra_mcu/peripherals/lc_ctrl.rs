@@ -14,11 +14,12 @@
 
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::with_exposed_provenance;
 
 use caliptra_ss_registers::lc_ctrl;
 use lc_ctrl::bits::Status as StatusReg;
 use tock_registers::LocalRegisterCopy;
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 /// Bits of one copy of a state in `LC_STATE` and `TRANSITION_TARGET`.
 const STATE_BITS: u32 = 5;
@@ -56,33 +57,9 @@ impl Reg {
     }
 }
 
-/// Access to the `lc_ctrl` registers. The driver is generic over this trait
-/// so that host tests can use a model in place of the hardware.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-}
-
-/// The controller's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the `lc_ctrl` register block. The block
-    /// must be mapped for the caller.
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg.offset());
-        // SAFETY: every `Reg` is the offset of a register inside the block that
-        // the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        Reg::offset(self)
     }
 }
 
@@ -255,13 +232,13 @@ impl Status {
 }
 
 /// The lifecycle controller.
-pub struct LcCtrl<M: Mmio = MmioBlock> {
+pub struct LcCtrl<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
     // !Send + !Sync: exclusive ownership of one physical peripheral
     _not_send_sync: PhantomData<*mut ()>,
 }
 
-impl LcCtrl<MmioBlock> {
+impl LcCtrl<MmioBlock<Reg>> {
     /// `base` is the address of the controller's registers (`lc_offset` in
     /// the caliptra-mcu-sw memory map).
     ///
@@ -270,12 +247,15 @@ impl LcCtrl<MmioBlock> {
     /// The `lc_ctrl` register block must be at `base` and stay mapped for
     /// the caller.
     pub const unsafe fn new(base: usize) -> Self {
-        // SAFETY: the caller guarantees that the block is mapped.
+        // SAFETY: the caller guarantees that the block is mapped. The driver
+        // only reads the registers in `Reg`, and a read of one of them has no
+        // effect on the controller, so other code can use the controller at
+        // the same time.
         Self::with_mmio(unsafe { MmioBlock::new(base) })
     }
 }
 
-impl<M: Mmio> LcCtrl<M> {
+impl<M: Mmio<Reg>> LcCtrl<M> {
     /// Constructs the driver over `mmio`.
     pub const fn with_mmio(mmio: M) -> Self {
         Self {
@@ -373,7 +353,7 @@ mod tests {
         }
     }
 
-    impl Mmio for FakeLc {
+    impl Mmio<Reg> for FakeLc {
         fn read(&self, reg: Reg) -> u32 {
             let m = self.0.borrow();
             match reg {
@@ -387,6 +367,10 @@ mod tests {
                 Reg::LcTransitionCnt if m.initialized => m.count,
                 Reg::LcTransitionCnt => 31,
             }
+        }
+
+        fn write(&mut self, reg: Reg, _value: u32) {
+            panic!("the driver wrote {reg:?}");
         }
     }
 

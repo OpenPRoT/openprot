@@ -25,7 +25,6 @@
 
 use core::mem::offset_of;
 use core::num::NonZero;
-use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
 use caliptra_ss_registers::i3c::bits::{
     DeviceStatus0, IndirectFifoCtrl0, IndirectFifoStatus0, RecIntfCfg, RecoveryCtrl,
@@ -35,6 +34,8 @@ use caliptra_ss_registers::i3c::regs::I3c;
 use hal_ocp_recovery::{DeviceStatus, ImageIndex, RecoveryDriver, RecoveryReason, RecoveryStatus};
 use pw_status::Error;
 use util_error::{ErrorCode, ErrorModule};
+use veer_mmio::Register;
+pub use veer_mmio::{Mmio, MmioBlock};
 
 /// Error module for the i3c-core recovery driver.
 pub const OCP_RECOVERY_VEER: ErrorModule = ErrorModule::new(0x4f52); // ascii `OR`.
@@ -66,50 +67,18 @@ pub enum Reg {
     RecIntfCfg = offset_of!(I3c, soc_mgmt_if_rec_intf_cfg),
 }
 
-/// Access to the i3c-core registers.
-pub trait Mmio {
-    fn read(&self, reg: Reg) -> u32;
-    fn write(&mut self, reg: Reg, value: u32);
-}
-
-/// The i3c-core's memory-mapped registers.
-pub struct MmioBlock {
-    base: usize,
-}
-
-impl MmioBlock {
-    /// # Safety
-    ///
-    /// `base` must be the address of the i3c-core registers. They must be
-    /// mapped for the caller, and no other code on the MCU may access the
-    /// recovery registers.
-    pub const unsafe fn new(base: usize) -> Self {
-        Self { base }
-    }
-}
-
-impl Mmio for MmioBlock {
-    fn read(&self, reg: Reg) -> u32 {
-        let addr = self.base.wrapping_add(reg as usize);
-        // SAFETY: every `Reg` is the offset of a register inside the block
-        // that the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance::<u32>(addr).read_volatile() }
-    }
-
-    fn write(&mut self, reg: Reg, value: u32) {
-        let addr = self.base.wrapping_add(reg as usize);
-        // SAFETY: every `Reg` is the offset of a register inside the block
-        // that the caller of `new` guaranteed is mapped.
-        unsafe { with_exposed_provenance_mut::<u32>(addr).write_volatile(value) }
+impl Register for Reg {
+    fn offset(self) -> usize {
+        self as usize
     }
 }
 
 /// OCP recovery driver for the i3c-core.
-pub struct I3cRecovery<M: Mmio> {
+pub struct I3cRecovery<M: Mmio<Reg>> {
     mmio: M,
 }
 
-impl<M: Mmio> I3cRecovery<M> {
+impl<M: Mmio<Reg>> I3cRecovery<M> {
     pub const fn new(mmio: M) -> Self {
         Self { mmio }
     }
@@ -128,7 +97,7 @@ impl<M: Mmio> I3cRecovery<M> {
     }
 }
 
-impl<M: Mmio> RecoveryDriver for I3cRecovery<M> {
+impl<M: Mmio<Reg>> RecoveryDriver for I3cRecovery<M> {
     type Error = ErrorCode;
 
     fn set_device_status(
@@ -238,7 +207,7 @@ mod test {
         fifo_resets: usize,
     }
 
-    impl Mmio for FakeMmio {
+    impl Mmio<Reg> for FakeMmio {
         fn read(&self, reg: Reg) -> u32 {
             match reg {
                 Reg::DeviceStatus0 => self.device_status_0,
