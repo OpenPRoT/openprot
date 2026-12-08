@@ -13,6 +13,7 @@ rust_library(
     srcs = [
         "lib.rs",
         "partition.rs",
+        "table.rs",
     ],
     crate_name = "veer_flash_layout",
     edition = "2024",
@@ -27,14 +28,17 @@ rust_library(
         "@rust_caliptra_crates//:caliptra-mcu-config",
         "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
         "@rust_caliptra_crates//:caliptra-mcu-flash-image",
+        "@rust_caliptra_crates//:zerocopy",
     ],
 )
 
 rust_test(
     name = "flash_layout_host_test",
     srcs = [
+        "fake_flash.rs",
         "lib.rs",
         "partition.rs",
+        "table.rs",
     ],
     crate_name = "veer_flash_layout",
     crate_root = "lib.rs",
@@ -50,5 +54,6 @@ rust_test(
         "@rust_caliptra_crates_host//:caliptra-mcu-config",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
         "@rust_caliptra_crates_host//:caliptra-mcu-flash-image",
+        "@rust_caliptra_crates_host//:zerocopy",
     ],
 )
