@@ -7,8 +7,9 @@ the boundary is a violation.
 
 The rules here are target-neutral. A target adds its own rules, such as where
 its boundary is, which register crate it uses, its exceptions, and how its
-checks run, in `target/<name>/MMIO.md`. Read that file too when it exists. Where
-the two differ, the target file is more specific and wins.
+checks run, in `target/<name>/MMIO.md`, or `product/caliptra_mcu/MMIO.md` for
+Caliptra MCU. Read that file too when it exists. Where the two differ, the
+target file is more specific and wins.
 
 ## Rules
 
