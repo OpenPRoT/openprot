@@ -12,6 +12,8 @@
 //! returns a [`FifoPushError`]. [`RecoverySequence`] runs the Recovery Agent
 //! sequence around the push (the capability check, the status waits, the
 //! `RECOVERY_CTRL` writes and the activation) and reports the end state.
+//! With an [`ImageSource`], the sequence pushes the image of each image index
+//! the device requests, up to a [`MaxImages`] limit.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -19,6 +21,7 @@
 
 mod error;
 mod fifo_image_push;
+mod image_source;
 mod recovery_sequence;
 mod register_access;
 mod register_reads;
@@ -30,8 +33,9 @@ pub use fifo_image_push::{
     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
     ImageSizeError,
 };
+pub use image_source::{ImageLookup, ImageSource};
 pub use recovery_sequence::{
-    ActivationCount, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
+    ActivationCount, MaxImages, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
     SequenceWait,
 };
 pub use register_access::RegisterAccess;
