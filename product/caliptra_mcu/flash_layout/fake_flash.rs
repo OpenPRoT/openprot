@@ -20,6 +20,10 @@ pub(crate) struct FakeFlash {
     pub(crate) data: Vec<u8>,
     pub(crate) accesses: usize,
     pub(crate) fail: bool,
+    /// Makes `erase` and `program` fail, and leaves `read` working.
+    pub(crate) fail_writes: bool,
+    /// Makes `program` fail after `erase` succeeded.
+    pub(crate) fail_program: bool,
 }
 
 impl FakeFlash {
@@ -28,6 +32,8 @@ impl FakeFlash {
             data: vec![0xff; DEVICE_SIZE],
             accesses: 0,
             fail: false,
+            fail_writes: false,
+            fail_program: false,
         }
     }
 
@@ -59,12 +65,20 @@ impl Flash for FakeFlash {
     }
 
     fn erase(&mut self, addr: FlashAddress, size: PowerOf2Usize) -> Result<(), ()> {
+        if self.fail_writes {
+            self.accesses += 1;
+            return Err(());
+        }
         let start = self.access(addr, size.get())?;
         self.data[start..start + size.get()].fill(0xff);
         Ok(())
     }
 
     fn program(&mut self, addr: FlashAddress, data: &[u8]) -> Result<(), ()> {
+        if self.fail_writes || self.fail_program {
+            self.accesses += 1;
+            return Err(());
+        }
         let start = self.access(addr, data.len())?;
         for (stored, new) in self.data[start..start + data.len()].iter_mut().zip(data) {
             *stored &= new;
