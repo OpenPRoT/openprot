@@ -7,7 +7,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # VeeR platform sets the constraint: other RISC-V cores, ARM and the host keep
 # the transport's table engine, and this crate is empty for them.
 _ZBC_FLAGS = select({
-    "//target/veer:zbc_enabled": ["-Ctarget-feature=+zbc"],
+    "//product/caliptra_mcu:zbc_enabled": ["-Ctarget-feature=+zbc"],
     "//conditions:default": [],
 })
 

@@ -3,7 +3,7 @@
 This section covers the Caliptra MCU product class (see
 [Terminology](../../architecture.md#terminology)): the products whose firmware
 runs on the VeeR EL2 MCU of a Caliptra Subsystem. The code is under
-[`target/veer/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer).
+[`product/caliptra_mcu/`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu).
 
 ## Products
 
@@ -14,7 +14,7 @@ runs on the VeeR EL2 MCU of a Caliptra Subsystem. The code is under
 
 A test that boots an MCU image is defined once and has a target for each
 product. [Usage](../../usage.md) says how to run tests, and
-[`target/veer/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/target/veer/tooling/fpga/README.md)
+[`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md)
 says how the tests reach the FPGA board.
 
 ## Boot
@@ -22,7 +22,7 @@ says how the tests reach the FPGA board.
 OpenPRoT has no ROM for the MCU. The MCU boots a ROM built from
 caliptra-mcu-sw, which starts the OpenPRoT runtime image from MCU SRAM. The
 runtime image is
-[`target/veer/runtime/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer/runtime),
+[`product/caliptra_mcu/runtime/`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/runtime),
 a system image for `pw_kernel` (see
 [Pigweed Integration Overview](../pigweed-overview.md)). Before any userspace
 service starts, its kernel reads the table of boot information that the ROM

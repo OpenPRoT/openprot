@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//target:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
+load("//product:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
 
 # The single kernel-tagged piece of the client path: the IPC Transport impl.
 # Kernel targets only; nothing in it is specific to one SoC.

@@ -68,11 +68,11 @@ to `upstream` (or `tracking`, its old name), a push of such a branch goes to
 - Add tests for the error paths of the change as well as the success path.
 - Firmware code is panic-free; see [Coding Style](coding-style.md). When adding
   a system image, add a `rust_binary_no_panics_test` for it in the same
-  `BUILD.bazel`. `target/veer/tests/flash/BUILD.bazel` has an example.
+  `BUILD.bazel`. `product/caliptra_mcu/tests/flash/BUILD.bazel` has an example.
 
 ### VeeR tests on the FPGA
 
-Each test under `target/veer/tests/` has an `_emulator` and an `_fpga` target.
+Each test under `product/caliptra_mcu/tests/` has an `_emulator` and an `_fpga` target.
 `./pw ci` runs the `_emulator` targets and builds the FPGA images. CI has no
 board, so an `_fpga` test runs only when someone runs it by hand on a VCK190
 board.
@@ -82,14 +82,14 @@ Run both targets for a change to code that runs on VeeR: drivers, services,
 `_emulator` target first. It is faster and needs no hardware.
 
 ```bash
-bazel test //target/veer/tests/flash:flash_test_emulator
+bazel test //product/caliptra_mcu/tests/flash:flash_test_emulator
 ```
 
 ```bash
-bazel test --config=fpga --test_output=streamed //target/veer/tests/flash:flash_test_fpga
+bazel test --config=fpga --test_output=streamed //product/caliptra_mcu/tests/flash:flash_test_fpga
 ```
 
-[`target/veer/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/target/veer/tooling/fpga/README.md)
+[`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md)
 describes the board setup and how to write these tests.
 
 A pass on the emulator does not show that a service's memory mappings are

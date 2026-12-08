@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Erases, programs and reads back the FMC CS0 and CS1 flash through the flash
-//! HAL, without IPC, using one driver per chip select on a shared controller. The AST10x0 counterpart of `target/veer/tests/flash`; the
+//! HAL, without IPC, using one driver per chip select on a shared controller. The AST10x0 counterpart of `product/caliptra_mcu/tests/flash`; the
 //! `flash_service` test covers the same flash over IPC.
 //!
 //! The test works on two sectors of each flash, so it saves both first and

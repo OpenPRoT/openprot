@@ -13,7 +13,7 @@ of the project.
 -   [**pw_kernel IPC**](./pw-kernel-ipc.md): How to declare and use channel
     objects to communicate between two `pw_kernel` userspace processes.
     Worked example lives at
-    [`target/veer/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer/ipc).
+    [`product/caliptra_mcu/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/ipc).
 -   [**Thread priorities**](./thread-priorities.md): How `pw_kernel` schedules
     threads (strict priority, no inheritance) and the scheme servers and
     clients follow, so that a server never ranks below its clients.
@@ -25,5 +25,5 @@ of the project.
     verification model (`ComponentAttrs`, eRoT gate, iRoT gate), the
     verification boundary, and the full state/transition table.
 -   [**Caliptra MCU**](./caliptra-mcu/README.md): The products that run on the
-    MCU of a Caliptra Subsystem (`target/veer/`), with the events and errors
+    MCU of a Caliptra Subsystem (`product/caliptra_mcu/`), with the events and errors
     that the MCI block reports and what the runtime image does about them.

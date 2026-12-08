@@ -574,7 +574,7 @@
   "moduleExtensions": {
     "//third_party/caliptra:extensions.bzl%caliptra_repos": {
       "general": {
-        "bzlTransitiveDigest": "V1kIGZKmZTkO6lrC47Acq5fdMDvyM+olChsjxfewZEE=",
+        "bzlTransitiveDigest": "CJv8/uN9Q64oYrwhh5TDlGSt9/lrFNSZHWo1eBVezoc=",
         "usagesDigest": "ODX7jX2XQ5ywJ6htOZNVOezD0lY5SqvrMRMaa38fSMQ=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
