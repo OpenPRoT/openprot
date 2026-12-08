@@ -1,0 +1,32 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Serves windows of the veer flash devices, one per IPC channel. It does not
+# depend on the partition layout, so it builds and tests on the host.
+rust_library(
+    name = "flash_partition",
+    srcs = [
+        "lib.rs",
+        "tests.rs",
+    ],
+    crate_name = "veer_flash_partition",
+    edition = "2024",
+    deps = [
+        "//hal/blocking/flash",
+        "//services/flash/server:flash_server_lib",
+        "//util/error",
+        "//util/types",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+rust_test(
+    name = "flash_partition_test",
+    crate = ":flash_partition",
+    edition = "2024",
+    deps = ["//services/flash/client:flash_client"],
+)
