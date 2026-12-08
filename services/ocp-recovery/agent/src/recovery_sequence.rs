@@ -37,13 +37,44 @@ impl ActivationCount {
     }
 }
 
-/// The most activations a [`RecoverySequence`] makes, which
-/// [`RecoverySequence::with_image_limit`] sets. A request for an image after
-/// that many activations returns [`SequenceError::ImageLimit`].
+/// The most activations a [`RecoverySequence`] makes. A sequence starts with
+/// [`MaxImages::DEFAULT`], and [`RecoverySequence::with_image_limit`] sets
+/// another limit. A request for an image after that many activations returns
+/// [`SequenceError::ImageLimit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaxImages(u32);
 
 impl MaxImages {
+    /// The images the Caliptra ROM and runtime request in a Caliptra
+    /// streaming boot, each with an activation: the Caliptra firmware (index
+    /// 0), the SoC manifest (index 1) and the MCU firmware (index 2). MCU
+    /// firmware that requests further images needs a higher limit.
+    const CALIPTRA_STREAMING_IMAGES: u32 = 3;
+
+    /// The activations in [`MaxImages::DEFAULT`] for a downstream device that
+    /// requests an index again.
+    ///
+    /// After an activation, a failure state in `RECOVERY_STATUS` ends the
+    /// sequence, so a second request for an index comes from a downstream
+    /// device that returned to `AwaitingImage` before the sequence read the
+    /// failure state, or that requested the index again without reporting a
+    /// failure.
+    const REPEATED_REQUESTS: u32 = 1;
+
+    /// The limit a sequence starts with: the images of a Caliptra streaming
+    /// boot plus the activations for repeated requests.
+    ///
+    /// Without a limit, a downstream device that requests an image after each
+    /// activation would keep the sequence pushing images, and each step would
+    /// return [`SequenceProgress::Continue`] or [`SequenceProgress::Waiting`]
+    /// for as long as the caller calls [`RecoverySequence::step`]. The
+    /// sequence takes the request for each image from the `RECOVERY_STATUS`
+    /// value the downstream device reports, so a faulty or compromised
+    /// downstream device can make those requests. A board whose
+    /// downstream device boots from more images sets a higher limit with
+    /// [`RecoverySequence::with_image_limit`].
+    pub const DEFAULT: Self = Self(Self::CALIPTRA_STREAMING_IMAGES + Self::REPEATED_REQUESTS);
+
     /// The limit of `count` activations. With a limit of 0 the first request
     /// returns [`SequenceError::ImageLimit`].
     pub const fn new(count: u32) -> Self {
@@ -340,8 +371,7 @@ enum Phase<'a> {
 pub struct RecoverySequence<'a> {
     cms: ComponentMemorySpace,
     images: Images<'a>,
-    /// `None` means the sequence pushes an image for every request.
-    limit: Option<MaxImages>,
+    limit: MaxImages,
     phase: Phase<'a>,
     activated: ActivationCount,
     max_response_time: Option<MaxResponseTime>,
@@ -416,7 +446,7 @@ impl<'a> RecoverySequence<'a> {
         Ok(Self {
             cms,
             images: Images::One(Some(push)),
-            limit: None,
+            limit: MaxImages::DEFAULT,
             phase: Phase::ReadProtCap,
             activated: ActivationCount::NONE,
             max_response_time: None,
@@ -429,10 +459,9 @@ impl<'a> RecoverySequence<'a> {
     ///
     /// `with_source` returns no `Result`, because the sequence checks the
     /// size of an image at the request for the index, and returns
-    /// [`SequenceError::ImageSize`] from that step. Without
-    /// [`RecoverySequence::with_image_limit`], the sequence pushes an image
-    /// for every request, also for a device that requests the same index
-    /// again.
+    /// [`SequenceError::ImageSize`] from that step. The sequence pushes an
+    /// image for each request, also for a downstream device that requests the
+    /// same index again, up to the [`MaxImages`] limit.
     pub fn with_source(
         source: &'a dyn ImageSource,
         cms: ComponentMemorySpace,
@@ -446,18 +475,18 @@ impl<'a> RecoverySequence<'a> {
                 alignment,
                 cap,
             },
-            limit: None,
+            limit: MaxImages::DEFAULT,
             phase: Phase::ReadProtCap,
             activated: ActivationCount::NONE,
             max_response_time: None,
         }
     }
 
-    /// Limits the sequence to `limit` activations. A request after that many
-    /// activations returns [`SequenceError::ImageLimit`], and the sequence
-    /// pushes no further image.
+    /// Limits the sequence to `limit` activations in place of
+    /// [`MaxImages::DEFAULT`]. The [`MaxImages`] doc says what a request
+    /// after the limit returns.
     pub fn with_image_limit(mut self, limit: MaxImages) -> Self {
-        self.limit = Some(limit);
+        self.limit = limit;
         self
     }
 
@@ -641,10 +670,7 @@ impl<'a> RecoverySequence<'a> {
     /// [`ImageLookup::NotReady`] the phase stays, so the next step reads
     /// `RECOVERY_STATUS` again.
     fn select_image<E>(&mut self, index: ImageIndex) -> Result<SequenceProgress, SequenceError<E>> {
-        if self
-            .limit
-            .is_some_and(|limit| self.activated.get() >= limit.get())
-        {
+        if self.activated.get() >= self.limit.get() {
             return Err(self.end(SequenceError::ImageLimit(index)));
         }
         let push = match &mut self.images {
@@ -1921,6 +1947,26 @@ mod tests {
         );
         assert_eq!(sequence.activated_images().get(), 1);
     }
+
+    #[test]
+    fn a_request_after_the_default_max_images_activations_ends_the_sequence() {
+        // The downstream device requests index 0 after each activation, so
+        // only the default limit ends the sequence.
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        for _ in 1..MaxImages::DEFAULT.get() {
+            steps.extend(next_request(0, CONTINUE));
+            steps.extend(push_and_activate(&IMAGE));
+        }
+        steps.extend(next_request(0, Err(SequenceError::ImageLimit(index(0)))));
+        steps.push((None, ended()));
+        let sequence = run_sequence(from_source(&source), steps);
+        assert_eq!(sequence.activated_images().get(), MaxImages::DEFAULT.get());
+    }
+
+    // Pins the default: 3 images of a Caliptra streaming boot and 1
+    // repeated request.
+    const _: () = assert!(MaxImages::DEFAULT.get() == 4);
 
     #[test]
     fn a_limit_of_0_refuses_the_first_request_before_the_lookup() {
