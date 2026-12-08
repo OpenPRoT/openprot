@@ -1,8 +1,8 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Serves the primary flash of the emulator or the FPGA on the `flash`
-//! channel. The `fpga` feature selects the FPGA's controller.
+//! Serves the primary and secondary flash of the emulator or the FPGA, each on
+//! its own channel. The `fpga` feature selects the FPGA's controllers.
 
 #![no_main]
 #![no_std]
@@ -24,15 +24,18 @@ const BUF_SIZE: usize = 1024;
 
 #[entry]
 fn entry() -> Result<()> {
-    // SAFETY: the system config maps the controller's registers into this
+    // SAFETY: the system config maps the controllers' registers into this
     // process, and no other process or the kernel accesses them.
-    let driver = SoftFlash::new(unsafe { FlashCtrl::primary() });
-    let flash = BlockingFlash {
-        driver,
+    let (primary, secondary) = unsafe { (FlashCtrl::primary(), FlashCtrl::secondary()) };
+    let flash = |controller| BlockingFlash {
+        driver: SoftFlash::new(controller),
         blocking: NoWait,
     };
-    let mut servers = [Server::new(flash)];
-    let mut channels = [Channel::new(handle::FLASH)];
+    let mut servers = [Server::new(flash(primary)), Server::new(flash(secondary))];
+    let mut channels = [
+        Channel::new(handle::FLASH),
+        Channel::new(handle::FLASH_SECONDARY),
+    ];
     let mut buf = [0; BUF_SIZE];
     // `run` returns only if setting up the wait group or waiting on it fails.
     let result = flash_server_runtime::run(handle::WG, &mut channels, &mut servers, &mut buf);

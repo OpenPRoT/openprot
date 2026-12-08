@@ -18,7 +18,8 @@ def veer_system_config(name, src, **kwargs):
 
     `src` is a system config template containing `@KERNEL_FLASH_START@`,
     `@KERNEL_RAM_START@`, `@MCI_BASE@`, `@MBOX_BASE@`, `@SOC_IFC_BASE@`,
-    `@I3C_BASE@`, `@HANDOFF_BASE@`, `@PRIMARY_FLASH_CTRL@` and/or the
+    `@I3C_BASE@`, `@HANDOFF_BASE@`, `@PRIMARY_FLASH_CTRL@`,
+    `@SECONDARY_FLASH_CTRL@` and/or the
     placeholders for the MCU mailboxes (`@MCU_MBOX0_BASE@`,
     `@MCU_MBOX0_CSR_BASE@`, `@MCU_MBOX0_SRAM_SIZE@` and the same for mailbox
     1). They are

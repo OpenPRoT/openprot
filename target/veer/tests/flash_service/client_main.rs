@@ -1,7 +1,8 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Erases, programs and reads back flash through the flash service, and checks
+//! Erases, programs and reads back each of the two flash devices through the
+//! flash service, checks that the devices do not affect each other, and checks
 //! that the server rejects requests outside the flash or not aligned to an
 //! erase block.
 
@@ -27,8 +28,12 @@ fn addr(offset: usize) -> FlashAddress {
     FlashAddress::new(offset as u32)
 }
 
-fn pattern(i: usize) -> u8 {
-    0x5a ^ i as u8
+// Each device gets its own pattern, so reading another device's data fails.
+const PRIMARY_SEED: u8 = 0x5a;
+const SECONDARY_SEED: u8 = 0xa5;
+
+fn pattern(seed: u8) -> impl Fn(usize) -> u8 {
+    move |i| seed ^ i as u8
 }
 
 /// Reads `N` bytes at `offset` and checks each against `expected`.
@@ -48,9 +53,13 @@ fn check<const N: usize>(
     }
 }
 
-fn run() -> core::result::Result<(), &'static str> {
-    let transport = ChannelTransport::new(IpcHandle::new(handle::FLASH));
-    let mut flash = FlashIpcClient::new(transport).map_err(|_| "geometry request failed")?;
+fn connect(channel: u32) -> core::result::Result<impl Flash, &'static str> {
+    let transport = ChannelTransport::new(IpcHandle::new(channel));
+    FlashIpcClient::new(transport).map_err(|_| "geometry request failed")
+}
+
+fn run(channel: u32, seed: u8) -> core::result::Result<(), &'static str> {
+    let mut flash = connect(channel)?;
     let (size, block, erase_sizes) = flash.geometry().map_err(|_| "geometry failed")?;
     if block.get() != ERASE_SIZE || erase_sizes != ERASE_SIZE as u32 {
         return Err("wrong geometry");
@@ -64,12 +73,12 @@ fn run() -> core::result::Result<(), &'static str> {
 
     let mut data = [0; DATA_LEN];
     for (i, byte) in data.iter_mut().enumerate() {
-        *byte = pattern(i);
+        *byte = pattern(seed)(i);
     }
     flash
         .program(addr(DATA_START), &data)
         .map_err(|_| "program failed")?;
-    check::<DATA_LEN>(&mut flash, DATA_START, pattern)?;
+    check::<DATA_LEN>(&mut flash, DATA_START, pattern(seed))?;
     // The bytes before and after the data are unchanged.
     check::<8>(&mut flash, DATA_START - 8, |_| 0xff)?;
     check::<8>(&mut flash, DATA_START + DATA_LEN, |_| 0xff)?;
@@ -83,9 +92,24 @@ fn run() -> core::result::Result<(), &'static str> {
     Ok(())
 }
 
+/// Checks that the data `run` programmed on a device is still there.
+fn verify(channel: u32, seed: u8) -> core::result::Result<(), &'static str> {
+    let mut flash = connect(channel)?;
+    check::<DATA_LEN>(&mut flash, DATA_START, pattern(seed))
+}
+
+// The devices are independent: erasing and programming the second one must not
+// change the first.
+fn run_both() -> core::result::Result<(), &'static str> {
+    run(handle::FLASH, PRIMARY_SEED)?;
+    run(handle::FLASH_SECONDARY, SECONDARY_SEED)?;
+    verify(handle::FLASH, PRIMARY_SEED)?;
+    verify(handle::FLASH_SECONDARY, SECONDARY_SEED)
+}
+
 #[entry]
 fn entry() -> Result<()> {
-    let result = run().map_err(|reason| {
+    let result = run_both().map_err(|reason| {
         pw_log::error!("FAIL: {}", reason as &str);
         Error::Internal
     });
