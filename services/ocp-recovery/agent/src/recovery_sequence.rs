@@ -14,8 +14,8 @@ use util_io::ByteSource;
 use crate::register_access::write_register;
 use crate::{
     read_device_status, read_prot_cap, read_recovery_status, AgentError, FifoChunkCap,
-    FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
-    ImageSizeError, RegisterAccess,
+    FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageLookup, ImageSizeAlignment,
+    ImageSizeError, ImageSource, RegisterAccess,
 };
 
 /// How many images the Device activated in this sequence. After the
@@ -25,6 +25,13 @@ use crate::{
 /// `WaitForRecoveryStatus` reads the count to tell apart a failure state that
 /// the Device holds from an earlier sequence and a failure state of an image
 /// that this sequence activated.
+///
+/// When the count equals the [`MaxImages`] limit, the next request for an
+/// image ends the sequence with [`SequenceError::ImageLimit`], so a faulty
+/// Device that keeps requesting images gets at most that many activations. In
+/// a sequence from [`RecoverySequence::with_source`], a repeated request for
+/// an index makes the sequence push and activate the image again, so repeated
+/// requests count toward the limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivationCount(u32);
 
@@ -39,6 +46,25 @@ impl ActivationCount {
 
     const fn next(self) -> Self {
         Self(self.0.saturating_add(1))
+    }
+}
+
+/// The most activations a [`RecoverySequence`] makes, which
+/// [`RecoverySequence::with_image_limit`] sets. A request for an image after
+/// that many activations returns [`SequenceError::ImageLimit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxImages(u32);
+
+impl MaxImages {
+    /// The limit of `count` activations. With a limit of 0 the first request
+    /// returns [`SequenceError::ImageLimit`].
+    pub const fn new(count: u32) -> Self {
+        Self(count)
+    }
+
+    /// The limit as an integer, for a log or an assertion.
+    pub const fn get(self) -> u32 {
+        self.0
     }
 }
 
@@ -75,17 +101,19 @@ pub enum SequenceProgress {
     /// The step wrote a chunk to `INDIRECT_FIFO_DATA`. The field holds the
     /// length of the chunk in FIFO entries.
     ChunkWritten(FifoEntryCount),
-    /// The step read a state that the sequence waits to change.
+    /// The step read a state that the sequence waits to change, or the
+    /// [`ImageSource`] returned [`ImageLookup::NotReady`].
     Waiting(SequenceWait),
     /// The sequence ended with the [`SequenceOutcome`].
     Done(SequenceOutcome),
 }
 
-/// The state that a step of [`RecoverySequence`] read and waits to change.
-/// Each variant names the phase that waits, or for `Activate` the reads after
-/// the activation, and holds the state the step read, so the caller can stop
-/// calling `step` on that state. A variant holds only the register that the
-/// step read.
+/// What a step of [`RecoverySequence`] waits for: a state that the step read
+/// and waits to change, or an image that the [`ImageSource`] cannot serve
+/// yet. Each variant except [`SequenceWait::ImageNotReady`] names the phase
+/// that waits on the Device (for `Activate`, the reads after the activation)
+/// and holds the state the step read, so the caller can stop calling `step`
+/// on that state. `ImageNotReady` holds the requested index instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SequenceWait {
     /// `ReadDeviceStatus` read `StatusPending`, `DeviceError` or
@@ -109,6 +137,9 @@ pub enum SequenceWait {
     /// continues the sequence, then `ActivateReadDeviceStatus` read
     /// `StatusPending`, `DeviceError` or `RecoveryPending` in `DEVICE_STATUS`.
     Activate(ReportedState),
+    /// The Device requested the image at the index, and the
+    /// [`ImageSource`] returned [`ImageLookup::NotReady`].
+    ImageNotReady(ImageIndex),
 }
 
 /// Why a step of [`RecoverySequence`] fails.
@@ -134,10 +165,17 @@ pub enum SequenceError<E> {
     /// [`RecoverySequence::CAPABILITIES_FOR_PUSH`] in `PROT_CAP`. The field
     /// holds only the missing bits of the set that the failed check covers.
     MissingCapabilities(Capabilities),
-    /// `RECOVERY_STATUS` requests the image at this index after the push. The
-    /// sequence holds 1 image and pushes the image at the first request,
-    /// whatever index that request names.
+    /// `RECOVERY_STATUS` requests the image at this index, and the sequence
+    /// holds no image to push: the [`ImageSource`] returned
+    /// [`ImageLookup::NotHeld`], or a sequence from [`RecoverySequence::new`]
+    /// pushed the image already.
     ImageNotHeld(ImageIndex),
+    /// The [`ImageSource`] returned an image for the requested index whose
+    /// size [`FifoImagePush::new`] refuses.
+    ImageSize(ImageSizeError),
+    /// The Device requests the image at this index in `RECOVERY_STATUS` when
+    /// the activation count equals the [`MaxImages`] limit.
+    ImageLimit(ImageIndex),
     /// An earlier step ended the sequence. The step that returns
     /// `SequenceEnded` makes no access.
     SequenceEnded,
@@ -155,6 +193,12 @@ impl<E> From<FifoPushError<E>> for SequenceError<E> {
     }
 }
 
+impl<E> From<ImageSizeError> for SequenceError<E> {
+    fn from(error: ImageSizeError) -> Self {
+        Self::ImageSize(error)
+    }
+}
+
 impl<E: core::fmt::Display> core::fmt::Display for SequenceError<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -168,6 +212,14 @@ impl<E: core::fmt::Display> core::fmt::Display for SequenceError<E> {
                 write!(f, "ProtCap lacks capabilities {missing:?}")
             }
             Self::ImageNotHeld(index) => write!(f, "no image held for index {}", index.get()),
+            Self::ImageSize(error) => write!(f, "image of {} bytes refused", error.bytes()),
+            Self::ImageLimit(index) => {
+                write!(
+                    f,
+                    "image limit reached at the request for index {}",
+                    index.get()
+                )
+            }
             Self::SequenceEnded => f.write_str("the sequence has ended"),
         }
     }
@@ -198,23 +250,42 @@ enum Phase<'a> {
     EndedWithError,
 }
 
-/// The Recovery Agent sequence for 1 image, from the `PROT_CAP` read to the
-/// end state the Device reports after the activation. The section "The
-/// Recovery Agent sequence" in `docs/src/design/ocp-recovery-agent.md`
-/// draws the phases of the sequence.
+/// The Recovery Agent sequence, from the `PROT_CAP` read to the end state the
+/// Device reports after an activation. The section "The Recovery Agent
+/// sequence" in `docs/src/design/ocp-recovery-agent.md` draws the phases of
+/// the sequence.
+///
+/// [`RecoverySequence::new`] holds 1 image. [`RecoverySequence::with_source`]
+/// takes from an [`ImageSource`] the image for each image index the Device
+/// requests, for a Device that boots from several images.
 ///
 /// [`RecoverySequence::step`] makes 1 register access per call and returns
 /// without waiting, so the caller decides how long to wait after
 /// [`SequenceProgress::Waiting`] and when to stop calling `step`.
 pub struct RecoverySequence<'a> {
     cms: ComponentMemorySpace,
-    /// The image push that `new` builds. At the first image request in
-    /// `RECOVERY_STATUS`, `take_held_push` moves the push into
-    /// `Phase::PushImage`, so `held_push` is `None` after that request.
-    held_push: Option<FifoImagePush<'a>>,
+    images: Images<'a>,
+    /// `None` means the sequence pushes an image for every request.
+    limit: Option<MaxImages>,
     phase: Phase<'a>,
     activation_count: ActivationCount,
     max_response_time: Option<MaxResponseTime>,
+}
+
+/// Where [`RecoverySequence::select_image`] takes the image for a request
+/// from.
+enum Images<'a> {
+    /// The push that [`RecoverySequence::new`] built. The first request in
+    /// `RECOVERY_STATUS` takes the push, so a later request finds `None` and
+    /// ends the sequence with [`SequenceError::ImageNotHeld`].
+    One(Option<FifoImagePush<'a>>),
+    /// The source of [`RecoverySequence::with_source`], with the alignment
+    /// and the cap that [`FifoImagePush::new`] takes for each image.
+    Source {
+        source: &'a dyn ImageSource,
+        alignment: ImageSizeAlignment,
+        cap: FifoChunkCap,
+    },
 }
 
 impl<'a> RecoverySequence<'a> {
@@ -277,11 +348,54 @@ impl<'a> RecoverySequence<'a> {
         let push = FifoImagePush::new(image, cms, alignment, cap)?;
         Ok(Self {
             cms,
-            held_push: Some(push),
+            images: Images::One(Some(push)),
+            limit: None,
             phase: Phase::ReadProtCap,
             activation_count: ActivationCount::NONE,
             max_response_time: None,
         })
+    }
+
+    /// Prepares the sequence that pushes into `cms` the image `source`
+    /// returns for each image index the Device requests. The sequence passes
+    /// `alignment` and `cap` to [`FifoImagePush::new`] for each image.
+    ///
+    /// `with_source` returns no `Result`, because the sequence checks the
+    /// size of an image at the request for the index, and returns
+    /// [`SequenceError::ImageSize`] from that step. Without
+    /// [`RecoverySequence::with_image_limit`], the sequence pushes an image
+    /// for every request, also for a Device that requests the same index
+    /// again.
+    ///
+    /// The sequence checks [`RecoverySequence::CAPABILITIES_FOR_PUSH`] only
+    /// in the `PROT_CAP` read before the first image, so each further push
+    /// relies on that read, also after an activation that resets the Device.
+    pub fn with_source(
+        source: &'a dyn ImageSource,
+        cms: ComponentMemorySpace,
+        alignment: ImageSizeAlignment,
+        cap: FifoChunkCap,
+    ) -> Self {
+        Self {
+            cms,
+            images: Images::Source {
+                source,
+                alignment,
+                cap,
+            },
+            limit: None,
+            phase: Phase::ReadProtCap,
+            activation_count: ActivationCount::NONE,
+            max_response_time: None,
+        }
+    }
+
+    /// Limits the sequence to `limit` activations. A request after that many
+    /// activations returns [`SequenceError::ImageLimit`], and the sequence
+    /// pushes no further image.
+    pub fn with_image_limit(mut self, limit: MaxImages) -> Self {
+        self.limit = Some(limit);
+        self
     }
 
     // ========================================================================
@@ -327,8 +441,13 @@ impl<'a> RecoverySequence<'a> {
     ///   after a `RECOVERY_CTRL` write.
     /// - [`SequenceError::MissingCapabilities`]: a `PROT_CAP` read lacks a
     ///   bit that the sequence requires.
-    /// - [`SequenceError::ImageNotHeld`]: the Device requests an image after
-    ///   the push.
+    /// - [`SequenceError::ImageNotHeld`]: the Device requests an image that
+    ///   the [`ImageSource`] does not hold, or a sequence from
+    ///   [`RecoverySequence::new`] gets a second request.
+    /// - [`SequenceError::ImageSize`]: the [`ImageSource`] returns an image
+    ///   whose size [`FifoImagePush::new`] refuses.
+    /// - [`SequenceError::ImageLimit`]: the Device requests an image when the
+    ///   activation count equals the [`MaxImages`] limit.
     /// - [`SequenceError::SequenceEnded`]: an earlier step ended the
     ///   sequence.
     ///
@@ -347,8 +466,11 @@ impl<'a> RecoverySequence<'a> {
     /// - [`SequenceError::Register`] with [`AgentError::Access`] from the
     ///   `RECOVERY_CTRL` write with the activation: the Device may have taken
     ///   the activation, so a second write could activate the image twice.
-    /// - [`SequenceError::ImageNotHeld`]: a second read of the same request
-    ///   returns the same error.
+    /// - [`SequenceError::ImageNotHeld`], [`SequenceError::ImageSize`] and
+    ///   [`SequenceError::ImageLimit`]: a second step, with no change of
+    ///   `RECOVERY_STATUS` between, would read the same request and return the
+    ///   same error, because the image held for the index, the image size and
+    ///   the activation count stay the same.
     /// - [`SequenceError::Push`] with an error that ends the push. The doc of
     ///   [`FifoImagePush`] lists those errors.
     pub fn step<R: RegisterAccess>(
@@ -474,7 +596,7 @@ impl<'a> RecoverySequence<'a> {
         regs: &mut R,
     ) -> Result<SequenceProgress, SequenceError<R::Error>> {
         match read_recovery_status(regs)? {
-            (RecoveryState::AwaitingImage, index) => self.take_held_push(index),
+            (RecoveryState::AwaitingImage, index) => self.select_image(index),
             // Before the first activation, a failure state comes from an
             // earlier sequence, so the sequence waits until `RECOVERY_STATUS`
             // requests an image.
@@ -489,15 +611,38 @@ impl<'a> RecoverySequence<'a> {
         }
     }
 
-    /// Starts the push of the image the sequence holds, whatever `index`
-    /// names.
-    fn take_held_push<E>(
-        &mut self,
-        index: ImageIndex,
-    ) -> Result<SequenceProgress, SequenceError<E>> {
-        match self.held_push.take() {
-            Some(push) => Ok(self.advance(Phase::PushImage(push))),
-            None => Err(self.end_with_error(SequenceError::ImageNotHeld(index))),
+    /// Starts the push of the image for `index`, after the check of the
+    /// [`MaxImages`] limit. A sequence from `new` takes the image it holds
+    /// whatever `index` names. While the [`ImageSource`] returns
+    /// [`ImageLookup::NotReady`] the phase stays, so the next step reads
+    /// `RECOVERY_STATUS` again.
+    fn select_image<E>(&mut self, index: ImageIndex) -> Result<SequenceProgress, SequenceError<E>> {
+        if self
+            .limit
+            .is_some_and(|limit| self.activation_count.get() >= limit.get())
+        {
+            return Err(self.end_with_error(SequenceError::ImageLimit(index)));
+        }
+        let push = match &mut self.images {
+            Images::One(held_push) => held_push.take().ok_or(SequenceError::ImageNotHeld(index)),
+            Images::Source {
+                source,
+                alignment,
+                cap,
+            } => match source.image(index) {
+                ImageLookup::Ready(image) => FifoImagePush::new(image, self.cms, *alignment, *cap)
+                    .map_err(SequenceError::from),
+                ImageLookup::NotReady => {
+                    return Ok(SequenceProgress::Waiting(SequenceWait::ImageNotReady(
+                        index,
+                    )))
+                }
+                ImageLookup::NotHeld => Err(SequenceError::ImageNotHeld(index)),
+            },
+        };
+        match push {
+            Ok(push) => Ok(self.advance(Phase::PushImage(push))),
+            Err(error) => Err(self.end_with_error(error)),
         }
     }
 
@@ -631,6 +776,8 @@ const fn is_failure(state: RecoveryState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use openprot_ocp_recovery_api::regs::{
         FifoRegionType, FifoReset, ProtCap, ReasonCode, RecoveryReason, FIFO_ENTRY_BYTES,
         PROT_CAP_MAGIC,
@@ -657,8 +804,20 @@ mod tests {
 
     const IMAGE_ENTRY_COUNT: u32 = (IMAGE.len() as u64 / FIFO_ENTRY_BYTES) as u32;
 
-    /// Room for the whole of [`IMAGE`], so the scratch buffer caps no chunk.
-    const SCRATCH_BYTES: usize = IMAGE.len();
+    /// An image of 2 entries with other bytes than [`IMAGE`], so the size in
+    /// the `INDIRECT_FIFO_CTRL` write and the chunk writes show which image
+    /// the sequence pushed.
+    const FURTHER_IMAGE: [u8; 2 * FIFO_ENTRY_BYTES as usize] = [5, 6, 7, 8, 9, 10, 11, 12];
+
+    /// An image of 3 bytes, which [`FifoImagePush::new`] refuses because 3
+    /// bytes fill no whole FIFO entry.
+    const PARTIAL_ENTRY_IMAGE: [u8; 3] = [1, 2, 3];
+
+    /// A chunk passes through the scratch buffer between the image read and
+    /// the FIFO write. The max transfer size limits each chunk, so a buffer of
+    /// the max transfer size holds every chunk of [`IMAGE`] and
+    /// [`FURTHER_IMAGE`].
+    const SCRATCH_BYTES: usize = (MAX_TRANSFER_ENTRY_COUNT as u64 * FIFO_ENTRY_BYTES) as usize;
 
     /// `RECOVERY_CTRL` byte 2 for "do not activate". The tests write the spec
     /// value as a literal, so a wrong discriminant in
@@ -843,16 +1002,27 @@ mod tests {
         steps
     }
 
-    /// The steps of the push of [`IMAGE`]: the `INDIRECT_FIFO_CTRL` write,
-    /// the `DEVICE_STATUS` read, the readback, an `INDIRECT_FIFO_STATUS`
-    /// read of a FIFO that is not empty and 1 of an empty FIFO, the chunk
-    /// write and the `DEVICE_STATUS` read that confirms the chunk.
+    /// The steps of the push of [`IMAGE`].
     fn push() -> Vec<ScriptedStep> {
-        vec![
+        push_of(&IMAGE)
+    }
+
+    /// The steps of the push of `image`: the `INDIRECT_FIFO_CTRL` write, the
+    /// `DEVICE_STATUS` read, the readback, an `INDIRECT_FIFO_STATUS` read of
+    /// a FIFO that is not empty, and then for each chunk of
+    /// [`MAX_TRANSFER_ENTRY_COUNT`] entries 1 read of an empty FIFO, the chunk
+    /// write and the `DEVICE_STATUS` read that confirms the chunk. `image`
+    /// holds a multiple of [`MAX_TRANSFER_ENTRY_COUNT`] entries, so each chunk
+    /// fills the max transfer size.
+    fn push_of(image: &[u8]) -> Vec<ScriptedStep> {
+        let image_entry_count = FifoEntryCount::from_bytes_rounded_up(image.len() as u64)
+            .unwrap()
+            .get();
+        let mut steps = vec![
             (
                 Some(ExpectedRegisterAccess::Write(
                     RecoveryCommand::IndirectFifoCtrl,
-                    fifo_ctrl_bytes(CMS, FifoReset::Reset, IMAGE_ENTRY_COUNT),
+                    fifo_ctrl_bytes(CMS, FifoReset::Reset, image_entry_count),
                 )),
                 CONTINUE,
             ),
@@ -865,7 +1035,7 @@ mod tests {
             (
                 Some(ExpectedRegisterAccess::Read(
                     RecoveryCommand::IndirectFifoCtrl,
-                    fifo_ctrl_bytes(CMS, FifoReset::Idle, IMAGE_ENTRY_COUNT),
+                    fifo_ctrl_bytes(CMS, FifoReset::Idle, image_entry_count),
                 )),
                 CONTINUE,
             ),
@@ -878,6 +1048,52 @@ mod tests {
                 )),
                 waiting(SequenceWait::PushImage(FifoPushWait::FifoNotEmpty)),
             ),
+        ];
+        for chunk in image.chunks((u64::from(MAX_TRANSFER_ENTRY_COUNT) * FIFO_ENTRY_BYTES) as usize)
+        {
+            steps.extend([
+                (
+                    Some(fifo_status_with(
+                        FifoFill::Empty,
+                        FifoRegionType::Code,
+                        fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                        max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                    )),
+                    CONTINUE,
+                ),
+                (
+                    Some(ExpectedRegisterAccess::Write(
+                        RecoveryCommand::IndirectFifoData,
+                        chunk.to_vec(),
+                    )),
+                    Ok(SequenceProgress::ChunkWritten(FifoEntryCount::new(
+                        MAX_TRANSFER_ENTRY_COUNT,
+                    ))),
+                ),
+                (
+                    Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                        ReasonCode::NO_FAILURE,
+                    ))),
+                    CONTINUE,
+                ),
+            ]);
+        }
+        steps
+    }
+
+    /// The steps of a sequence that pushes [`IMAGE`] with
+    /// [`FifoChunkCap::FifoSize`], ending with the `INDIRECT_FIFO_STATUS` reads
+    /// that report a max transfer size below the FIFO size. The step of each
+    /// of those reads returns [`SequenceError::Push`] with
+    /// [`FifoPushError::MaxTransferSizeBelowFifoSize`].
+    fn max_transfer_below_fifo_size_steps() -> Vec<ScriptedStep> {
+        // The steps need a max transfer size below the FIFO size, so the push
+        // returns `MaxTransferSizeBelowFifoSize`.
+        const _: () = assert!(MAX_TRANSFER_ENTRY_COUNT < FIFO_SIZE_ENTRY_COUNT);
+        // With `FifoChunkCap::UsableCapacity`, the step that reads this empty
+        // FIFO returns `SequenceProgress::Continue`, as in `push`. The error
+        // below comes only from `FifoChunkCap::FifoSize`.
+        let fifo_status_step = || {
             (
                 Some(fifo_status_with(
                     FifoFill::Empty,
@@ -885,24 +1101,28 @@ mod tests {
                     fifo_size(FIFO_SIZE_ENTRY_COUNT),
                     max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
                 )),
-                CONTINUE,
-            ),
-            (
-                Some(ExpectedRegisterAccess::Write(
-                    RecoveryCommand::IndirectFifoData,
-                    IMAGE.to_vec(),
+                Err(SequenceError::Push(
+                    FifoPushError::MaxTransferSizeBelowFifoSize {
+                        max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                        fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    },
                 )),
-                Ok(SequenceProgress::ChunkWritten(FifoEntryCount::new(
-                    IMAGE_ENTRY_COUNT,
-                ))),
-            ),
-            (
-                Some(device_status_no_error(ReportedState::RecoveryModeReady(
-                    ReasonCode::NO_FAILURE,
-                ))),
-                CONTINUE,
-            ),
-        ]
+            )
+        };
+        let mut steps = until_request();
+        steps.extend(push().into_iter().take_while(|(access, _)| {
+            !matches!(
+                access,
+                Some(ExpectedRegisterAccess::Read(
+                    RecoveryCommand::IndirectFifoStatus,
+                    _
+                ))
+            )
+        }));
+        // The second read shows that the error does not end the sequence:
+        // the push stays in the phase that reads `INDIRECT_FIFO_STATUS`.
+        steps.extend([fifo_status_step(), fifo_status_step()]);
+        steps
     }
 
     /// The steps from the `PROT_CAP` read to the `DEVICE_STATUS` read that
@@ -968,16 +1188,25 @@ mod tests {
     }
 
     /// Runs each step of `steps` on a new sequence for [`IMAGE`] with `cap`,
-    /// checks the result of each step, fails the test on an access `steps`
-    /// does not list, and returns the sequence.
+    /// as [`run_sequence`] describes.
     fn run_with(
         cap: FifoChunkCap,
         steps: impl IntoIterator<Item = ScriptedStep>,
     ) -> RecoverySequence<'static> {
         static IMAGE_SOURCE: std::sync::LazyLock<VecImage> =
             std::sync::LazyLock::new(|| VecImage(IMAGE.to_vec()));
-        let mut sequence =
+        let sequence =
             RecoverySequence::new(&*IMAGE_SOURCE, CMS, ImageSizeAlignment::ENTRY, cap).unwrap();
+        run_sequence(sequence, steps)
+    }
+
+    /// Runs each step of `steps` on `sequence`, checks the result of each
+    /// step, fails the test on an access `steps` does not list, and returns
+    /// the sequence.
+    fn run_sequence<'a>(
+        mut sequence: RecoverySequence<'a>,
+        steps: impl IntoIterator<Item = ScriptedStep>,
+    ) -> RecoverySequence<'a> {
         let (accesses, results): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
         let mut device = ScriptedDevice::new(accesses.into_iter().flatten());
         let mut scratch = [0u8; SCRATCH_BYTES];
@@ -1460,42 +1689,7 @@ mod tests {
 
     #[test]
     fn max_transfer_below_fifo_size_then_the_status_read_repeats() {
-        // The test needs a max transfer size below the FIFO size, so the push
-        // returns `MaxTransferSizeBelowFifoSize`.
-        const _: () = assert!(MAX_TRANSFER_ENTRY_COUNT < FIFO_SIZE_ENTRY_COUNT);
-        // With `FifoChunkCap::UsableCapacity`, the step that reads this empty
-        // FIFO returns `SequenceProgress::Continue`, as in `push`. The error
-        // below comes only from `FifoChunkCap::FifoSize`.
-        let fifo_status_step = || {
-            (
-                Some(fifo_status_with(
-                    FifoFill::Empty,
-                    FifoRegionType::Code,
-                    fifo_size(FIFO_SIZE_ENTRY_COUNT),
-                    max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
-                )),
-                Err(SequenceError::Push(
-                    FifoPushError::MaxTransferSizeBelowFifoSize {
-                        max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
-                        fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
-                    },
-                )),
-            )
-        };
-        let mut steps = until_request();
-        steps.extend(push().into_iter().take_while(|(access, _)| {
-            !matches!(
-                access,
-                Some(ExpectedRegisterAccess::Read(
-                    RecoveryCommand::IndirectFifoStatus,
-                    _
-                ))
-            )
-        }));
-        // The second read shows that the error does not end the sequence:
-        // the push stays in the phase that reads `INDIRECT_FIFO_STATUS`.
-        steps.extend([fifo_status_step(), fifo_status_step()]);
-        run_with(FifoChunkCap::FifoSize, steps);
+        run_with(FifoChunkCap::FifoSize, max_transfer_below_fifo_size_steps());
     }
 
     #[test]
@@ -1573,6 +1767,287 @@ mod tests {
         run(steps);
     }
 
+    /// An [`ImageSource`] for the tests: the image for each listed index.
+    /// The first `not_ready` lookups return [`ImageLookup::NotReady`].
+    struct TestSource {
+        images: Vec<(ImageIndex, VecImage)>,
+        not_ready: Cell<u32>,
+    }
+
+    impl TestSource {
+        fn new<'i>(images: impl IntoIterator<Item = (u8, &'i [u8])>) -> Self {
+            Self {
+                images: images
+                    .into_iter()
+                    .map(|(value, image)| (index(value), VecImage(image.to_vec())))
+                    .collect(),
+                not_ready: Cell::new(0),
+            }
+        }
+    }
+
+    impl ImageSource for TestSource {
+        fn image(&self, requested: ImageIndex) -> ImageLookup<'_> {
+            if let Some(left) = self.not_ready.get().checked_sub(1) {
+                self.not_ready.set(left);
+                return ImageLookup::NotReady;
+            }
+            self.images
+                .iter()
+                .find(|(held, _)| *held == requested)
+                .map_or(ImageLookup::NotHeld, |(_, image)| ImageLookup::Ready(image))
+        }
+    }
+
+    /// A sequence that takes the images from `source`.
+    fn from_source(source: &TestSource) -> RecoverySequence<'_> {
+        RecoverySequence::with_source(
+            source,
+            CMS,
+            ImageSizeAlignment::ENTRY,
+            FifoChunkCap::UsableCapacity,
+        )
+    }
+
+    /// The steps after an activation up to the `RECOVERY_STATUS` read that
+    /// requests the image at `requested`, which returns `result`.
+    fn next_request(
+        requested: u8,
+        result: Result<SequenceProgress, SequenceError<BusFault>>,
+    ) -> Vec<ScriptedStep> {
+        vec![
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (
+                Some(recovery_status(RecoveryState::AwaitingImage, requested)),
+                result,
+            ),
+        ]
+    }
+
+    /// The steps of the push of `image`, the `RECOVERY_CTRL` write with the
+    /// activation and the `DEVICE_STATUS` read that confirms the write.
+    fn push_and_activate(image: &[u8]) -> Vec<ScriptedStep> {
+        let mut steps = push_of(image);
+        steps.extend([
+            (
+                Some(device_status_no_error(ReportedState::RecoveryPending(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (Some(recovery_ctrl_write(ACTIVATE_BYTE)), CONTINUE),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryPending(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+        ]);
+        steps
+    }
+
+    #[test]
+    fn with_source_pushes_the_image_of_each_index_the_device_requests() {
+        let source = TestSource::new([(0, IMAGE.as_slice()), (1, FURTHER_IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend(next_request(1, CONTINUE));
+        steps.extend(push_and_activate(&FURTHER_IMAGE));
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::Successful, 1)),
+                done(SequenceOutcome::Recovered),
+            ),
+            (None, done(SequenceOutcome::Recovered)),
+        ]);
+        let sequence = run_sequence(from_source(&source), steps);
+        assert_eq!(sequence.activation_count().get(), 2);
+    }
+
+    #[test]
+    fn with_source_pushes_the_image_of_the_index_of_the_first_request() {
+        // `new` pushes the image it holds whatever the index, and
+        // `with_source` pushes the image for index 1.
+        let source = TestSource::new([(0, IMAGE.as_slice()), (1, FURTHER_IMAGE.as_slice())]);
+        let mut steps = until_request();
+        steps.pop();
+        steps.push((
+            Some(recovery_status(RecoveryState::AwaitingImage, 1)),
+            CONTINUE,
+        ));
+        steps.extend(push_of(&FURTHER_IMAGE));
+        run_sequence(from_source(&source), steps);
+    }
+
+    #[test]
+    fn a_request_for_the_same_index_again_gets_the_same_image_again() {
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend(next_request(0, CONTINUE));
+        steps.extend(push_and_activate(&IMAGE));
+        let sequence = run_sequence(from_source(&source), steps);
+        assert_eq!(sequence.activation_count().get(), 2);
+    }
+
+    #[test]
+    fn an_index_the_source_does_not_hold_ends_the_sequence_before_the_announcement() {
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend(next_request(1, Err(SequenceError::ImageNotHeld(index(1)))));
+        steps.push((None, ended()));
+        let sequence = run_sequence(from_source(&source), steps);
+        assert_eq!(sequence.activation_count().get(), 1);
+    }
+
+    #[test]
+    fn a_source_that_is_not_ready_keeps_the_sequence_waiting_until_the_image_is_ready() {
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        source.not_ready.set(1);
+        let mut steps = until_request();
+        let (request, _) = steps.pop().unwrap();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::AwaitingImage, 0)),
+                waiting(SequenceWait::ImageNotReady(index(0))),
+            ),
+            (request, CONTINUE),
+        ]);
+        steps.extend(push());
+        run_sequence(from_source(&source), steps);
+    }
+
+    #[test]
+    fn an_image_size_the_push_refuses_ends_the_sequence_at_the_request() {
+        let refused = VecImage(PARTIAL_ENTRY_IMAGE.to_vec());
+        let size_error = FifoImagePush::new(
+            &refused,
+            CMS,
+            ImageSizeAlignment::ENTRY,
+            FifoChunkCap::UsableCapacity,
+        )
+        .err()
+        .unwrap();
+        let source = TestSource::new([(0, IMAGE.as_slice()), (1, PARTIAL_ENTRY_IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend(next_request(1, Err(SequenceError::ImageSize(size_error))));
+        steps.push((None, ended()));
+        run_sequence(from_source(&source), steps);
+    }
+
+    #[test]
+    fn with_source_passes_the_alignment_to_the_push() {
+        // 1 entry more than `IMAGE` holds, so the alignment does not divide
+        // the image size.
+        const ALIGNMENT_ENTRY_COUNT: u32 = IMAGE_ENTRY_COUNT + 1;
+        let alignment =
+            ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT)).unwrap();
+        let refused = VecImage(IMAGE.to_vec());
+        let size_error = FifoImagePush::new(&refused, CMS, alignment, FifoChunkCap::UsableCapacity)
+            .err()
+            .unwrap();
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        let mut steps = until_request();
+        let (request, _) = steps.pop().unwrap();
+        steps.extend([
+            (request, Err(SequenceError::ImageSize(size_error))),
+            (None, ended()),
+        ]);
+        let sequence =
+            RecoverySequence::with_source(&source, CMS, alignment, FifoChunkCap::UsableCapacity);
+        run_sequence(sequence, steps);
+    }
+
+    #[test]
+    fn with_source_passes_the_chunk_cap_to_the_push() {
+        let source = TestSource::new([(0, IMAGE.as_slice())]);
+        let sequence = RecoverySequence::with_source(
+            &source,
+            CMS,
+            ImageSizeAlignment::ENTRY,
+            FifoChunkCap::FifoSize,
+        );
+        run_sequence(sequence, max_transfer_below_fifo_size_steps());
+    }
+
+    #[test]
+    fn a_request_after_max_images_activations_ends_the_sequence() {
+        let source = TestSource::new([(0, IMAGE.as_slice()), (1, FURTHER_IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend(next_request(1, Err(SequenceError::ImageLimit(index(1)))));
+        steps.push((None, ended()));
+        let sequence = run_sequence(
+            from_source(&source).with_image_limit(MaxImages::new(1)),
+            steps,
+        );
+        assert_eq!(sequence.activation_count().get(), 1);
+    }
+
+    #[test]
+    fn a_limit_of_0_refuses_the_first_request_before_the_lookup() {
+        let held = VecImage(IMAGE.to_vec());
+        let ready = TestSource::new([(0, IMAGE.as_slice())]);
+        let not_ready = TestSource::new([(0, IMAGE.as_slice())]);
+        not_ready.not_ready.set(1);
+        let sequences = [
+            RecoverySequence::new(
+                &held,
+                CMS,
+                ImageSizeAlignment::ENTRY,
+                FifoChunkCap::UsableCapacity,
+            )
+            .unwrap(),
+            from_source(&ready),
+            from_source(&not_ready),
+        ];
+        for sequence in sequences {
+            let mut steps = until_request();
+            let (request, _) = steps.pop().unwrap();
+            steps.extend([
+                (request, Err(SequenceError::ImageLimit(index(0)))),
+                (None, ended()),
+            ]);
+            run_sequence(sequence.with_image_limit(MaxImages::new(0)), steps);
+        }
+    }
+
+    #[test]
+    fn awaiting_image_without_recovery_mode_after_the_activation_starts_no_push() {
+        let source = TestSource::new([(0, IMAGE.as_slice()), (1, FURTHER_IMAGE.as_slice())]);
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::AwaitingImage, 1)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::StatusPending)),
+                waiting(SequenceWait::Activate(ReportedState::StatusPending)),
+            ),
+            (
+                Some(recovery_status(RecoveryState::AwaitingImage, 1)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryPending(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                waiting(SequenceWait::Activate(ReportedState::RecoveryPending(
+                    ReasonCode::NO_FAILURE,
+                ))),
+            ),
+        ]);
+        let sequence = run_sequence(from_source(&source), steps);
+        assert_eq!(sequence.activation_count().get(), 1);
+    }
+
     #[test]
     fn display_names_the_cause() {
         let protocol: SequenceError<BusFault> = SequenceError::Protocol {
@@ -1591,6 +2066,22 @@ mod tests {
         );
         let not_held: SequenceError<BusFault> = SequenceError::ImageNotHeld(index(1));
         assert_eq!(not_held.to_string(), "no image held for index 1");
+        let refused = VecImage(PARTIAL_ENTRY_IMAGE.to_vec());
+        let size: SequenceError<BusFault> = FifoImagePush::new(
+            &refused,
+            CMS,
+            ImageSizeAlignment::ENTRY,
+            FifoChunkCap::UsableCapacity,
+        )
+        .err()
+        .unwrap()
+        .into();
+        assert_eq!(size.to_string(), "image of 3 bytes refused");
+        let limit: SequenceError<BusFault> = SequenceError::ImageLimit(index(2));
+        assert_eq!(
+            limit.to_string(),
+            "image limit reached at the request for index 2"
+        );
         assert_eq!(
             SequenceError::<BusFault>::SequenceEnded.to_string(),
             "the sequence has ended"
