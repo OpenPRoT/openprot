@@ -7,11 +7,59 @@
 //! transitions that were tried from the OTP memory when it comes out of
 //! reset. [`LcCtrl::state`] and [`LcCtrl::transition_count`] return them.
 //!
-//! The driver does not start a transition. It does not read the hardware
-//! revision, the device ID, the manufacturing state or `LC_ID_STATE`.
+//! [`LcCtrl::transition`] asks the controller to move the device to another
+//! state. The driver claims the transition interface, which the controller
+//! shares with its JTAG TAP, writes the target state and a token, and starts
+//! the transition. The controller then works in this order (`lc_ctrl_fsm.sv`):
+//!
+//! 1. It writes the transition count, incremented by one, to the OTP memory.
+//!    It does not go on if the count is at its largest value, 24.
+//! 2. It checks that the device can go from its state to the target state
+//!    (`TransTokenIdxMatrix` in `lc_ctrl_pkg.sv`).
+//! 3. It hashes the token and compares the hash with the one that this
+//!    transition needs. The hash is in the OTP memory, or it is a constant of
+//!    the RTL.
+//! 4. It writes the target state to the OTP memory.
+//!
+//! A transition that fails in step 2 or 3 has used up one count. After a
+//! transition that the controller started, whether it failed or not, the
+//! controller takes no other transition until it is reset. [`LcCtrl::state`]
+//! returns [`Reported::PostTransition`], and [`LcCtrl::transition_count`]
+//! returns `None`. The controller reads the target state from the OTP memory
+//! at its next reset.
+//!
+//! A transition to [`State::Scrap`] or [`State::Rma`] needs the physical
+//! presence input of the controller (`Allow_RMA_or_SCRAP_on_PPD`). Without
+//! it, a transition to `Scrap` ends with [`Status::state_error`] and a
+//! transition to `Rma` with [`Status::flash_rma_error`].
+//!
+//! The TAP can read the token registers while it holds the claim, and it can
+//! take the claim when software does not hold it. The controller clears the
+//! token registers only on reset, and it does not let software write them
+//! after a transition has started. The driver keeps the claim after it has
+//! started a transition, so the TAP cannot read the token before the reset.
+//!
+//! The driver writes 0 to `TRANSITION_CTRL` before a transition, so the
+//! transition is not a volatile raw unlock, which would leave the OTP memory
+//! as it is. A request for the external clock stays set until reset once the
+//! TAP has made one, and the driver cannot clear it.
+//!
+//! The driver does not use the OTP vendor test registers or
+//! `CLAIM_TRANSITION_IF_REGWEN`. It does not read the hardware revision, the
+//! device ID, the manufacturing state or `LC_ID_STATE`.
+//!
+//! The emulator's model differs from the controller:
+//!
+//! - After a transition it reports the incremented transition count, and
+//!   after one that succeeded it keeps the `READY` bit of the status register
+//!   set.
+//! - It takes fewer transitions than `TransTokenIdxMatrix` allows. From
+//!   `Raw`, for example, it goes to `TestUnlocked0` and not to
+//!   `TestUnlocked1`.
 
 #![cfg_attr(not(test), no_std)]
 
+use core::fmt;
 use core::marker::PhantomData;
 use core::mem::offset_of;
 
@@ -20,6 +68,16 @@ use lc_ctrl::bits::Status as StatusReg;
 use tock_registers::LocalRegisterCopy;
 use veer_mmio::Register;
 pub use veer_mmio::{Mmio, MmioBlock};
+
+/// Status reads that one transition may take.
+pub const TRANSITION_POLLS: u32 = 1_000_000;
+
+/// The value of `CLAIM_TRANSITION_IF` that claims the transition interface
+/// (`MuBi8True`).
+const CLAIMED: u32 = 0x96;
+
+/// The low bit of `TRANSITION_CMD`, which starts a transition.
+const START: u32 = 1;
 
 /// Bits of one copy of a state in `LC_STATE` and `TRANSITION_TARGET`.
 const STATE_BITS: u32 = 5;
@@ -38,6 +96,24 @@ const STATUS_ERRORS: u32 = 0xff0;
 pub enum Reg {
     /// `STATUS`.
     Status,
+    /// `CLAIM_TRANSITION_IF`. A write of `MuBi8True` claims the transition
+    /// interface for software unless the TAP holds it.
+    ClaimTransitionIf,
+    /// `TRANSITION_CMD`. A write of 1 starts a transition.
+    TransitionCmd,
+    /// `TRANSITION_CTRL`: the requests for the external clock and for a
+    /// volatile raw unlock.
+    TransitionCtrl,
+    /// `TRANSITION_TOKEN_0`: bits 31 to 0 of the token.
+    TransitionToken0,
+    /// `TRANSITION_TOKEN_1`: bits 63 to 32 of the token.
+    TransitionToken1,
+    /// `TRANSITION_TOKEN_2`: bits 95 to 64 of the token.
+    TransitionToken2,
+    /// `TRANSITION_TOKEN_3`: bits 127 to 96 of the token.
+    TransitionToken3,
+    /// `TRANSITION_TARGET`: six copies of the target state.
+    TransitionTarget,
     /// `LC_STATE`: six copies of the state.
     LcState,
     /// `LC_TRANSITION_CNT`.
@@ -51,6 +127,14 @@ impl Reg {
         use lc_ctrl::regs::LcCtrl;
         match self {
             Reg::Status => offset_of!(LcCtrl, status),
+            Reg::ClaimTransitionIf => offset_of!(LcCtrl, claim_transition_if),
+            Reg::TransitionCmd => offset_of!(LcCtrl, transition_cmd),
+            Reg::TransitionCtrl => offset_of!(LcCtrl, transition_ctrl),
+            Reg::TransitionToken0 => offset_of!(LcCtrl, transition_token_0),
+            Reg::TransitionToken1 => offset_of!(LcCtrl, transition_token_1),
+            Reg::TransitionToken2 => offset_of!(LcCtrl, transition_token_2),
+            Reg::TransitionToken3 => offset_of!(LcCtrl, transition_token_3),
+            Reg::TransitionTarget => offset_of!(LcCtrl, transition_target),
             Reg::LcState => offset_of!(LcCtrl, lc_state),
             Reg::LcTransitionCnt => offset_of!(LcCtrl, lc_transition_cnt),
         }
@@ -62,6 +146,14 @@ impl Register for Reg {
         Reg::offset(self)
     }
 }
+
+/// The token registers, from the low word of the token to the high word.
+const TOKEN_REGS: [Reg; 4] = [
+    Reg::TransitionToken0,
+    Reg::TransitionToken1,
+    Reg::TransitionToken2,
+    Reg::TransitionToken3,
+];
 
 /// A lifecycle state that the OTP memory can hold. The discriminant is the
 /// number of the state in `LC_STATE` and `TRANSITION_TARGET`
@@ -153,6 +245,30 @@ fn replicate(index: u32) -> u32 {
     value
 }
 
+/// A token for a transition: 128 bits, with the least significant word
+/// first.
+///
+/// `Debug` does not print the token, and the type has no comparison.
+#[derive(Clone)]
+pub struct Token([u32; 4]);
+
+impl Token {
+    /// The token of a transition that needs no token. The controller checks
+    /// that the token registers hold it.
+    pub const ZERO: Token = Token([0; 4]);
+
+    /// `words[0]` holds bits 31 to 0 of the token.
+    pub const fn new(words: [u32; 4]) -> Self {
+        Self(words)
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(..)")
+    }
+}
+
 /// A copy of the status register.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Status(u32);
@@ -231,6 +347,23 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// The controller is not initialized, is in [`State::Scrap`], has
+    /// started a transition since its last reset, or reports an error. The
+    /// driver wrote no register. The status is the one that the driver read.
+    NotReady(Status),
+    /// The driver could not claim the transition interface: the TAP holds
+    /// it, or `CLAIM_TRANSITION_IF_REGWEN` is clear. No transition started.
+    Claim,
+    /// The controller started the transition and reported neither success
+    /// nor an error in time. The transition may still end either way.
+    Timeout,
+    /// The controller started the transition and ended it with an error. The
+    /// status holds the error bits.
+    Failed(Status),
+}
+
 /// The lifecycle controller.
 pub struct LcCtrl<M: Mmio<Reg> = MmioBlock<Reg>> {
     mmio: M,
@@ -245,12 +378,13 @@ impl LcCtrl<MmioBlock<Reg>> {
     /// # Safety
     ///
     /// The `lc_ctrl` register block must be at `base` and stay mapped for
-    /// the caller.
+    /// the caller, and no other code on the MCU may use the transition
+    /// interface.
     pub const unsafe fn new(base: usize) -> Self {
-        // SAFETY: the caller guarantees that the block is mapped. The driver
-        // only reads the registers in `Reg`, and a read of one of them has no
-        // effect on the controller, so other code can use the controller at
-        // the same time.
+        // SAFETY: the caller guarantees that the block is mapped and that
+        // nothing else on the MCU uses the transition registers. A read of
+        // one of the other registers in `Reg` has no effect on the
+        // controller.
         Self::with_mmio(unsafe { MmioBlock::new(base) })
     }
 }
@@ -299,6 +433,71 @@ impl<M: Mmio<Reg>> LcCtrl<M> {
         }
         u8::try_from(count).ok()
     }
+
+    /// Moves the device to the state `target`. The new state takes effect
+    /// when the controller is reset. The function returns when the
+    /// controller has written the state to the OTP memory.
+    ///
+    /// The change is permanent: the OTP memory cannot go back to an earlier
+    /// state or count. See the module documentation for what the controller
+    /// checks and in which order.
+    ///
+    /// `token` is the token that the transition from the current state to
+    /// `target` needs, or [`Token::ZERO`] if it needs none.
+    ///
+    /// The driver holds the claim of the transition interface from the time
+    /// it starts a transition until the controller is reset.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotReady`] and [`Error::Claim`]: no transition started, and
+    ///   the OTP memory is unchanged. After `Claim`, a later call can succeed
+    ///   if the TAP has released the transition interface.
+    /// - [`Error::Failed`]: the transition did not take place. The controller
+    ///   writes the incremented transition count to the OTP memory before it
+    ///   checks the target and the token, so a failure with
+    ///   [`Status::transition_error`], [`Status::token_error`] or
+    ///   [`Status::flash_rma_error`] has used up one count.
+    /// - [`Error::Timeout`]: the driver read the status [`TRANSITION_POLLS`]
+    ///   times without a result. [`status`](Self::status) shows the result
+    ///   when the controller has one.
+    ///
+    /// After `Failed` and `Timeout`, every call returns `NotReady` until the
+    /// controller is reset. In [`State::Scrap`] every call returns
+    /// `NotReady`. A `NotReady` from a controller that is not initialized
+    /// goes away without a reset. The status in `NotReady` shows the cause.
+    pub fn transition(&mut self, target: State, token: &Token) -> Result<(), Error> {
+        let status = self.status();
+        if !status.initialized()
+            || !status.ready()
+            || status.transition_successful()
+            || status.errors() != 0
+        {
+            return Err(Error::NotReady(status));
+        }
+        self.mmio.write(Reg::ClaimTransitionIf, CLAIMED);
+        if self.mmio.read(Reg::ClaimTransitionIf) & 0xff != CLAIMED {
+            return Err(Error::Claim);
+        }
+        self.mmio.write(Reg::TransitionCtrl, 0);
+        self.mmio
+            .write(Reg::TransitionTarget, replicate(u32::from(target.index())));
+        for (reg, word) in TOKEN_REGS.into_iter().zip(token.0) {
+            self.mmio.write(reg, word);
+        }
+        self.mmio.write(Reg::TransitionCmd, START);
+        for _ in 0..TRANSITION_POLLS {
+            let status = self.status();
+            if status.transition_successful() {
+                return Ok(());
+            }
+            if status.errors() != 0 {
+                return Err(Error::Failed(status));
+            }
+            core::hint::spin_loop();
+        }
+        Err(Error::Timeout)
+    }
 }
 
 #[cfg(test)]
@@ -307,6 +506,7 @@ mod tests {
 
     use super::*;
 
+    const MUBI8_FALSE: u32 = 0x69;
     const POST_TRANSITION: u32 = 21;
     const ESCALATE: u32 = 22;
     const INVALID: u32 = 23;
@@ -323,54 +523,165 @@ mod tests {
     const BUS_INTEGRITY_ERROR: u32 = 1 << 10;
     const OTP_PARTITION_ERROR: u32 = 1 << 11;
 
-    /// The registers of `lc_ctrl.sv` that the driver reads.
+    /// Status reads for which the model works on a transition.
+    const BUSY_READS: u32 = 3;
+
+    const TOKEN: [u32; 4] = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444];
+
+    /// The registers of `lc_ctrl.sv` and the transition FSM of
+    /// `lc_ctrl_fsm.sv`, for a device that can make one transition.
     struct Model {
         /// The state and the count that the controller read from the OTP
         /// memory.
         state: u32,
         count: u32,
+        /// The state and the count in the OTP memory.
+        otp_state: u32,
+        otp_count: u32,
         initialized: bool,
+        /// The FSM is in its idle state.
+        idle: bool,
+        /// The status bits of a transition and of errors.
+        result: u32,
+        /// The result of the transition that runs, and the status reads
+        /// until the status shows it.
+        pending: Option<(u32, u32)>,
+        /// `CLAIM_TRANSITION_IF` as software reads it.
+        claim: u32,
+        tap_claimed: bool,
+        target: u32,
+        token: [u32; 4],
+        /// The target and the token of the transition that the device can
+        /// make.
+        allowed: (u32, [u32; 4]),
+        /// The controller does not end a transition.
+        hangs: bool,
         /// A value for `LC_STATE` in place of the one of the controller.
         lc_state: Option<u32>,
+        writes: Vec<(Reg, u32)>,
     }
 
     struct FakeLc(RefCell<Model>);
 
     impl FakeLc {
-        /// A device in `state` with `count` transitions tried.
-        fn new(state: State, count: u32) -> Self {
+        /// A device in `state` with `count` transitions tried, which can go
+        /// to `target` with `token`.
+        fn new(state: State, count: u32, target: State, token: [u32; 4]) -> Self {
+            let state = u32::from(state.index());
             Self(RefCell::new(Model {
-                state: u32::from(state.index()),
+                state,
                 count,
+                otp_state: state,
+                otp_count: count,
                 initialized: true,
+                idle: true,
+                result: 0,
+                pending: None,
+                claim: MUBI8_FALSE,
+                tap_claimed: false,
+                target: 0,
+                token: [0; 4],
+                allowed: (u32::from(target.index()), token),
+                hangs: false,
                 lc_state: None,
+                writes: Vec::new(),
             }))
         }
 
-        /// A device in `Dev`.
+        /// A device in `Dev` that can go to `Prod` with [`TOKEN`].
         fn dev() -> Self {
-            Self::new(State::Dev, 5)
+            Self::new(State::Dev, 5, State::Prod, TOKEN)
+        }
+    }
+
+    impl Model {
+        fn start(&mut self) {
+            self.idle = false;
+            if self.hangs {
+                return;
+            }
+            let scrap = replicate(u32::from(State::Scrap.index()));
+            let result = if self.count == MAX_COUNT && self.target != scrap {
+                COUNT_ERROR
+            } else {
+                self.otp_count = (self.count + 1).min(MAX_COUNT);
+                if self.target != replicate(self.allowed.0) {
+                    TRANSITION_ERROR
+                } else if self.token != self.allowed.1 {
+                    TOKEN_ERROR
+                } else {
+                    self.otp_state = self.allowed.0;
+                    SUCCESSFUL
+                }
+            };
+            self.pending = Some((result, BUSY_READS));
         }
     }
 
     impl Mmio<Reg> for FakeLc {
         fn read(&self, reg: Reg) -> u32 {
-            let m = self.0.borrow();
+            let mut m = self.0.borrow_mut();
             match reg {
-                Reg::Status if m.initialized => INITIALIZED | READY,
-                Reg::Status => 0,
+                Reg::Status => {
+                    if let Some((result, reads)) = m.pending {
+                        if reads == 0 {
+                            m.result |= result;
+                            m.pending = None;
+                        } else {
+                            m.pending = Some((result, reads - 1));
+                        }
+                    }
+                    let mut status = m.result;
+                    if m.initialized {
+                        status |= INITIALIZED;
+                    }
+                    if m.idle {
+                        status |= READY;
+                    }
+                    status
+                }
+                Reg::ClaimTransitionIf => m.claim,
                 Reg::LcState => match m.lc_state {
                     Some(value) => value,
                     None if !m.initialized => replicate(INVALID),
+                    None if !m.idle => replicate(POST_TRANSITION),
                     None => replicate(m.state),
                 },
-                Reg::LcTransitionCnt if m.initialized => m.count,
-                Reg::LcTransitionCnt => 31,
+                Reg::LcTransitionCnt => {
+                    if m.initialized && m.idle {
+                        m.count
+                    } else {
+                        31
+                    }
+                }
+                // Software reads these registers only while it holds the
+                // claim, and the driver does not read them.
+                _ => 0,
             }
         }
 
-        fn write(&mut self, reg: Reg, _value: u32) {
-            panic!("the driver wrote {reg:?}");
+        fn write(&mut self, reg: Reg, value: u32) {
+            let mut m = self.0.borrow_mut();
+            m.writes.push((reg, value));
+            if reg == Reg::ClaimTransitionIf {
+                if !m.tap_claimed {
+                    m.claim = value & 0xff;
+                }
+                return;
+            }
+            // `TRANSITION_REGWEN`.
+            if m.claim != CLAIMED || !m.idle {
+                return;
+            }
+            match reg {
+                Reg::TransitionTarget => m.target = value,
+                Reg::TransitionToken0 => m.token[0] = value,
+                Reg::TransitionToken1 => m.token[1] = value,
+                Reg::TransitionToken2 => m.token[2] = value,
+                Reg::TransitionToken3 => m.token[3] = value,
+                Reg::TransitionCmd if value & START != 0 => m.start(),
+                _ => {}
+            }
         }
     }
 
@@ -387,6 +698,13 @@ mod tests {
     #[test]
     fn register_offsets_match_the_generated_block() {
         assert_eq!(Reg::Status.offset(), 0x4);
+        assert_eq!(Reg::ClaimTransitionIf.offset(), 0xc);
+        assert_eq!(Reg::TransitionCmd.offset(), 0x14);
+        assert_eq!(Reg::TransitionCtrl.offset(), 0x18);
+        for (i, reg) in TOKEN_REGS.into_iter().enumerate() {
+            assert_eq!(reg.offset(), 0x1c + 4 * i);
+        }
+        assert_eq!(Reg::TransitionTarget.offset(), 0x2c);
         assert_eq!(Reg::LcState.offset(), 0x38);
         assert_eq!(Reg::LcTransitionCnt.offset(), 0x3c);
     }
@@ -438,11 +756,11 @@ mod tests {
         assert_eq!(lc.state(), Reported::State(State::Dev));
         assert_eq!(lc.transition_count(), Some(5));
 
-        let lc = driver(FakeLc::new(State::Raw, 0));
+        let lc = driver(FakeLc::new(State::Raw, 0, State::TestUnlocked0, TOKEN));
         assert_eq!(lc.state(), Reported::State(State::Raw));
         assert_eq!(lc.transition_count(), Some(0));
 
-        let lc = driver(FakeLc::new(State::Prod, 24));
+        let lc = driver(FakeLc::new(State::Prod, 24, State::Scrap, [0; 4]));
         assert_eq!(lc.transition_count(), Some(24));
     }
 
@@ -475,5 +793,171 @@ mod tests {
             assert_eq!(status(1 << bit).errors(), 1 << bit);
         }
         assert_eq!(status(0x1234).bits(), 0x1234);
+    }
+
+    #[test]
+    fn a_transition_writes_the_target_and_the_token_and_starts() {
+        let mut lc = driver(FakeLc::dev());
+        assert_eq!(lc.transition(State::Prod, &Token::new(TOKEN)), Ok(()));
+        assert_eq!(
+            lc.mmio.0.borrow().writes,
+            [
+                (Reg::ClaimTransitionIf, CLAIMED),
+                (Reg::TransitionCtrl, 0),
+                (Reg::TransitionTarget, replicate(17)),
+                (Reg::TransitionToken0, TOKEN[0]),
+                (Reg::TransitionToken1, TOKEN[1]),
+                (Reg::TransitionToken2, TOKEN[2]),
+                (Reg::TransitionToken3, TOKEN[3]),
+                (Reg::TransitionCmd, START),
+            ]
+        );
+        let m = lc.mmio.0.borrow();
+        assert_eq!((m.otp_state, m.otp_count), (17, 6));
+    }
+
+    #[test]
+    fn after_a_transition_the_controller_is_in_post_transition() {
+        let mut lc = driver(FakeLc::dev());
+        assert_eq!(lc.transition(State::Prod, &Token::new(TOKEN)), Ok(()));
+        let status = lc.status();
+        assert!(status.transition_successful());
+        assert!(!status.ready());
+        assert_eq!(lc.state(), Reported::PostTransition);
+        assert_eq!(lc.transition_count(), None);
+        // The driver keeps the claim, so the TAP cannot read the token.
+        assert_eq!(lc.mmio.0.borrow().claim, CLAIMED);
+
+        lc.mmio.0.borrow_mut().writes.clear();
+        assert_eq!(
+            lc.transition(State::ProdEnd, &Token::ZERO),
+            Err(Error::NotReady(status))
+        );
+        assert!(lc.mmio.0.borrow().writes.is_empty());
+    }
+
+    #[test]
+    fn a_transition_without_a_token_takes_the_zero_token() {
+        let mut lc = driver(FakeLc::new(State::Prod, 3, State::Scrap, [0; 4]));
+        assert_eq!(lc.transition(State::Scrap, &Token::ZERO), Ok(()));
+        assert_eq!(lc.mmio.0.borrow().token, [0; 4]);
+
+        let mut lc = driver(FakeLc::new(State::Prod, 3, State::Scrap, [0; 4]));
+        let Err(Error::Failed(status)) = lc.transition(State::Scrap, &Token::new(TOKEN)) else {
+            panic!("a transition without a token took a token");
+        };
+        assert!(status.token_error());
+    }
+
+    #[test]
+    fn does_not_start_a_transition_when_the_controller_is_not_ready() {
+        let not_ready: [fn(&mut Model); 4] = [
+            |m| m.initialized = false,
+            |m| m.idle = false,
+            |m| m.result = SUCCESSFUL,
+            |m| m.result = OTP_PARTITION_ERROR,
+        ];
+        for set in not_ready {
+            let fake = FakeLc::dev();
+            set(&mut fake.0.borrow_mut());
+            let mut lc = driver(fake);
+            let status = lc.status();
+            assert_eq!(
+                lc.transition(State::Prod, &Token::new(TOKEN)),
+                Err(Error::NotReady(status))
+            );
+            let m = lc.mmio.0.borrow();
+            assert!(m.writes.is_empty());
+            assert_eq!((m.otp_state, m.otp_count), (16, 5));
+        }
+    }
+
+    #[test]
+    fn does_not_start_a_transition_when_the_tap_holds_the_claim() {
+        let fake = FakeLc::dev();
+        fake.0.borrow_mut().tap_claimed = true;
+        let mut lc = driver(fake);
+        assert_eq!(
+            lc.transition(State::Prod, &Token::new(TOKEN)),
+            Err(Error::Claim)
+        );
+        {
+            let m = lc.mmio.0.borrow();
+            assert_eq!(m.writes, [(Reg::ClaimTransitionIf, CLAIMED)]);
+            assert_eq!((m.otp_state, m.otp_count), (16, 5));
+        }
+
+        // The TAP has released the transition interface.
+        lc.mmio.0.borrow_mut().tap_claimed = false;
+        assert_eq!(lc.transition(State::Prod, &Token::new(TOKEN)), Ok(()));
+    }
+
+    #[test]
+    fn a_wrong_token_fails_the_transition_and_uses_a_count() {
+        let mut lc = driver(FakeLc::dev());
+        let mut token = TOKEN;
+        token.swap(0, 3);
+        let Err(Error::Failed(status)) = lc.transition(State::Prod, &Token::new(token)) else {
+            panic!("the transition did not fail");
+        };
+        assert!(status.token_error());
+        assert_eq!(status.errors(), TOKEN_ERROR);
+        assert!(!status.transition_successful());
+        let m = lc.mmio.0.borrow();
+        assert_eq!((m.otp_state, m.otp_count), (16, 6));
+        drop(m);
+        assert_eq!(lc.state(), Reported::PostTransition);
+        let status = lc.status();
+        assert!(status.token_error());
+        assert_eq!(
+            lc.transition(State::Prod, &Token::new(TOKEN)),
+            Err(Error::NotReady(status))
+        );
+    }
+
+    #[test]
+    fn a_target_that_the_state_cannot_reach_fails_the_transition() {
+        let mut lc = driver(FakeLc::dev());
+        let Err(Error::Failed(status)) = lc.transition(State::Raw, &Token::ZERO) else {
+            panic!("the transition did not fail");
+        };
+        assert!(status.transition_error());
+        let m = lc.mmio.0.borrow();
+        assert_eq!((m.otp_state, m.otp_count), (16, 6));
+    }
+
+    #[test]
+    fn a_full_count_fails_the_transition() {
+        let mut lc = driver(FakeLc::new(State::Dev, 24, State::Prod, TOKEN));
+        let Err(Error::Failed(status)) = lc.transition(State::Prod, &Token::new(TOKEN)) else {
+            panic!("the transition did not fail");
+        };
+        assert!(status.transition_count_error());
+        let m = lc.mmio.0.borrow();
+        assert_eq!((m.otp_state, m.otp_count), (16, 24));
+    }
+
+    #[test]
+    fn a_transition_that_does_not_end_times_out() {
+        let fake = FakeLc::dev();
+        fake.0.borrow_mut().hangs = true;
+        let mut lc = driver(fake);
+        assert_eq!(
+            lc.transition(State::Prod, &Token::new(TOKEN)),
+            Err(Error::Timeout)
+        );
+        assert_eq!(lc.mmio.0.borrow().claim, CLAIMED);
+        let status = lc.status();
+        assert!(!status.ready());
+        assert_eq!(
+            lc.transition(State::Prod, &Token::new(TOKEN)),
+            Err(Error::NotReady(status))
+        );
+    }
+
+    #[test]
+    fn debug_does_not_print_a_token() {
+        let text = format!("{:?}", Token::new(TOKEN));
+        assert_eq!(text, "Token(..)");
     }
 }
