@@ -1,0 +1,66 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// AST10x0 I3C userspace target spike (device B).
+//
+// One process owns the I3C bus 2 controller block. The kernel only applies the
+// pinmux. The process polls the interrupt dispatch itself, so it takes no
+// interrupt object.
+{
+    arch: {
+        type: "armv7m",
+        vector_table_start_address: 0x00000000,
+        vector_table_size_bytes: 1792,
+    },
+    kernel: {
+        flash_start_address: 0x00000700,
+        flash_size_bytes: 129280,
+        // Kernel RAM starts where the app's flash ends and ends where the
+        // process's RAM begins; the process ends at 0xa0000.
+        ram_start_address: 0x00028000,
+        ram_size_bytes: 425984,
+    },
+    apps: [
+        {
+            name: "i3c_user_target",
+            flash_size_bytes: 32768,
+            processes: [
+                {
+                    name: "i3c_user_target_process",
+                    ram_size_bytes: 65536,
+                    objects: [
+                        {
+                            type: "thread",
+                            name: "i3c_user_target_thread",
+                            kernel_stack_size_bytes: 4096,
+                        },
+                    ],
+                    memory_mappings: [
+                        // I3C global registers (reset and clock gating for each bus).
+                        {
+                            name: "i3c_global_regs",
+                            type: "device",
+                            start_address: 0x7e7a0000,
+                            size_bytes: 0x1000,
+                        },
+                        // I3C bus 2 controller block (PAC I3c2).
+                        {
+                            name: "i3c2_regs",
+                            type: "device",
+                            start_address: 0x7e7a4000,
+                            size_bytes: 0x1000,
+                        },
+                        // The driver's init writes the I3C reset and clock bits in
+                        // the SCU, behind its own unlock.
+                        {
+                            name: "scu_regs",
+                            type: "device",
+                            start_address: 0x7e6e2000,
+                            size_bytes: 0x1000,
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+}
