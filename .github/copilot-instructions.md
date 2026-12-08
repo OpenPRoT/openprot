@@ -8,7 +8,7 @@
 - [ ] Tests verify error handling paths, not just happy paths
 - [ ] Unsafe code blocks are documented with safety comments
 - [ ] Hardware register access uses proper volatile operations
-- [ ] Raw MMIO stays inside the target's designated boundary module; drivers use its safe typed API and take ownership of the peripheral instead of adding `unsafe` constructors. Added lines are held to this even in files that already violate it. Also flag register access through an accessor outside the boundary and `unsafe` without a `// SAFETY:` comment directly above it. Follow `docs/src/design/mmio.md` and the target's `target/<name>/MMIO.md`
+- [ ] Raw MMIO stays inside the target's designated boundary module; drivers use its safe typed API and take ownership of the peripheral instead of adding `unsafe` constructors. Added lines are held to this even in files that already violate it. Also flag register access through an accessor outside the boundary and `unsafe` without a `// SAFETY:` comment directly above it. Follow `docs/src/design/mmio.md` and the target's `target/<name>/MMIO.md` (`product/caliptra_mcu/MMIO.md` for Caliptra MCU)
 - [ ] Cryptographic operations use constant-time implementations where applicable
 - [ ] Code is no_std compatible (no heap allocation: Vec, HashMap, String, etc.)
 - [ ] Fixed-size arrays and heapless collections used instead of dynamic allocation

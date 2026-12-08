@@ -19,7 +19,8 @@ of the project.
     clients follow, so that a server never ranks below its clients.
 -   [**MMIO Policy**](./mmio.md): Where raw register access is allowed, the
     ownership and safety invariants at that boundary, prohibited patterns, and
-    how they are enforced. Targets add their own rules in `target/<name>/MMIO.md`.
+    how they are enforced. Targets add their own rules in
+    `target/<name>/MMIO.md`, or `product/caliptra_mcu/MMIO.md` for Caliptra MCU.
 -   [**OCP Recovery: the eRoT as Device**](./ocp-recovery-device.md):
     The eRoT as the Device of the OCP Recovery interface, which a
     Recovery Agent on the platform drives. Covers the streaming sequence,
