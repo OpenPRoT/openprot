@@ -115,7 +115,7 @@
         }
       },
       "targets": [
-        "//target/veer/..."
+        "//product/caliptra_mcu/..."
       ]
     },
     {
@@ -135,7 +135,7 @@
         }
       },
       "targets": [
-        "//target/veer/..."
+        "//product/caliptra_mcu/..."
       ]
     },
     {

@@ -3,7 +3,7 @@
 Tests the AST10x0 FMC CS0 and CS1 flash through the flash HAL, without IPC.
 The test runs in the kernel with one `Ast10x0FmcFlashDriver` per chip select,
 both created from one `FmcController` and wrapped in `BlockingFlash`.
-This is the AST10x0 counterpart of `target/veer/tests/flash`.
+This is the AST10x0 counterpart of `product/caliptra_mcu/tests/flash`.
 [`flash_service`](../flash_service/README.md) covers the same flash over IPC.
 
 The test takes the sector and program page from the flash, which the driver

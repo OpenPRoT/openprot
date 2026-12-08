@@ -25,7 +25,7 @@ def _caliptra_repos_impl(module_ctx):
         remote = "https://github.com/chipsalliance/caliptra-mcu-sw",
         patches = [
             # Lets a host test fill and drain the MCU recovery FIFO in
-            # streaming boot (//target/veer/tests/ocp_recovery)
+            # streaming boot (//product/caliptra_mcu/tests/ocp_recovery)
             "//third_party/caliptra/caliptra-mcu-sw:emulator_i3c_recovery_fifo.patch",
         ],
         patch_args = ["-p0"],

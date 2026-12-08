@@ -127,7 +127,7 @@ in `rust-project.json`. Check, in order:
    |-------------------------|---------------------------------|
    | `target/ast10x0/`       | `--config=virt_ast10x0`         |
    | `target/earlgrey/`      | `--config=k_earlgrey`           |
-   | `target/veer/`          | `--config=k_veer`               |
+   | `product/caliptra_mcu/` | `--config=k_veer`               |
 
 3. **No config exists for your target?** Add one to `.bazelrc` next to the existing
    ones. It must use the `common:` prefix, not just `build:`, so the setting also

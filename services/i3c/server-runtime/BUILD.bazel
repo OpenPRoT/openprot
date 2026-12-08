@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//target:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
+load("//product:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
 
 # The single kernel-tagged i3c server crate: wraps i3c_server::{Server, dispatch}
 # in a util_service::ServiceLoop and adds the IRQ->latch->USER wake. One IPC

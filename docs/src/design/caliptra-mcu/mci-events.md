@@ -8,9 +8,9 @@ causes each one, and what the OpenPRoT runtime image does about it.
 
 The code is in two places:
 
-- [`target/veer/peripherals/mci.rs`](https://github.com/OpenPRoT/openprot/blob/main/target/veer/peripherals/mci.rs)
+- [`product/caliptra_mcu/peripherals/mci.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/peripherals/mci.rs)
   is the driver, `veer_mci`. The names in the tables below are its constants.
-- [`target/veer/runtime/target.rs`](https://github.com/OpenPRoT/openprot/blob/main/target/veer/runtime/target.rs)
+- [`product/caliptra_mcu/runtime/target.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/runtime/target.rs)
   is the runtime image. Its kernel enables and handles the MCI interrupt.
 
 The causes on this page come from the RTL of the Caliptra Subsystem:
@@ -243,7 +243,7 @@ the vector before it starts the image. On the VCK190, the ROM runs again
 after the interrupt and jumps to the image that is in MCU SRAM, which it
 does not load again.
 
-The entry code of the image (`target/veer/entry.rs`) reads the status of the
+The entry code of the image (`product/caliptra_mcu/entry.rs`) reads the status of the
 watchdog before the kernel starts. If timer 2 has timed out, the entry code
 spins and the kernel does not start. The image runs again only after the SoC
 resets or power-cycles the subsystem.
@@ -274,18 +274,18 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 
 | Test | What it checks |
 |---|---|
-| `//target/veer/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
-| `//target/veer/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
-| `//target/veer/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
+| `//product/caliptra_mcu/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
+| `//product/caliptra_mcu/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
+| `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
 
 The test program of the runtime test runs outside the MCU and reaches the
 MCI registers through the hardware model of caliptra-mcu-sw. The last two
 tests have an `_emulator` and an `_fpga` target each:
 
 ```bash
-bazel test //target/veer/peripherals:mci_test
-bazel test //target/veer/tests/mci:mci_test_emulator //target/veer/runtime:runtime_test_emulator
-bazel test --config=fpga //target/veer/tests/mci:mci_test_fpga //target/veer/runtime:runtime_test_fpga
+bazel test //product/caliptra_mcu/peripherals:mci_test
+bazel test //product/caliptra_mcu/tests/mci:mci_test_emulator //product/caliptra_mcu/runtime:runtime_test_emulator
+bazel test --config=fpga //product/caliptra_mcu/tests/mci:mci_test_fpga //product/caliptra_mcu/runtime:runtime_test_fpga
 ```
 
 The tests have these limits:
@@ -293,7 +293,7 @@ The tests have these limits:
 - Every event is raised through a trigger register. None of these tests
   makes the hardware raise one.
 - The emulator does not model the aggregated errors or the hardware error
-  records, so `//target/veer/tests/mci:mci_test` checks the aggregated errors
+  records, so `//product/caliptra_mcu/tests/mci:mci_test` checks the aggregated errors
   only on the FPGA. See
   [caliptra-mcu-sw issue 2378](https://github.com/chipsalliance/caliptra-mcu-sw/issues/2378).
 - The runtime test raises the `INTERNAL` error event. None of these tests

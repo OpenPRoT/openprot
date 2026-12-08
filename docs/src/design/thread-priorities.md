@@ -67,7 +67,7 @@ Pigweed's behaviour, read from `pw_kernel/kernel/scheduler/` and
 
 ## Example: MCTP over I3C
 
-`target/veer/tests/mctp_i3c/system.json5.tmpl`:
+`product/caliptra_mcu/tests/mctp_i3c/system.json5.tmpl`:
 
 | Thread | Level | Role |
 |---|---|---|

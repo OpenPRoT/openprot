@@ -66,6 +66,7 @@ openprot/
 ├── drivers/                  # Chip-independent driver APIs, clients, and servers
 ├── hal/                      # Hardware abstraction trait crates
 ├── presubmit/                # Python presubmit scripts
+├── product/                  # Caliptra MCU (caliptra_mcu/) and Bazel files shared by all chips
 ├── services/                 # Protocol and service crates: APIs, clients, servers
 ├── target/                   # Per-chip backends, system images, and test runners
 ├── third_party/              # External code and its Bazel integration
@@ -76,7 +77,8 @@ openprot/
 The intent of the split is that hardware-facing contracts live under `hal/`
 or a driver's public API, and reusable protocol and service logic lives under
 `services/`. Silicon-specific backends, peripherals, linker scripts, system
-images, and test runners belong under `target/`. For example,
+images, and test runners belong under `target/`, or under
+`product/caliptra_mcu/` for Caliptra MCU. For example,
 `drivers/usart/` defines a target-agnostic interface while
 `target/ast10x0/backend/usart/` implements it for AST10x0.
 
@@ -131,10 +133,10 @@ for the authoritative workflow definitions.
 
 The veer target builds on Pigweed's microkernel and runtime crates:
 
-- `@pigweed//pw_kernel` — the microkernel running on `target/veer/`.
+- `@pigweed//pw_kernel` — the microkernel running on `product/caliptra_mcu/`.
   Provides scheduling, IPC channels, interrupt objects, userspace
   isolation, and the `#[entry]` / `#[process_entry]` macros. System images
-  are described declaratively in `system.json5` files (see `target/veer/`
+  are described declaratively in `system.json5` files (see `product/caliptra_mcu/`
   for examples) and assembled by Pigweed's `system_image()` macro.
 - `@pigweed//pw_log/rust:pw_log` — structured logging used throughout
   userspace and target code.
@@ -145,13 +147,14 @@ The veer target builds on Pigweed's microkernel and runtime crates:
 
 For a concrete cross-process example, see
 [`design/pw-kernel-ipc.md`](./design/pw-kernel-ipc.md) and
-[`target/veer/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/target/veer/ipc).
+[`product/caliptra_mcu/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/ipc).
 
 ## Targets
 
-Each silicon/SoC target lives under `target/<name>/` and provides its own
-linker script, entry point, `defs.bzl` helpers, register definitions, and
-test/runner tooling.
+Each silicon/SoC target lives under `target/<name>/`, or under
+`product/caliptra_mcu/` for Caliptra MCU, and provides its own linker script,
+entry point, `defs.bzl` helpers, register definitions, and test/runner
+tooling.
 
 - `target/ast10x0/` — ASPEED AST10x0. It contains board configuration,
   peripheral drivers, I2C and USART backends, PFR building blocks, and QEMU or
@@ -160,11 +163,11 @@ test/runner tooling.
 - `target/earlgrey/` — OpenTitan Earl Grey. QEMU tests run on every PR;
   Verilator-driven tests are gated behind the `verilator` tag and the
   corresponding workflow group (see `workflows.json`).
-- `target/veer/` — Caliptra VeeR-EL2. Built on `pw_kernel`. Tests under
-  `target/veer/tests/` run on the Caliptra emulator with
-  `bazel test //target/veer/...` and on a VCK190 FPGA with
-  `bazel test --config=fpga //target/veer/...`; see
-  [`target/veer/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/target/veer/tooling/fpga/README.md).
+- `product/caliptra_mcu/` — Caliptra VeeR-EL2. Built on `pw_kernel`. Tests under
+  `product/caliptra_mcu/tests/` run on the Caliptra emulator with
+  `bazel test //product/caliptra_mcu/...` and on a VCK190 FPGA with
+  `bazel test --config=fpga //product/caliptra_mcu/...`; see
+  [`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md).
 
 When adding a new target, prefer the `target/<name>/defs.bzl` helpers over
 hand-rolled `rust_binary` rules, and always set `target_compatible_with =

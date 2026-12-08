@@ -5,7 +5,7 @@ owns the FMC and serves its CS0 flash on the `flash_cs0` channel and its CS1
 flash on the `flash_cs1` channel, one `Server` per channel, through
 `services/flash/server-runtime`. Both drivers share one `FmcController`. A
 flash client process reaches each channel through `services/flash/client-ipc`. This is the AST10x0 counterpart of
-`target/veer/tests/flash_service`. The `smc/*` tests drive the controller
+`product/caliptra_mcu/tests/flash_service`. The `smc/*` tests drive the controller
 directly in one task and do not cover the IPC path.
 
 The client takes the sector size and flash size the server reports, which the

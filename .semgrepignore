@@ -7,6 +7,10 @@ xtask/
 # Ignore build artifacts
 target/
 
+# Ignore product/, which holds the same kind of code as the target/ source
+# directory that the entry above also matches.
+product/
+
 # Ignore external dependencies and examples
 external/
 
