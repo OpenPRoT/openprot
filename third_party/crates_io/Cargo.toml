@@ -64,7 +64,6 @@ subtle = { version = "2", default-features = false }
 
 # RustCrypto ECDSA crates
 ecdsa = { version = "0.17" }
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "arithmetic"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "arithmetic"] }
 
 # RustCrypto digest crates
