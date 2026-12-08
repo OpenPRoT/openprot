@@ -147,6 +147,24 @@ rust_library(
 )
 
 rust_library(
+    name = "lc_ctrl",
+    srcs = ["lc_ctrl.rs"],
+    crate_name = "veer_lc_ctrl",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//target/veer/registers",
+        "//third_party/caliptra:crate_tock-registers",
+    ],
+)
+
+# Host tests of the driver against a model of the controller's registers.
+rust_test(
+    name = "lc_ctrl_test",
+    crate = ":lc_ctrl",
+)
+
+rust_library(
     name = "mailbox",
     srcs = ["mailbox.rs"],
     crate_name = "veer_mailbox",
