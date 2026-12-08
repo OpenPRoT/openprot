@@ -1,150 +1,153 @@
 # PLDM-FD as IPC Server
 
 How the PLDM Firmware Device (FD) and the orchestrator communicate when the FD
-runs as an IPC server and the orchestrator is its client. Modeled on the MCTP
-server/client split: the FD process owns a dispatch loop that decodes IPC
-requests and routes them to the firmware-device state machine. The orchestrator
-talks to it through `ServiceCall` requests, each one signalling the caller's
-`WaitGroup` when it completes.
+runs as an IPC server and the orchestrator is its client. The FD answers the
+Update Agent (UA), the PLDM requester on the BMC, over MCTP. The design follows
+the MCTP server and client split. The FD process runs a dispatch loop that
+decodes IPC requests and routes them to the firmware-device state machine. The
+orchestrator sends each request as an async call over `AsyncTransport`, queued
+by a `Lane`, and the response raises a signal in the `WaitGroup` of the
+orchestrator.
 
-pldm-lib owns the firmware-device state machine and drives the PLDM protocol.
-It holds the phases and knows nothing about the orchestrator, which keeps it
-implementation agnostic. Our FdOps implementation runs in the FD process,
-executes the firmware operations and is the only place that names the
-orchestrator: `download_fw_data` writes chunks to flash via the device server.
-`verify` delegates to the crypto service, which reads the staged image from the
-device server itself. `apply` and `activate` take the board-specific logic from
-the platform driver trait and run it through the device server. The platform
-driver is a trait linked at build time, not a service; board-specific behavior
-enters via trait implementations. Before download via AcceptOffer, before
-verify and before apply, the FdOps implementation nudges the orchestrator and
-waits for an order, while pldm-lib keeps polling the same callback and the
-state machine stays in the phase it already reached. Activation is decided one
-step earlier, see below. The orchestrator is a
-gatekeeper: it can block any phase (e.g. refuse verify for an isolated component
-with RejectVerify; the FD reports it to the UA as a verify failure), but it does
-not execute the operations itself. The orchestrator never blocks: it must stay
-responsive to async events (e.g. CompromiseDetected). All outbound operations
-(IPC to FD, SVN bump, write filter) go through ServiceCall, and their
-completion signals sit in the orchestrator's WaitGroup alongside event signals.
-In transport, FdOps callbacks must not block for long: the UA can send
-CancelUpdate at any point, and the responder path in the FD has to stay live
-to answer it. Out of transport the one callback does block, for the reason the
-asymmetry bullet below gives.
+pldm-lib holds the firmware-device state machine with its phases and drives the
+PLDM protocol. pldm-lib knows nothing about the orchestrator, so pldm-lib stays
+platform independent. The FdOps implementation runs in the FD process and
+executes the firmware operations, and it is the only code in the FD process that
+talks to the orchestrator. `download_fw_data` writes chunks to flash through the
+device server. `verify` sends the check request to the crypto service, and the
+crypto service reads the staged image from the device server. `apply` and
+`activate` take the board-specific logic from the platform driver trait and run
+it through the device server. The platform driver is a trait linked at build
+time, not a service, and board-specific behaviour enters through trait
+implementations.
+
+Before the download, before verify and before apply, the FdOps implementation
+nudges the orchestrator and waits for an order (AcceptOffer, PerformVerify,
+PerformApply). pldm-lib keeps polling the same callback, and the state machine
+stays in the phase it entered. The orchestrator decides activation earlier, when
+apply finishes (section Activation reporting). The orchestrator can refuse any
+phase, for example RejectVerify for an isolated component, which the FD reports
+to the UA as a verify failure. The orchestrator executes none of the operations.
+
+The orchestrator waits on no call, so it handles an asynchronous event such as
+CompromiseDetected while an update runs. Each request the orchestrator sends, an
+op to the FD, the write range or the SVN floor write, is an async call, and its
+completion signal sits in the WaitGroup of the orchestrator next to the event
+signals. In transport, an FdOps callback returns on each poll and does not block
+on an order or a verdict, because the UA can send CancelUpdate at any point and
+the responder in the FD has to answer CancelUpdate. Out of transport the
+callback blocks for the whole sequence, for the reason the bullet on how the
+paths wait gives.
 
 Design decisions:
 
-- ServiceCall is the universal IPC primitive. Every cross-process request
-  (FdOps to device server, FdOps to crypto, orchestrator to FD) goes
-  through `ServiceCall<Req, Resp>`: `start()` is `channel_async_transact`,
-  `signal()` is READABLE on the initiator handle, which `start()` clears and
-  the handler's response raises, and `try_recv()` is
-  `channel_async_transact_complete`. The caller adds that handle to its
-  `WaitGroup`. No process ever blocks on another; `object_wait` on the
-  WaitGroup sleeps the thread until any signal fires. A handler that dies
-  never raises READABLE, which is the same hole as the missing peer-closed
-  signal in the FD-death answer below.
-- The kernel puts two constraints on ServiceCall. The send and receive
-  buffers must stay valid until the transaction completes or is cancelled.
-  That is why `channel_async_transact` is unsafe. ServiceCall takes Req and
-  Resp as `&'static mut` for the call's lifetime instead of holding them
-  inline: the kernel keeps raw pointers into both buffers, and buffers held
-  inline would dangle if ServiceCall moved after `start()`
-  (the module comment in util/ipc/async_transaction.rs). So no borrowed
-  stack buffer, and no scratch buffer shared between channels: each
-  in-flight channel needs its own. Separately,
-  a channel carries one transaction at a time and a second `start()` on a
-  busy channel returns `Unavailable`, so one outstanding ServiceCall per
-  channel is the kernel's rule rather than ours. The same `Unavailable`
-  comes back from `try_recv()` when the transaction is still pending or
-  was already cancelled, so the caller keys off which call returned it,
-  not the error value alone. `channel_async_cancel` drops a pending
-  transaction. A blocking `transact()` never queues behind an in-flight
-  async one; it fails immediately with `Unavailable` via the same path.
-  Nothing in this tree uses the async calls yet, i2c and mctp both block
-  in `channel_transact`, so the contract is spelled out here rather than
-  pointed at.
-- The orchestrator never blocks. Its WaitGroup multiplexes FD nudge signals,
-  ServiceCall completions (SVN bump, write filter), CompromiseDetected, and
-  timers. Any event gets handled on the next wake, regardless of what else
-  is in flight. The FD never parks either. A polled FdOps callback returns at
-  once whether or not the order has arrived, reporting 0% progress until it
-  has, so the dispatch loop and the MCTP responder stay live through the
-  wait.
-- The FD executes download, verify, and apply through FdOps callbacks. Our
-  verification code goes in FdOps::verify, which calls the crypto service
-  over IPC (a separate process holds the keys). The crypto service reads
-  the staged image directly from the device server, so the FD never
-  relays image data. The orchestrator does not read flash or check
-  signatures itself.
-- Gatekeeper pattern: before verify and apply the FdOps implementation nudges
-  the orchestrator and waits for an order or a rejection, and for activation it
-  nudges as soon as apply finishes. The orchestrator can reject any phase (e.g.
-  component is isolated, update policy violation) and the FdOps callback
-  returns the rejection to the UA through its return value. This keeps the
-  orchestrator lightweight and non-blocking.
+- Each request in the table below is an async call on a kernel channel. The
+  caller adds the channel handle from `as_raw()` to its WaitGroup at wiring
+  time, and `object_wait` on the WaitGroup sleeps the thread until a signal
+  arrives. A channel carries 1 transaction at a time. In the orchestrator a
+  `Lane` queues each command behind the command in flight and holds a deadline
+  for each command. A handler that dies raises no signal, the same missing
+  peer-closed signal the open question on FD death describes. The table names
+  the layer each caller uses:
+
+  | Caller | Callee | Request | Layer |
+  |---|---|---|---|
+  | orchestrator | FD | the ops under IPC operations | `AsyncTransport`, queued by a `Lane` |
+  | orchestrator | device server | write range, SVN floor write | `AsyncTransport`, queued by a `Lane` |
+  | FD | device server | firmware chunk write | `AsyncTransaction` |
+  | FD | crypto service | check request | `AsyncTransport` |
+  | FD | device server | apply, activate, cancel | `AsyncTransport` |
+
+The write filter has no row, because the open question on the SMC write filter
+decides whether the orchestrator calls the device server or writes a register.
+The chunk writes use `AsyncTransaction`, because `AsyncTransaction::start` takes
+the `'static` send buffer that the FD fills with the chunk.
+`AsyncChannelTransport` would copy each request into the send buffer it holds, a
+second copy of every chunk. The rules for the buffers the kernel holds during a
+transaction are in the module comment of util/ipc/async_transaction.rs. `cancel`
+on either type ends the transaction in flight with `channel_async_cancel`.
+- The orchestrator waits on no call. Its WaitGroup multiplexes FD nudge
+  signals, completion signals, CompromiseDetected and timers, and the
+  orchestrator handles each event on the next wake, whatever else is in flight.
+  In transport the FD does not park either. A polled FdOps callback returns at
+  once whether or not the order has arrived, and reports 0% progress until the
+  order arrives, so the dispatch loop and the MCTP responder keep running
+  through the wait.
+- The FD executes download, verify, and apply through FdOps callbacks.
+  FdOps::verify sends the check request to the crypto service over IPC, because
+  a separate process holds the keys. The crypto service reads the staged image
+  from the device server, so the FD relays no image data. The orchestrator reads
+  no flash and checks no signature.
+- Before verify and apply the FdOps implementation nudges the
+  orchestrator and waits for an order or a refusal. For activation it nudges as
+  soon as apply finishes. The orchestrator can refuse any phase (for example the
+  component is isolated, or the update violates policy), and the FdOps callback
+  returns the refusal to the UA through its return value.
 - Perform gates add no PLDM states. pldm-lib moves the state machine into
-  Verify and Apply automatically per DSP0267, and the gate lives inside the
-  polled FdOps callback rather than in the state machine: pldm-lib calls
-  verify/apply repeatedly via `fd_progress`, and our implementation returns
-  success with 0% progress until the orchestrator orders. Between polls the
-  dispatch loop and MCTP responder stay live, so there is no deadlock and no
-  spec violation.
-- Delegated verification. FdOps::verify sends a single "verify this image"
-  request to the crypto service on the first poll, then checks for the
-  completion signal on each subsequent poll. The crypto service owns the
-  full pipeline (read from device server, hash, check signature) in its
-  own process. The FD never touches image data or hash state, and there
-  is no accumulated state to lose on cancel.
-- Nudges are FD to orchestrator only, level-triggered USER signals. Same
-  mechanism the i2c server-runtime uses to announce a latched slave receive
-  (the module comment in services/i2c/server-runtime/src/lib.rs). The FdOps
-  implementation raises the signal when the orchestrator needs to act
-  (offer ready, order needed,
-  phase complete) and clears it when it answers the orchestrator's QueryStatus.
-  pldm-lib never raises it.
-- All orchestrator-to-FD IPC ops get an immediate `Reply`, no
-  `DispatchOutcome::Pending`.
+  Verify and Apply per DSP0267, and the gate sits inside the polled FdOps
+  callback, not in the state machine. pldm-lib calls verify and apply
+  repeatedly through `fd_progress`, and the FdOps implementation returns success
+  with 0% progress until the orchestrator orders. Between polls the dispatch
+  loop and the MCTP responder keep running, so the FD answers CancelUpdate and
+  GetStatus during the wait.
+- FdOps::verify sends the check request to the crypto service on the first
+  poll, then checks for the completion signal on each later
+  poll. The crypto service runs the full pipeline (read from the device server,
+  hash, check signature) in the crypto service process. The FD holds no image
+  data and no hash state, so a cancel discards no partial work. Section "Image
+  checks" in [Platform Driver and Board](platform-driver.md) describes the check
+  and the verdict.
+- Nudges go from the FD to the orchestrator only, as level-triggered USER
+  signals. The i2c and i3c server runtimes raise USER the same way, to tell the
+  client that data waits (`object_set_peer_user_signal` in
+  services/i2c/server-runtime/src/lib.rs). The FdOps implementation raises the
+  signal when the orchestrator needs to act (offer ready, order needed, phase
+  complete) and clears it when it answers QueryStatus. pldm-lib does not raise
+  it.
+- The FD answers each op from the orchestrator at once with
+  `ServiceLoop::reply` and defers none (`ServiceLoop` in util/service/lib.rs).
 - Dispatch follows the MCTP server pattern: `pldm_server::dispatch` decodes a
-  request header, calls the appropriate method, encodes the response. The
-  `dispatch_pldm_op` name belongs to the MCTP server, not this one.
-- In-transport and out-of-transport are two UA commands, not one flow with a
-  step removed. In-transport runs the DSP0267 update state machine;
-  out-of-transport is a single ActivatePendingComponentImage answered in Idle.
-  The per-phase gates are the same on both; what differs is the ops around
-  them. AcceptOffer, RejectOffer and AckCancel are in-transport only, and
-  ArmPendingImage is out-of-transport only, because there the decision has to
-  precede the UA command.
-- The two paths wait differently, and the reason is the state machine. In
-  transport the FD is inside a DSP0267 update session: the UA runs its timers,
-  CancelUpdate and GetStatus have to be answerable mid-phase, so the gate has
-  to return at 0% rather than park. Out of transport the state machine never
-  leaves Idle, no session timer is running, and the UA has one outstanding
-  command whose response carries the outcome, so the whole sequence can run
-  inside handle_pending_component and the only thing the UA sees is a longer
-  wait for that response.
-- Minimal copies: firmware lands in its final staging region and is verified
-  in place. FdOps::download_fw_data writes directly to the staging address;
-  FdOps::verify reads from there. No intermediate buffers or extra copies
-  between download, verify, and apply.
+  request header, calls the method for the op, and encodes the response.
+- In-transport and out-of-transport are separate UA commands, not 1 flow with
+  a step removed. In-transport runs the DSP0267 update state machine.
+  Out-of-transport is an ActivatePendingComponentImage that the FD answers in
+  Idle. The per-phase gates are the same on both paths, and the ops around them
+  differ. AcceptOffer, RejectOffer and AckCancel are in-transport only, and
+  ApprovePendingImage is out-of-transport only, because on that path the
+  decision has to precede the UA command.
+- The in-transport and out-of-transport paths wait differently, because of the
+  state machine. In transport the FD is inside a DSP0267 update session. The UA
+  runs its timers, and the FD has to answer CancelUpdate and GetStatus
+  mid-phase, so the gate returns at 0% and does not park. Out of transport the
+  state machine stays in Idle, no session timer runs, and the UA has 1
+  outstanding command whose response carries the outcome. So the whole sequence
+  can run inside handle_pending_component, and the UA sees only a longer wait
+  for that response.
+- The FD writes the firmware into the final staging region, and the crypto
+  service verifies the image there. FdOps::download_fw_data writes to the
+  staging address through the device server, and the crypto service reads from
+  there. The image passes through no intermediate buffer between download,
+  verify and apply. The FD copies each chunk once, from the MCTP message into
+  the send buffer of the chunk write.
 
 ## In-transport image transfer
 
-The FD pulls firmware chunks from the UA over MCTP. Each chunk is written to
-the staging region by FdOps::download_fw_data, which calls the flash device
-server over IPC. Firmware bytes do not pass through the orchestrator. After
-transfer, the FD requests permission to verify from the orchestrator, then runs
-FdOps::verify (which delegates to the crypto service; the crypto service
-reads the staged image directly from the device server). The orchestrator
-also orders apply before the FD commits the image. The orchestrator handles
-activation. It does not touch the security revision here; that is a separate
-command the UA sends later, see "Security revision commit" below.
+The FD pulls firmware chunks from the UA over MCTP. FdOps::download_fw_data
+writes each chunk to the staging region with an async call to the flash device
+server. Firmware bytes do not pass through the orchestrator. After the
+transfer, the FD requests the verify order from the orchestrator, then runs
+FdOps::verify, which sends the check request to the crypto service, and the
+crypto service reads the staged image from the device server. The orchestrator
+also orders apply before the FD commits the image, and the orchestrator decides
+activation. Activation does not touch the security revision. The UA sends a
+separate command for the security revision later (section Security revision
+commit).
 
 ```mermaid
 sequenceDiagram
     participant UA as UA (BMC)<br/>remote, over MCTP
     participant FD as PLDM-FD (server)<br/>dispatch loop + run_terminus
-    participant Orch as Orchestrator (client)<br/>ServiceCall
+    participant Orch as Orchestrator (client)<br/>AsyncTransport + Lane
     participant DevSrv as Device Server<br/>manages the SPI flash
     participant Crypto as Crypto Service<br/>hash + signature verification
 
@@ -165,10 +168,10 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::OfferPending { target, total, mode: InTransport }
     Note right of Orch: validate target + total,<br/>platform driver picks<br/>staging address,<br/>reserve staging,<br/>open staging window
-    Orch->>FD: ServiceCall: AcceptOffer { base: FlashAddress }
+    Orch->>FD: AcceptOffer { base: FlashAddress }
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -179,7 +182,7 @@ sequenceDiagram
     loop FdOps::download_fw_data per chunk
         FD->>UA: RequestFirmwareData (MCTP)
         UA-->>FD: firmware chunk
-        FD->>DevSrv: ServiceCall: write chunk
+        FD->>DevSrv: write chunk
         DevSrv-->>FD: signal: Ok
     end
     end
@@ -191,10 +194,10 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::VerifyPending
     Note right of Orch: check isolation, update policy,<br/>close staging window
-    Orch->>FD: ServiceCall: PerformVerify
+    Orch->>FD: PerformVerify
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -202,14 +205,14 @@ sequenceDiagram
     Note over FD, Crypto: FdOps::verify
 
     rect rgb(230, 255, 230)
-    FD->>Crypto: ServiceCall::start(VerifyRequest { addr, size })
+    FD->>Crypto: VerifyRequest { addr, size }
     Crypto->>DevSrv: read staged image
     DevSrv-->>Crypto: image data
     loop fd_progress poll
         Note over FD: verify() returns 0%, no signal yet
     end
     Crypto-->>FD: signal: Verdict
-    Note over FD: verify() poll: try_recv -> 100% + verdict
+    Note over FD: verify() poll: poll -> 100% + verdict
     end
     FD->>UA: VerifyComplete (MCTP)
 
@@ -219,9 +222,9 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::ApplyPending
-    Orch->>FD: ServiceCall: PerformApply
+    Orch->>FD: PerformApply
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -229,12 +232,12 @@ sequenceDiagram
     Note over FD, DevSrv: FdOps::apply
 
     rect rgb(230, 255, 230)
-    FD->>DevSrv: ServiceCall::start(apply: commit staged image)
+    FD->>DevSrv: apply: commit staged image
     loop fd_progress poll
         Note over FD: apply() returns 0%, no signal yet
     end
     DevSrv-->>FD: signal: Ok
-    Note over FD: apply() poll: try_recv -> 100%
+    Note over FD: apply() poll: poll -> 100%
     end
     FD->>UA: ApplyComplete (MCTP)
 
@@ -244,10 +247,10 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::ActivationPending
     Note right of Orch: check isolation, update policy
-    Orch->>FD: ServiceCall: PerformActivate
+    Orch->>FD: PerformActivate
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -258,7 +261,7 @@ sequenceDiagram
     FD-->>UA: ActivateFirmware response (accepted, from the stored order)
 
     rect rgb(230, 255, 230)
-    FD->>DevSrv: ServiceCall: FdOps::activate: set boot preference
+    FD->>DevSrv: FdOps::activate: set boot preference
     DevSrv-->>FD: signal: Ok
     end
 
@@ -266,7 +269,7 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::Idle { reason: ActivateFw }
     Note right of Orch: release staging,<br/>start judging the boot
     deactivate Orch
@@ -280,12 +283,12 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::SvnCommitPending { component }
     Note right of Orch: a confirmed trial only,<br/>else RejectSvnCommit
-    Orch->>DevSrv: ServiceCall: SvnFloor::advance<br/>(Erot binding only, a PLDM FD<br/>commits the floor it holds)
+    Orch->>DevSrv: SvnFloor::advance<br/>(SvnFloorBinding::Erot only,<br/>a PLDM FD commits<br/>the SVN floor it holds)
     DevSrv-->>Orch: signal: Ok
-    Orch->>FD: ServiceCall: PerformSvnCommit
+    Orch->>FD: PerformSvnCommit
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -295,17 +298,17 @@ sequenceDiagram
     Note over UA, Orch: CANCEL (between AcceptOffer and activation)
     UA->>FD: CancelUpdate (MCTP)
     rect rgb(230, 255, 230)
-    FD->>DevSrv: ServiceCall: FdOps::cancel_update_component
+    FD->>DevSrv: FdOps::cancel_update_component
     DevSrv-->>FD: signal: Ok
     end
     FD-->>UA: CancelUpdate response
     FD->>Orch: USER signal (nudge: cancelled)
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::Cancelled
     Note right of Orch: release staging,<br/>close staging window
-    Orch->>FD: ServiceCall: AckCancel
+    Orch->>FD: AckCancel
     FD-->>Orch: Ok
     deactivate Orch
     end
@@ -318,49 +321,49 @@ transfer step removed. A third party writes the image into the staging region,
 and the UA then sends ActivatePendingComponentImage (DSP0267 0x1F). pldm-lib
 answers that command only in Idle and rejects it in every other state
 (activate_pending_component_rsp in
-pldm-interface/src/firmware_device/fd_context.rs), so there is no
-RequestUpdate, no PassComponentTable, no UpdateComponent and no update mode on
-this path. The FD never enters the download/verify/apply state machine.
+pldm-interface/src/firmware_device/fd_context.rs). So this path has no
+RequestUpdate, no PassComponentTable, no UpdateComponent and no update mode, and
+the FD does not enter the download, verify and apply states.
 
-One callback carries the whole path. pldm-lib decodes the request and calls
-FdOps::handle_pending_component, which is synchronous and returns a
-PendingComponentResult: Activated, ActivationNotRequired, or NotPermitted. The
-image is already in staging, so nothing downloads here: verify, apply and
-activate all run inside that callback, on the `run_terminus` loop in the FD
-process, since that loop is what reaches pldm-lib and pldm-lib is what calls
-the callback. The 0x1F response goes back to the UA once the sequence has
-finished.
+FdOps::handle_pending_component carries the whole path. pldm-lib decodes the
+request and calls FdOps::handle_pending_component, which is synchronous and
+returns a PendingComponentResult: Activated, ActivationNotRequired, or
+NotPermitted. The image is already in staging, so the FD downloads nothing on
+this path. Verify, apply and activate all run inside that callback, on the
+`run_terminus` loop in the FD process, because pldm-lib calls the callback from
+that loop. The 0x1F response goes back to the UA once the sequence has finished.
 
-The orchestrator still arms the FD ahead of the UA command. A blocking callback
-could query the orchestrator inline, but staging has to be reserved and the
-writer window closed before 0x1F arrives, so the orchestrator has already
-decided by then; ArmPendingImage is the one-shot token that carries the
-decision, naming the component and where the image sits.
-handle_pending_component answers from that arming: armed runs the sequence, not
-armed returns ActivationNotRequired,
-which is Table 44's "no pending image" and is what not-armed means to the UA.
-NotPermitted is for an FD that does not do pending activation at all, so we
-never return it. The arming is one-shot, consumed when the sequence starts, so a
-failed run does not leave an image the next 0x1F would retry; the orchestrator
-has to arm again.
+The orchestrator approves the image ahead of the UA command. A blocking callback
+could query the orchestrator inline, but the orchestrator has to reserve staging
+and close the writer window before 0x1F arrives, so the orchestrator has already
+decided by then. ApprovePendingImage carries that decision and names the
+component and where the image sits. handle_pending_component answers from the
+approval. With an approval it runs the sequence. Without an approval it returns
+ActivationNotRequired, which is the "no pending image" of DSP0267 Table 44 and
+tells the UA that the orchestrator approved no image. NotPermitted is for an FD
+that does not do pending activation at all, so this FD does not return
+NotPermitted. The FD uses up the approval when the sequence starts, so after a
+failed run the next 0x1F finds no approval and does not retry the image. The
+orchestrator has to send ApprovePendingImage again.
 
 The per-phase gates still run. Verify, apply and activate go through the same
-ServiceCalls and the same orchestrator nudges as in-transport, issued from
-inside the callback. pldm-lib drives nothing here: its state machine stays Idle,
-so there is no fd_progress to poll and no PLDM state to report through.
+async calls and the same orchestrator nudges as in-transport, issued from inside
+the callback. pldm-lib drives nothing here. Its state machine stays Idle, so no
+fd_progress polls and no PLDM state reports the phase.
 
 The callback holds the responder for the whole sequence, so the UA gets no
-answer to CancelUpdate or GetStatus until it returns. The 0x1F response then
-carries the real outcome, so a verify or apply failure reaches the UA in the
-completion code instead of through our status path. A policy refusal still
-reads to the UA as no pending image, because Table 44 has no other code for it;
-the distinction lives orchestrator-side.
+answer to CancelUpdate or GetStatus until the callback returns. The 0x1F
+response then carries the real outcome, so the FD reports a verify or apply
+failure to the UA in the completion code instead of through the status path. A
+policy refusal still reads to the UA as no pending image, because Table 44 has
+no other code for it. Only the orchestrator records that the refusal came from
+policy.
 
 ```mermaid
 sequenceDiagram
     participant UA as UA (BMC)<br/>remote, over MCTP
     participant FD as PLDM-FD (server)<br/>dispatch loop + run_terminus
-    participant Orch as Orchestrator (client)<br/>ServiceCall
+    participant Orch as Orchestrator (client)<br/>AsyncTransport + Lane
     participant DevSrv as Device Server<br/>manages the SPI flash
     participant Crypto as Crypto Service<br/>hash + signature verification
 
@@ -371,8 +374,8 @@ sequenceDiagram
     Note right of Orch: a third party writes the image<br/>into the staging region.<br/>How it learns the address,<br/>and what tells the orchestrator<br/>the copy finished, are open
 
     rect rgb(230, 240, 255)
-    Note right of Orch: platform driver picks<br/>the staging address,<br/>reserve staging,<br/>close the writer's window
-    Orch->>FD: ServiceCall: ArmPendingImage { component, base, total }
+    Note right of Orch: platform driver picks<br/>the staging address,<br/>reserve staging,<br/>close the writer window
+    Orch->>FD: ApprovePendingImage { component, base, total }
     FD-->>Orch: Ok
     end
 
@@ -380,7 +383,7 @@ sequenceDiagram
 
     UA->>FD: ActivatePendingComponentImage (MCTP)
     activate FD
-    Note over FD: FdOps::handle_pending_component:<br/>armed, so run verify, apply and<br/>activate before returning
+    Note over FD: FdOps::handle_pending_component:<br/>approved, so run verify, apply and<br/>activate before returning
 
     Note over FD, Crypto: VERIFY (inside the callback, the pldm-lib state machine stays Idle)
 
@@ -388,16 +391,16 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::VerifyPending
     Note right of Orch: check isolation, update policy
-    Orch->>FD: ServiceCall: PerformVerify
+    Orch->>FD: PerformVerify
     FD-->>Orch: Ok
     deactivate Orch
     end
 
     rect rgb(230, 255, 230)
-    FD->>Crypto: ServiceCall::start(VerifyRequest { addr, size })
+    FD->>Crypto: VerifyRequest { addr, size }
     Crypto->>DevSrv: read staged image
     DevSrv-->>Crypto: image data
     Crypto-->>FD: signal: Verdict
@@ -409,15 +412,15 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::ApplyPending
-    Orch->>FD: ServiceCall: PerformApply
+    Orch->>FD: PerformApply
     FD-->>Orch: Ok
     deactivate Orch
     end
 
     rect rgb(230, 255, 230)
-    FD->>DevSrv: ServiceCall: apply: commit staged image
+    FD->>DevSrv: apply: commit staged image
     DevSrv-->>FD: signal: Ok
     end
 
@@ -427,16 +430,16 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::ActivationPending
     Note right of Orch: check isolation, update policy
-    Orch->>FD: ServiceCall: PerformActivate
+    Orch->>FD: PerformActivate
     FD-->>Orch: Ok
     deactivate Orch
     end
 
     rect rgb(230, 255, 230)
-    FD->>DevSrv: ServiceCall: set boot preference
+    FD->>DevSrv: set boot preference
     DevSrv-->>FD: signal: Ok
     end
 
@@ -444,7 +447,7 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::Idle { reason: ActivateFw }
     Note right of Orch: release staging,<br/>start judging the boot
     deactivate Orch
@@ -466,214 +469,214 @@ sequenceDiagram
 
     rect rgb(230, 240, 255)
     activate Orch
-    Orch->>FD: ServiceCall: QueryStatus
+    Orch->>FD: QueryStatus
     FD-->>Orch: Status::PhaseFailed { phase, result }
-    Note right of Orch: release staging,<br/>the arming is already spent
+    Note right of Orch: release staging,<br/>the FD already used up the approval
     deactivate Orch
     end
 ```
 
-There is no CancelUpdate on this path. The UA sent one command and is still
-waiting for its answer, cancel_update_rsp returns NOT_IN_UPDATE_MODE because
-the FD is not in update mode, and the callback holds the responder until the
-sequence ends. What stops a sequence that is already running, and how the UA
-learns it stopped, is open; see the open questions.
+This path has no CancelUpdate. The UA sent 1 command and still waits for its
+answer, cancel_update_rsp returns NOT_IN_UPDATE_MODE because the FD is not in
+update mode, and the callback holds the responder until the sequence ends. What
+stops a sequence that is already running, and how the UA learns that it
+stopped, is open (section Open questions).
 
 ## Write-access containment
 
-The FD never holds a flash handle. It writes through the device server, one
-ServiceCall per chunk, so the device server is what enforces the containment.
+The FD holds no flash handle. It writes through the device server, 1 async call
+per chunk, so the device server enforces the containment.
 
-First layer, in software. The orchestrator arms the device server at
-AcceptOffer with the base address and total it just handed the FD, and disarms
-it when the staging window closes, by the rule below. Writes outside that
-range are rejected. This catches offset bugs in the FD. It does not catch a
-compromised FD, which can still have the device server write anywhere inside
-the window. Arming and disarming are orchestrator-to-device-server calls the
-diagrams do not show yet.
+The first layer runs in software. At AcceptOffer the orchestrator sets a write
+range on the device server, with the base address and total it just handed the
+FD, and clears the write range when the staging window closes, by the rule
+below. The device server refuses writes outside that range. The write range
+catches offset bugs in the FD. It does not catch a compromised FD, which can
+still have the device server write anywhere inside the window. The diagrams do
+not show the calls from the orchestrator to the device server that set and clear
+the write range.
 
-Second layer, in hardware. The SMC write filter raises
+The second layer runs in hardware. The SMC write filter raises
 `SmcInterrupt::WriteProtected` on writes outside the allowed region
-(target/ast10x0/peripherals/smc/interrupts.rs). It sits in the controller the
-eRoT drives, so it checks every write that reaches flash through that
-controller and cannot tell one eRoT-side writer from another. Whether the host
-can reach staging at all depends on how the board is wired, and this filter
-does not answer that. The orchestrator opens the region at AcceptOffer and closes it by
-the same rule. The hardware has to keep whoever drives erase and program away
-from the write-protect registers, and how to get that is open. The candidates
-are a separate chip select for staging, a separate MPU region over the filter
+(target/ast10x0/peripherals/smc/interrupts.rs). The filter sits in the
+controller the eRoT drives, so it checks every flash write through that
+controller and cannot tell eRoT-side writers apart. The board wiring decides
+whether the host can write staging at all, and this filter does not settle that.
+The orchestrator opens the region at AcceptOffer and closes it by the same rule.
+The hardware has to keep whoever drives erase and program away from the
+write-protect registers, and how to get that is open. The candidates are a
+separate chip select for staging, a separate MPU region over the filter
 registers, or lock-until-reset bits. The separate chip select is the current
-preference, and it keeps the host off staging as well. Picking one needs the
-AST10x0 register layout, and it does not block the rest of this design.
+preference, and it keeps the host off staging as well. Picking a candidate needs
+the AST10x0 register layout, and the choice does not block the rest of this
+design.
 
 Both windows close before PerformVerify and stay closed until the next
 AcceptOffer. Verify hashes what is on flash, and the verdict has to match the
-image that apply later commits, so nothing may write staging from the order
-onward. The window closes on the verify-pending nudge, on RejectVerify, on
-Cancelled, on PhaseFailed, and when the backstop timer from the FD-death answer
-fires. Closing twice is harmless.
-Disarming the device server is itself a ServiceCall, so PerformVerify goes out
-after its completion signal arrives, not after start(). A board whose apply
-writes into the staging slot would break that rule, and how to handle one is
-left until such a board exists.
+image that apply later commits, so no writer may touch staging from the order
+onward. The orchestrator closes the window on the verify-pending nudge, on
+RejectVerify, on Cancelled, on PhaseFailed, and when the backstop timer from the
+FD death open question fires. Closing twice is harmless. Clearing the write
+range on the device server is an async call too, so the orchestrator sends
+PerformVerify after the completion signal of that call arrives. A board whose
+apply writes into the staging slot would break that rule, and how to handle such
+a board waits until such a board exists.
 
-Both layers cover staging only. Apply and activate are a separate problem: the
-FD initiates both as ServiceCalls to the device server, and the order gate for
-them lives inside the FdOps callback in the FD. A compromised FD skips that
-gate and calls the device server directly. Closing it means the device server
-refuses apply and activate without an order that came from the orchestrator.
-That remains open.
+Both layers cover staging only. Apply and activate are a separate problem. The
+FD starts both as async calls to the device server, and the order gate for them
+sits inside the FdOps callback in the FD. A compromised FD skips that gate and
+calls the device server directly. Closing that gap means the device server
+refuses apply and activate without an order that came from the orchestrator,
+which remains open.
 
 Out of transport the FD writes nothing, so the first layer does not apply. The
 writer is the third party the orchestrator handed the staging address to, and
-the same two questions land on that path: what bounds the writes, and who
-opens the filter for them. Neither is answered here. The window that writer has
-shuts before ArmPendingImage, which is what makes the image eligible for
-activation. The orchestrator closes it when it learns the copy finished, and
-how it learns that is open.
+the same questions hold on that path: what bounds the writes, and who opens the
+filter for them. This page answers neither. The writer window closes before
+ApprovePendingImage, which makes the image eligible for activation. The
+orchestrator closes it when it learns the copy finished, and how it learns that
+is open.
 
 ## Activation reporting
 
 The orchestrator decides activation before the UA requests it. FdOps::activate
 is synchronous, and what it returns is the completion code in the
-ActivateFirmware response. fd_progress never polls Activate either, so the FD
+ActivateFirmware response. fd_progress does not poll Activate either, so the FD
 cannot report 0% and wait there the way it does for verify and apply. Instead
-the FD nudges when apply completes, the orchestrator checks its policy while
-nothing is waiting on it, and sends PerformActivate or RejectActivate. The FD
-stores that verdict and answers ActivateFirmware from it: an order returns
-success and starts the boot-preference ServiceCall, a denial returns
-INCOMPLETE_UPDATE, which per DSP0267 leaves the FD in READY XFER without
-activating. The gap before the UA requests activation is unbounded, so the
-order is revocable: a RejectActivate arriving later overrides a stored order,
-so CompromiseDetected can still stop an activation the UA has not requested
-yet. Once the request arrives, the FD has answered and the boot-preference
-call is running, so a refusal
-racing that request loses. Closing that race needs the device server to refuse
-activate without an orchestrator-side order, which is the containment gap
-above. A session that ends any way but activation, a cancel or an FD_T1 timeout
-alike, invalidates a stored order, and the FD nudges again when activation is
-done so the orchestrator can release staging and start judging the boot.
+the FD nudges when apply completes, the orchestrator checks its policy while no
+UA command waits on the answer, and sends PerformActivate or RejectActivate. The
+FD stores that verdict and answers ActivateFirmware from it. An order returns
+success and starts the boot-preference call. A refusal returns
+INCOMPLETE_UPDATE, and per DSP0267 the FD then stays in READY XFER without
+activating. The time before the UA requests activation is unbounded, so the
+orchestrator can revoke the order. A RejectActivate that arrives later overrides
+a stored order, so CompromiseDetected can still stop an activation the UA has
+not requested yet. Once the request arrives, the FD has answered and the
+boot-preference call is running, so a refusal racing that request loses. Closing
+that race needs the device server to refuse activate without an order from the
+orchestrator, the containment gap above. A session that ends any way but
+activation, a cancel or an FD_T1 timeout alike, invalidates a stored order. The
+FD nudges again when activation is done, so the orchestrator can release staging
+and start judging the boot.
 
-CancelUpdate answers immediately too, from the FD's own state, the way pldm-lib
-already does it. AckCancel records the cancel on the orchestrator side and
-authorizes nothing.
+The FD answers CancelUpdate at once too, from the state the FD holds, the way
+pldm-lib already does it. AckCancel records the cancel on the orchestrator side
+and authorizes nothing.
 
-The ActivateFirmware response means accepted, and a failed activation is not
-rolled back from here. The UA learns the outcome from GetStatus AuxStateStatus
-and from GetFirmwareParameters, which shows which version is actually active.
-The diagrams do not show that poll.
+The ActivateFirmware response means accepted, and the FD does not roll back a
+failed activation. The UA learns the outcome from GetStatus AuxStateStatus and
+from GetFirmwareParameters, which shows the version that is active. The diagrams
+do not show that poll.
 
-A failed activation leaves the boot preference unchanged, so the old image
-keeps booting and the UA can retry. A bad new image is the trial boot's problem
-instead: the floor stays where it is until UpdateSecurityRevision, so the
-superseded image stays bootable and TrialBoot can revert to it. That is the
-window the security revision commit section describes, seen from the failure
-side.
+After a failed activation the boot preference still names the old image, so the
+old image keeps booting and the UA can retry. A bad new image goes to the trial
+boot instead. The SVN floor keeps the SVN it has until UpdateSecurityRevision,
+so the superseded image stays bootable and TrialBoot can revert to it. Section
+Security revision commit describes the same window from the success side.
 
 ## Security revision commit
 
-Activation does not raise the anti-rollback floor. If it did, a trial boot
-could never be reverted: the superseded image would sit below the new floor
-and refuse to run. DSP0267 1.3.0 keeps the two apart with
-UpdateSecurityRevision (command 0x22, section 12.19), which the UA sends once
-it is satisfied with the image. The FD applies and activates without touching
-the revision, and until 0x22 arrives a downgrade is still allowed, which is the
-window the trial boot lives in. The Security Revision Number Delayed Update
-option (`UpdateOptionFlags` bit 2) on UpdateComponent is how the UA announces
-it will send 0x22 later. The design does not key off the bit: the orchestrator
-gates 0x22 on the boot verdict whether or not the UA announced it.
+Activation does not raise the SVN floor. If activation raised the SVN floor, the
+trial boot could not revert: the superseded image would sit below the new SVN
+floor and refuse to run. DSP0267 1.3.0 keeps activation and the SVN floor apart
+with UpdateSecurityRevision (command 0x22, section 12.19), which the UA sends
+once the UA accepts the image. The FD applies and activates without touching the
+revision, and until 0x22 arrives a downgrade stays allowed, which is the window
+the trial boot needs. With the Security Revision Number Delayed Update option
+(`UpdateOptionFlags` bit 2) on UpdateComponent the UA announces that it will
+send 0x22 later. The design does not key off the bit. The orchestrator gates
+0x22 on the boot verdict whether or not the UA announced it.
 
-The FD accepts 0x22 only in the IDLE state, so it arrives outside update mode,
+The FD accepts 0x22 only in the IDLE state, so 0x22 arrives outside update mode,
 minutes or days after activation. It acts on the active running image, not a
-pending one, which is what makes it safe to gate on the boot verdict.
+pending one, so the orchestrator can gate it on the boot verdict.
 
-Who writes the floor depends on the binding. A component bound
-`SvnFloorBinding::Erot` keeps its floor on our side, and on a confirmed trial
-the orchestrator advances `SvnFloor` for it before sending PerformSvnCommit. A
-PLDM Firmware Device commits its own floor internally, which is the default
-binding here, so the eRoT holds no second floor for it and PerformSvnCommit
-carries only the verdict. Either way the FD relays the request and the answer
-and the orchestrator decides, the same split the rest of this design uses for
-anything irreversible. On an unconfirmed or absent trial the orchestrator
-rejects with PolicyViolation and the FD returns
+The binding decides who writes the SVN floor (`SvnFloorBinding` in [Platform
+Driver and Board](platform-driver.md)). For a component bound
+`SvnFloorBinding::Erot` the eRoT keeps the SVN floor, and on a confirmed trial
+the orchestrator advances `SvnFloor` for the component before sending
+PerformSvnCommit. A PLDM Firmware Device commits the SVN floor it holds, which
+is the default binding here, so the eRoT holds no SVN floor for it and
+PerformSvnCommit carries only the verdict. With either binding the FD relays the
+request and the answer and the orchestrator decides, the split the rest of this
+design uses for every irreversible step. On an unconfirmed or absent trial the
+orchestrator rejects with PolicyViolation and the FD returns
 UPDATE_SECURITY_REVISION_NOT_PERMITTED. DSP0267 has no code for a policy
 refusal, so that capability code is the nearest fit.
 
 ## IPC operations
 
-The orchestrator's IPC vocabulary. Each one is a `ServiceCall`: request in,
-response out, nothing kept on the wire between them. The FD answers every op
-from state it already holds, so the answer is back by the orchestrator's next
-wake.
+The ops the orchestrator sends to the FD. Each op is an async call: request in,
+response out, and the wire keeps no state between them. The FD answers every op
+from state it already holds, so the answer is back by the next wake of the
+orchestrator.
 
-| Op | Direction | Purpose |
-|---|---|---|
-| AcceptOffer | orch -> FD | Accept with a staging base address (in-transport) |
-| ArmPendingImage | orch -> FD | Out-of-transport: a staged image is eligible for activation; the FD answers the UA's ActivatePendingComponentImage from this. Not a Perform* op because it precedes the UA command rather than ordering a phase |
-| RejectOffer | orch -> FD | Refuse the offer, with the reason the requester is owed (FD tells UA in the next response) |
-| PerformVerify | orch -> FD | Order the FD to run FdOps::verify |
-| RejectVerify | orch -> FD | Block verify (e.g. isolated component); FD returns failure to UA |
-| PerformApply | orch -> FD | Order the FD to run FdOps::apply |
-| RejectApply | orch -> FD | Block apply; FD returns failure to UA |
-| QueryStatus | orch -> FD | Read current FD state (phase, result, error); when OfferPending, includes offer data (target, total, SVN delayed) |
-| PerformActivate | orch -> FD | Order activation ahead of the UA's request; the FD stores it |
-| RejectActivate | orch -> FD | Refuse activation, or revoke a stored order; FD answers the UA with INCOMPLETE_UPDATE |
-| AckCancel | orch -> FD | Acknowledge cancel, release orchestrator-side resources |
-| PerformSvnCommit | orch -> FD | Tell the FD the floor is raised, so it can answer the UA |
-| RejectSvnCommit | orch -> FD | Block the commit, reason PolicyViolation (no confirmed trial); FD answers the UA with UPDATE_SECURITY_REVISION_NOT_PERMITTED |
+| Op | Purpose |
+|---|---|
+| AcceptOffer | Accept with a staging base address (in-transport) |
+| ApprovePendingImage | Out-of-transport: a staged image is eligible for activation, and the FD answers the ActivatePendingComponentImage from the UA from this approval. Not a Perform* op, because it precedes the UA command and orders no phase |
+| RejectOffer | Refuse the offer, with the reason the FD passes to the UA in the next response |
+| PerformVerify | Order the FD to run FdOps::verify |
+| RejectVerify | Block verify (for example an isolated component); the FD returns failure to the UA |
+| PerformApply | Order the FD to run FdOps::apply |
+| RejectApply | Block apply; the FD returns failure to the UA |
+| QueryStatus | Read the current FD state (phase, result, error); for OfferPending, the offer data (target, total, SVN delayed) |
+| PerformActivate | Order activation ahead of the request from the UA; the FD stores the order |
+| RejectActivate | Refuse activation, or revoke a stored order; the FD answers the UA with INCOMPLETE_UPDATE |
+| AckCancel | Acknowledge the cancel and release orchestrator-side resources |
+| PerformSvnCommit | Tell the FD that the SVN floor is raised, so the FD can answer the UA |
+| RejectSvnCommit | Block the commit, reason PolicyViolation (no confirmed trial); the FD answers the UA with UPDATE_SECURITY_REVISION_NOT_PERMITTED |
 
-A rejected offer ends with TransferComplete. The diagrams answer
-UpdateComponent before the orchestrator's QueryStatus, so by the time the
-orchestrator rejects there is no pending UA command to fail. The FD sends
-TransferComplete with FdAbortedTransfer (0x03) instead of waiting for the
-protocol to time out, and calls FdOps::cancel_update_component on its way
-out.
+A rejected offer ends with TransferComplete. In the diagrams the FD answers
+UpdateComponent before the orchestrator sends QueryStatus, so when the
+orchestrator rejects, no UA command is pending that the FD could fail. The FD
+sends TransferComplete with FdAbortedTransfer (0x03) instead of waiting for the
+protocol to time out, and calls FdOps::cancel_update_component on the way out.
 
 ## Status
 
-QueryStatus answers with the condition the FD is in. Some of those are
-DSP0267 states: Idle carries the reason the FD went idle, one of the
-GetStatusReasonCode values, ActivateFw after an activation, a cancel reason, a
-timeout reason like VerifyTimeout, and nothing at all on a fresh start, which
-is how a restarted FD is told apart from one that finished; ReadyXfer is the
-spec state of the same name. Some are conditions the implementation has without
-a spec name for them: PhaseFailed is a phase plus a failed request, and it
-carries the phase and the DSP0267 result code the FD already sent the UA. The
-rest are decisions the orchestrator owes the FD, the pending phases and
-SvnCommitPending.
+QueryStatus answers with the condition the FD is in. Some of those conditions
+are DSP0267 states. Idle carries the reason the FD went idle, a
+GetStatusReasonCode value: ActivateFw after an activation, a cancel reason, a
+timeout reason like VerifyTimeout, and no reason after a fresh start, so the
+orchestrator can tell a restarted FD from an FD that finished. ReadyXfer is the
+spec state of the same name. Other conditions have no spec name. PhaseFailed is
+a phase plus a failed request, and it carries the phase and the DSP0267 result
+code the FD already sent the UA. The rest are decisions the FD waits for from
+the orchestrator, the pending phases and SvnCommitPending.
 
 PhaseFailed is a state the FD stays in. A failed verify or apply leaves the FD
 in that phase with its request marked failed, waiting for the UA to cancel
 (process_verify_complete_rsp in
-pldm-interface/src/firmware_device/fd_context.rs), and FD_T1 resets on every
-message, so a polling UA can hold it there indefinitely. The
-orchestrator therefore releases staging and closes the window on PhaseFailed
-rather than on the cancel that may follow much later; a retry re-enters through
-a new offer and reserves again. The UA chooses how the session continues and
-no status field records the choice: a CancelUpdateComponent puts the FD in
-ReadyXfer, a CancelUpdate puts it in Idle. That exit is in-transport only. Out
-of transport the state machine is already Idle and cancel returns
-NOT_IN_UPDATE_MODE, so PhaseFailed there is a condition of the loop in the FD
-that the UA cannot clear.
+pldm-interface/src/firmware_device/fd_context.rs). FD_T1 resets on every
+message, so a polling UA can hold the FD there indefinitely. The orchestrator
+therefore releases staging and closes the window on PhaseFailed, not on the
+cancel that may follow much later, and a retry enters through a new offer and
+reserves staging again. The UA chooses how the session continues, and no status
+field records the choice. A CancelUpdateComponent puts the FD in ReadyXfer, and
+a CancelUpdate puts it in Idle. That exit is in-transport only. Out of transport
+the state machine is already Idle and cancel returns NOT_IN_UPDATE_MODE, so
+PhaseFailed there is a condition of the loop in the FD that the UA cannot clear.
 
-Cancelled lasts only from one command to another. The FD reports it from the
-UA's CancelUpdate until the orchestrator's AckCancel, and afterwards reports
-Idle or ReadyXfer depending on which cancel command arrived. That is what
-AckCancel does to the FD's state; it orders nothing.
+Cancelled lasts from 1 command to the next. The FD reports Cancelled from the
+CancelUpdate of the UA until the AckCancel of the orchestrator, and afterwards
+reports Idle or ReadyXfer, depending on which cancel command arrived. AckCancel
+changes only the state the FD reports and orders nothing.
 
-A QueryStatus between nudges answers with the phase in flight, which is what
-the orchestrator's backstop timer probes for. Any well-formed answer means the
-FD is alive, so the probe tells a slow transfer apart from a dead FD without
-needing a separate liveness signal.
+A QueryStatus between nudges answers with the phase in flight, which is what the
+backstop timer of the orchestrator probes for. Any well-formed answer means the
+FD is alive, so the probe tells a slow transfer from a dead FD without a
+separate liveness signal.
 
 ApplyPending carries no verify verdict. The FD enters Apply only from a
 successful verify, in the success branch of process_verify_complete_rsp, so a
-flag there would always be true. A verify that fails shows up as PhaseFailed
-with the VerifyResult code instead.
+flag there would always be true. A failed verify shows up as PhaseFailed with
+the VerifyResult code instead.
 
 ## Wire format
 
-Fixed 8-byte header. Most ops carry no payload.
+Each request and response opens with a fixed 8-byte header. Most ops carry no
+payload.
 
 ```text
 Request:
@@ -690,57 +693,54 @@ Response:
 ```
 
 The reserved bytes pad both headers to 8, so args and payload start at the same
-offset on either side and a future field costs no reframing. `to_bytes` writes
-them as zero and `from_bytes` ignores them
-(`ResponseHeader::to_bytes` in services/pldm/api/src/wire.rs).
+offset on either side and a future field needs no reframing. `to_bytes` writes
+the reserved bytes as `0` and `from_bytes` ignores them (`ResponseHeader` in
+`pldm_api`).
 
-`op` decodes through `TryFrom<u8>` and an unknown value is a decode error, not
-a panic. Decode failures get their own type: Truncated, InvalidOpcode,
+`op` decodes through `TryFrom<u8>`, and an unknown value is a decode error, not
+a panic. Decode failures have a separate error type: Truncated, InvalidOpcode,
 BufferTooSmall, PayloadTooLarge, InvalidValue. Each op declares the request
 length it expects, and the server rejects a longer frame as PayloadTooLarge
-rather than ignoring the tail (`expected_request_len` in
-services/pldm/api/src/wire.rs and `dispatch_inner` in
-services/pldm/server/src/lib.rs). MAX_REQUEST_SIZE and
-MAX_RESPONSE_SIZE live in the api crate and size the buffers on both sides.
+instead of ignoring the tail (`expected_request_len` in `pldm_api` and the
+dispatch in `pldm_server`). MAX_REQUEST_SIZE and MAX_RESPONSE_SIZE sit in
+`pldm_api` and size the buffers on both sides.
 
 `code` is the on-wire result. The client hands it back as
-ClientError::Refused, carrying the code unchanged. The reason behind a refusal
-travels one way only: RejectReason (Isolated, PolicyViolation, UnknownTarget,
-Busy) is an argument the orchestrator sends on a Reject* request, and the
-response header has no field to carry a reason back
-(`encode_with_reason` in services/pldm/api/src/wire.rs and `ResponseCode`
-in services/pldm/api/src/error.rs).
-The FD maps the reason it was given onto a DSP0267 completion code for the UA.
-Nothing the FD refuses on its own reaches the orchestrator as more than
-ResponseCode, which is transport-level; adding an FD-side reason means a new
-response field.
+ClientError::Refused, with the code unchanged. The reason behind a refusal
+travels from the orchestrator to the FD only. RejectReason (Isolated,
+PolicyViolation, UnknownTarget, Busy) is an argument the orchestrator sends on a
+Reject* request, and the response header has no field to carry a reason back
+(`encode_with_reason` and `ResponseCode` in `pldm_api`). The FD maps the reason
+it was given onto a DSP0267 completion code for the UA. A refusal the FD makes
+without an order shows up at the orchestrator as a ResponseCode only, which is
+transport-level, and an FD-side reason needs a new response field.
 
-The FD answers RequestUpdate from its own state machine: an update already in
-progress gets ALREADY_IN_UPDATE_MODE and the UA retries. No nudge.
+The FD answers RequestUpdate from the state machine: an update already in
+progress gets ALREADY_IN_UPDATE_MODE and the UA retries. The FD raises no nudge
+for that refusal.
 
-`gen` is the FD's phase generation, still open. See the open question on
-whether an order carries a token.
+`gen` is the FD phase generation, and its use is open (the open question on
+whether an order carries a token).
 
 ## Nudges
 
-The FD raises a USER signal on the orchestrator's `WaitGroup` when state
-changes. Level-triggered (OR'd into active_signals, persists until lowered).
-Every Signals::USER in this tree is i2c's: the server raises it on a bus
-channel and the client answers with SlaveReceive. The MCTP server raises no
-USER signal, and its drive_pending is a deferred channel_respond rather than a
-wake.
+The FD raises a USER signal on the `WaitGroup` of the orchestrator when the FD
+state changes. The signal is level-triggered: the kernel ORs it into
+active_signals, and it stays set until the FD lowers it. The i2c and i3c server
+runtimes raise USER on a bus channel in the same way, and the i2c client answers
+with SlaveReceive.
 
 The FD clears the signal when it answers QueryStatus, and raises it again on the
-next state change. The orchestrator has no call to clear its own signal:
-pw_kernel's one USER call, `object_set_peer_user_signal`, acts on the peer. i2c
-does the same thing, the server raises on its bus channel and clears it when it
-answers the client's SlaveReceive (the `should_wake` raise and the
-`SlaveReceive` arm in services/i2c/server-runtime/src/lib.rs).
+next state change. The orchestrator cannot clear the signal, because
+`object_set_peer_user_signal`, the only USER call in pw_kernel, acts on the
+peer. The i2c server does the same: it raises the signal on the bus channel and
+clears it when it answers SlaveReceive from the client (the `SlaveReceive` match
+branch in services/i2c/server-runtime/src/lib.rs).
 
-The FD clears first, before it reads out the state it returns. In one thread
-the order cannot matter, since nothing can change between the two. Clearing
-first stays correct if the loop ever yields mid-reply, and it is what i2c
-does.
+The FD clears first, before it reads out the state it returns. In 1 thread the
+order cannot matter, since no other code runs between the clear and the read.
+Clearing first stays correct if the loop ever yields mid-reply, and the i2c
+server clears first too.
 
 Events that trigger a nudge:
 - Offer ready (UA sent UpdateComponent, FD has target + total)
@@ -753,15 +753,19 @@ Events that trigger a nudge:
 - Idle on timeout (a request the FD sent went unanswered for FD_T1)
 - Phase failed (verify or apply failed, FD waiting for the UA to cancel)
 
-The nudge is dataless. The orchestrator always follows up with QueryStatus
-to learn what happened. One bit, no framing, no lost
-messages. The parentheticals in the diagrams (e.g. "nudge: offer ready")
-name the state the orchestrator will find via QueryStatus, not data on the
-signal.
+The nudge carries no data. The orchestrator follows up with QueryStatus to learn
+what happened. When the FD raises the signal while the signal is set, the signal
+stays set, and QueryStatus returns the latest state, so the orchestrator sees
+the state the FD is in now and can miss a state the FD has already left. A
+pending phase lasts until the orchestrator answers or the session ends, and
+Cancelled lasts until AckCancel, so the orchestrator sees each pending phase
+unless the session ends first, and sees each Cancelled. The parentheticals in
+the diagrams (for example "nudge: offer ready") name the state the orchestrator
+finds through QueryStatus, not data on the signal.
 
 ## Crate layout
 
-The crates live under services/pldm and all build on the host, so the protocol
+The crates sit under services/pldm and all build on the host, so the protocol
 path builds and tests without a kernel.
 
 | Crate | Holds |
@@ -771,149 +775,184 @@ path builds and tests without a kernel.
 | pldm_gate | the policy the orchestrator applies, `Decision` per phase |
 | pldm_client | all the marshalling, generic over a Transport |
 
-Nothing here is kernel-tagged. The kernel side is the shared
-`util_ipc::AsyncChannelTransport` on the client and an object_wait /
-channel_read / channel_respond loop on the server, which belongs in a runtime
-crate of its own. The loopback is `util/service/loopback.rs`, shared with
-every service rather than owned here. Keeping the kernel out of every crate in
-the table is what lets that loopback run the real client encoders against the
-real dispatch with no kernel. It is also the debugging seam for interfacing
-problems between the two processes: malformed frames, reserved bits set, an
-order with no offer, an op in the wrong phase.
+No crate in the table is kernel-tagged. The kernel side is the shared
+`util_ipc::AsyncChannelTransport` on the client and `util_service::ServiceLoop`
+on the server. The loopback is `util_transport::Loopback`
+(util/transport/loopback.rs), shared with every service. With the kernel out of
+every crate in the table, that loopback runs the real client encoders against
+the real dispatch with no kernel. The loopback is also the debugging seam for
+interface problems between the 2 processes: malformed frames, reserved bits set,
+an order with no offer, an op in the wrong phase.
 
 Each side treats the other as untrusted, since they are separate processes.
-Every fault, a malformed frame included, comes back as a well-formed rejection
-and neither dispatch panics. The FD holds the live PLDM session, so a panic
-there loses the update.
+Every fault, a malformed frame included, comes back as a well-formed rejection,
+and neither dispatch panics. The FD holds the live PLDM session, so a panic in
+the FD loses the update.
 
 ## FdOps and IPC services
 
-The table below lists only the callbacks this design routes over IPC; the
-trait has more. FdOps callbacks run inside the FD process and make outbound
-ServiceCalls
+The table below lists only the callbacks this design routes over IPC, and the
+trait has more. FdOps callbacks run inside the FD process and make async calls
 to the services they need. The platform driver trait (linked at build time)
-determines the board-specific details of each operation; the actual I/O
-goes through the device server. The orchestrator does not sit in any of
-these data paths.
+determines the board-specific details of each operation, and the I/O goes
+through the device server. The orchestrator sits in none of these data paths.
 
-The FD does not look up the services it calls. Its channels to the device
-server and the crypto service are channel_initiator objects declared in the
-board's system.json5 and fixed at build time, so nothing is discovered at
-runtime and AcceptOffer carries the staging address only, not a device
+The FD does not look up the services it calls. Its channels to the device server
+and the crypto service are channel_initiator objects declared in the
+system.json5 of the board and fixed at build time, so the FD discovers nothing
+at runtime and AcceptOffer carries the staging address only, not a device
 identity. Another service the FD calls means another declared channel, not a
-lookup. This is also what lets a restarted FD come back without rediscovering
-anything: the channel is the same object.
+lookup. A restarted FD therefore comes back without rediscovering anything,
+because the channel is the same object.
 
-| Callback | ServiceCall to | Purpose |
+| Callback | Async call to | Purpose |
 |---|---|---|
 | download_fw_data | device server | Write a firmware chunk to the staging region |
-| verify | crypto service | Hash and signature check; crypto reads the staged image directly from the device server |
+| verify | crypto service | Hash and signature check; the crypto service reads the staged image from the device server |
 | apply | device server | Commit the staged image (platform driver trait determines what to write) |
 | activate | device server | Set boot preference (platform driver trait determines the operation) |
 | cancel_update_component | device server | Abort in-flight operations, discard FD transfer state |
 
-pldm-lib decides when cancel_update_component runs, not this design. It calls
-the callback before answering either cancel command, and again when a request
-the FD sent goes unanswered for FD_T1, which is the one path where the FD
-cancels itself with no UA involvement. That last one leaves the FD idle with a
-per-state reason, DownloadTimeout or VerifyTimeout and so on, so the
-orchestrator sees it as a nudge and an Idle status rather than a Cancelled one.
-Once apply has succeeded the CancelUpdate handler refuses the cancel outright
-and the callback never runs, so the session ends at activation or not at all.
+pldm-lib decides when cancel_update_component runs, not this design. pldm-lib
+calls the callback before answering either cancel command, and again when a
+request the FD sent goes unanswered for FD_T1, the only path where the FD
+cancels without a UA command. That timeout leaves the FD idle with a per-state
+reason, DownloadTimeout or VerifyTimeout and so on, so the orchestrator sees a
+nudge and an Idle status, not Cancelled. Once apply has succeeded the
+CancelUpdate handler refuses the cancel outright and does not call the callback,
+so the session ends at activation or not at all.
 
-The crypto service runs in a separate process because it holds the
-verification keys. Verification is a single ServiceCall: the crypto
-service owns the full read-hash-check pipeline.
+The crypto service runs in a separate process because it holds the verification
+keys. Verification is 1 async call, and the crypto service runs the full
+read-hash-check pipeline.
 
 ## Open questions
 
-Whether PerformVerify/PerformApply should carry additional data (e.g. a nonce,
-a policy token) or just be bare order/refusal signals.
+Whether PerformVerify/PerformApply should carry additional data (for example a
+nonce or a policy token) or stay bare order and refusal signals.
+
+How the ops map onto the orchestrator state machine. The state machine enters
+`Updating` on `Event::UpdateRequest` and emits
+`Effect::AuthenticateStageUpdate`, leaves on `Event::UpdateVerified` with
+`Effect::ActivateUpdate` or on `Event::UpdateRejected` with
+`Effect::DiscardStaged`, and advances the SVN floor with
+`Effect::CommitSvnFloor` (services/orchestrator/sm/src/model.rs). [Platform
+Driver and Board](platform-driver.md) settles 2 parts. The offer goes through
+`request_update` and becomes `Event::UpdateRequest`, and the FD refuses the
+offer when `request_update` returns `DriverError::Unsupervised`. The FD reports
+the verdict of the check as `UpdateVerified` or `UpdateRejected`. The rest is
+open. The state machine emits `AuthenticateStageUpdate` at the offer, and on
+this page the FD sends the check request only after PerformVerify. Open which
+ops `ActivateUpdate` and `DiscardStaged` send to the FD, whether
+`CommitSvnFloor` sends PerformSvnCommit, and which effect sends AcceptOffer,
+PerformApply, RejectApply and AckCancel, since no effect of the state machine
+names them.
+
+Which shape the calls from the orchestrator to the device server take. Section
+"Where a capability runs" in [Platform Driver and Board](platform-driver.md)
+names the SVN floor write a short call that waits for the reply for at most the
+IPC deadline. This page sends the SVN floor write and the write range as async
+calls, and the orchestrator handles the completion signal on a later wake. Open
+which of the 2 shapes the capability takes.
+
+How the FD learns the verdict of the check. In the design of
+[Platform Driver and Board](platform-driver.md) and on this page, the crypto
+service raises a completion signal to the sender. The crypto client described in
+the Gaps of that page instead answers the check request with `Reply::Accepted`
+and reports the verdict to a later status query. Open: which shape the crypto
+service API takes, and what FdOps::verify polls.
+
+Which state of the orchestrator state machine holds a pending activation order.
+The state machine emits `ActivateUpdate` and returns to `Ready` on
+`UpdateVerified`. This page puts an apply order and an activation order after
+the verify verdict, and the orchestrator can revoke a stored activation order
+with RejectActivate until the UA sends ActivateFirmware. No state of the state
+machine covers the time between the verdict and the activation, so open: whether
+`Updating` lasts until the activated nudge, or a new state holds the order.
 
 What the orchestrator does when the UA omits SVNDelayedUpdate. The DSP0267
-default is an automatic bump during the update, which spends the floor before
-any boot is judged and makes revert useless. Either the FD refuses to enable
-a non-delayed update for a component that carries a security revision, or the
-orchestrator accepts the automatic path and its risk. Refusing needs a
-completion code DSP0267 does not have for UpdateComponent, the same problem the
-0x22 path solved by picking the nearest capability code. The refusal also has to
-land in the UpdateComponent response, not later: by the time the orchestrator
-sees the offer over QueryStatus, the FD has already answered the UA.
+default is an automatic bump during the update, which raises the SVN floor
+before the orchestrator judges a boot and makes revert useless. Either the FD
+refuses to enable a non-delayed update for a component that carries a security
+revision, or the orchestrator accepts the automatic path and its risk. Refusing
+needs a completion code DSP0267 does not have for UpdateComponent, the same
+problem the 0x22 path solved by picking the nearest capability code. The
+refusal also has to go out in the UpdateComponent response, not later: by the
+time the orchestrator sees the offer over QueryStatus, the FD has already
+answered the UA.
 
-What the orchestrator does if the UA never sends UpdateSecurityRevision. The
-trial confirms, the image runs, and the floor stays where it was, so the
-superseded image remains bootable indefinitely. Per DSP0267 this is the UA's
-call, and nothing in the protocol says a commit is outstanding:
+What the orchestrator does if the UA does not send UpdateSecurityRevision. The
+trial confirms, the image runs, and the SVN floor keeps the SVN it had, so the
+superseded image remains bootable indefinitely. Per DSP0267 the UA decides, and
+the protocol has no field that says a commit is outstanding:
 CapabilitiesDuringUpdate bit 9 in GetFirmwareParameters only says the FD
-supports the delayed update at all. Open whether the orchestrator should
-surface the outstanding commit itself.
+supports the delayed update at all. Open whether the orchestrator should report
+the outstanding commit itself.
 
 What the UA sees while an out-of-transport sequence runs. The whole sequence
 runs inside handle_pending_component, so the responder stays busy until the
-0x1F response goes out: a GetStatus sent meanwhile gets no answer, and the
-pldm-lib state machine would report Idle anyway, not the phase the sequence has
-reached. Open whether the sequence should yield to the responder between phases
-and what the UA should see if it does.
+0x1F response goes out. A GetStatus sent meanwhile gets no answer, and the
+pldm-lib state machine would report Idle anyway, not the phase the sequence is
+in. Open whether the sequence should yield to the responder between phases and
+what the UA should see if it does.
 
-What stops an out-of-transport sequence once it is running. CancelUpdate is
-answered with NOT_IN_UPDATE_MODE because the FD is not in update mode, and the
-FD cannot answer it at all while the callback holds the responder, so the UA
-has no way to stop the sequence. Nothing says whether the orchestrator should
+What stops an out-of-transport sequence once it is running. The FD answers
+CancelUpdate with NOT_IN_UPDATE_MODE because the FD is not in update mode, and
+the FD cannot answer CancelUpdate at all while the callback holds the responder,
+so the UA has no way to stop the sequence. Open whether the orchestrator should
 be able to.
 
 Whether FdOps callbacks need priv_data for fw_download/verify/apply.
 
-How the orchestrator finds out the FD died. Right now it does not. The
-orchestrator sleeps until the FD nudges it, a dead FD never nudges, and there
-is no "the other side went away" signal to wait on instead: the set is
-READABLE, WRITEABLE, ERROR, JOINABLE, USER and the interrupt bits (the
-`Signals` bitflags in pw_kernel/syscall/syscall_defs.rs). That matters because
-the staging reservation stays held, from AcceptOffer in-transport and from
-before ArmPendingImage out-of-transport, until the activated nudge, a cancel,
-or PhaseFailed. Orchestrator code releases it, and that code runs only when
-the FD sends something, so the reservation stands until the chip resets.
+How the orchestrator finds out the FD died. In this design the orchestrator
+sleeps until the FD nudges it, a dead FD sends no nudge, and the kernel has no
+"the other side went away" signal to wait on instead. The set is READABLE,
+WRITEABLE, ERROR, JOINABLE, USER and the interrupt bits (the `Signals` bitflags
+in pw_kernel/syscall/syscall_defs.rs). The staging reservation stays held, from
+AcceptOffer in-transport and from before ApprovePendingImage out-of-transport,
+until the activated nudge, a cancel, or PhaseFailed. Orchestrator code releases
+it, and that code runs only when the FD sends something, so the reservation
+stands until the chip resets.
 
-The plan is to learn it from the FD afterwards. A supervisor restarts it, the
-fresh FD nudges, and QueryStatus comes back Idle, or with a fresh offer, while
-the orchestrator still believes an update is in flight. That mismatch is the
+The plan is to learn it from the FD afterwards. A supervisor restarts the FD,
+the fresh FD nudges, and QueryStatus comes back Idle, or with a fresh offer,
+while the orchestrator still holds an update in flight. That mismatch is the
 signal, and the orchestrator then closes the filter and frees staging. The
-kernel supports the restart: a process can be terminated, joined and started
-again, and the channel survives (`test_object_reset_basic` in
-pw_kernel/tests/process_termination). A nudge from the old FD is cleared when
-the supervisor joins it, before the restart
-(`test_peer_user_signal_cleared_on_terminate`). No `gen` field is needed for
-this, because a restarted FD starts Idle and a new UA session cannot get past
+kernel supports the restart: a supervisor can terminate, join and start a
+process again, and the channel survives. When the supervisor terminates the old
+FD, the kernel clears a nudge from the old FD. This case needs no `gen` field,
+because a restarted FD starts Idle and a new UA session cannot get past
 OfferPending without an AcceptOffer from the orchestrator.
 
-Gaps remain. There is no supervisor: nothing in this tree calls
-`process_start` or `task_terminate`, and target/ast10x0/erot/system.json5 has
-no apps yet. Without one the stale nudge is never cleared either, so the
-orchestrator can wake on a nudge from an FD that is already gone. And an FD
-that dies and never restarts never nudges, so the orchestrator still needs a
-plain timer as a backstop. That timer has to exceed worst-case transfer plus
-FD_T1 (120s, `DEFAULT_FD_T1_TIMEOUT` in pldm-interface/src/config.rs) so a live
-FD always cancels first. FD_T1 is an idle timer the FD resets on every message,
-not a bound on transfer time, so a polling UA can keep a live FD from ever
-cancelling; that is harmless here only because staging is already released at
-PhaseFailed.
+The tree has no supervisor: no code calls `process_start` or `task_terminate`,
+and target/ast10x0/erot/system.json5 declares no apps. Without a supervisor the
+stale nudge stays set too, so the orchestrator can wake on a nudge from an FD
+that is already gone. An FD that dies and does not restart sends no nudge, so
+the orchestrator still needs a plain timer as a backstop. That timer has to
+exceed worst-case transfer plus FD_T1 (120s, `DEFAULT_FD_T1_TIMEOUT` in
+pldm-interface/src/config.rs) so a live FD cancels before the timer fires. FD_T1
+is an idle timer the FD resets on every message, not a bound on transfer time,
+so a polling UA can keep a live FD from ever cancelling. The orchestrator
+tolerates that only because it already released staging at PhaseFailed.
 
-What bounds the wait for an order. A deadline the FD keeps itself, so a wedged
-or dead orchestrator does not hold a phase open: the FD gives the orchestrator
-a fixed window and treats the expiry as a rejection, failing the phase to the
-UA rather than waiting on. The UA sending CancelUpdate is the second backstop,
-which the FD answers on its own. FD_T1 bounds neither: it resets on every
+What bounds the wait for an order. A deadline the FD keeps, so a wedged or dead
+orchestrator does not hold a phase open. The FD gives the orchestrator a fixed
+window and treats the expiry as a rejection, failing the phase to the UA instead
+of waiting on. The UA sending CancelUpdate is the second backstop, which the FD
+answers without the orchestrator. FD_T1 bounds neither: it resets on every
 message, so a UA that keeps polling would otherwise hold the FD parked
 indefinitely.
 
 Whether a corruption runtime scanner should exist as a separate service, and
 if so, how it signals the orchestrator (sync or async).
 
-What happens when the crypto service dies or never answers. FdOps::verify
-sends one ServiceCall and polls for the completion signal. If that signal never
-arrives the FD polls forever, the UA gets no VerifyComplete, and nothing in the
-design notices. The FD needs a deadline on that call and a DSP0267 code for the
-timeout. The FD's other ServiceCalls to the device server have the same shape
-and need the same answer. The mirror case is crypto answering late: CancelUpdate
+What happens when the crypto service dies or does not answer. FdOps::verify
+sends 1 async call and polls for the completion signal. If the crypto service
+does not answer, the FD keeps polling, the UA gets no VerifyComplete, and no
+timer in the FD fires. The FD needs a deadline on the check request, kept by a
+`Lane` or by a plain timer, and a DSP0267 code for the timeout. The other async
+calls from the FD to the device server have the same shape and need the same
+answer. The mirror case is crypto answering late: CancelUpdate
 reaches cancel_update_component, which talks to the device server only, so a
 Verdict for the cancelled session can still arrive and must not be read as the
 next session's answer. `channel_async_cancel` is the mechanism, and cancelling
@@ -922,53 +961,38 @@ settle the race where crypto responds just as the cancel goes in: the syscall
 returns Unavailable when no transaction is pending, and the docs do not say
 whether a response that already landed counts.
 
-How the orchestrator opens and closes the SMC write filter: an IPC op on
-the device server (which already manages the SPI flash), or a register it
-writes directly. Currently the diagrams show it as an orchestrator note at
+How the orchestrator opens and closes the SMC write filter: an IPC op on the
+device server, which already manages the SPI flash, or a register the
+orchestrator writes directly. The diagrams show it as an orchestrator note at
 AcceptOffer and Activate/Cancel.
 
 ## Gaps against the tree
 
-Where the code today does something other than this design. Each entry is
-work still to do.
+Where the code in the tree differs from this design. Each entry is work still to
+do.
 
-The FD blocks inside the FdOps callback instead of returning at 0%. It raises
-the USER signal on the orchestrator and then serves only the orchestrator
-channel until a decision lands, so the MCTP responder is not polled and
-CancelUpdate cannot be answered mid-phase. The gate has to move into the
-polled callback the way the Perform gates section describes.
+The tree has no FD gate. services/pldm holds the Firmware Device as 1 crate,
+and its seam to the orchestrator is `FdEventSink`, which reports
+`FdEvent::UpdateRequested`. `UpdateRequestLatch` in
+services/orchestrator/adapters/pldm turns that event into
+`Event::UpdateRequest`. No code raises a nudge, answers QueryStatus or sends an
+op from the IPC operations table. The polled gate, the stored activation order,
+the refusal ops, the refusal reason field and the out-of-transport path with
+ApprovePendingImage do not exist.
 
-A rejected offer comes back as CompNotSupported in the UpdateComponent
-response, because the FD consults the gate before answering. That only works
-while the callback blocks; with the polled gate this design specifies, the
-response has gone out by then, which is why the offer rejection ends with
-TransferComplete and FdAbortedTransfer here.
+The tree has none of the crates under Crate layout: `pldm_api`, `pldm_server`,
+`pldm_gate` and `pldm_client`.
 
-The orchestrator polls the FD in a step loop rather than waiting on nudges.
-It declares a wait_group object and never adds a handle to it, and it blocks
-on the FD channel with a timeout. Nothing else competes for its attention
-yet, so the loop is adequate until events (CompromiseDetected, timers) land.
+The tree has no `Lane` (`util_requester::Lane`). `AsyncTransport::cancel`
+documents that a late response is discarded, but the kernel writes a response
+that the handler sends after the next start into the new transaction. Until the
+fix for the open question on a crypto service that answers late lands, a cancel
+followed by the next command on the same channel can receive the response to the
+cancelled command.
 
-The activation gate runs inside FdOps::activate, so no verdict is stored and
-a RejectActivate cannot revoke one. Activation reporting assumes the verdict
-is taken at apply-complete and answered from storage. A refused activation
-also answers the UA with the generic PLDM error instead of INCOMPLETE_UPDATE,
-which the RejectActivate op specifies.
+The device server has a blocking client only (`ChannelTransport` in
+services/flash), so the chunk writes have no `AsyncTransaction` path, and the
+device server has no write range for staging. No crypto service exists.
 
-A refusal reason cannot travel from the FD to the orchestrator. RejectReason
-rides only on a Reject* request the orchestrator sends, and the response
-header has no field for one. Adding it is a wire change.
-
-The gate type has no Reject variants, and the only policy never refuses, so
-the refusal half of the gatekeeper has no implementation to exercise.
-
-ArmPendingImage and the whole out-of-transport path do not exist.
-handle_pending_component returns NotPermitted everywhere.
-
-There is no device server and no crypto server. The FD holds the flash
-mappings and programs flash in-process, and verify reads it back in-process
-with the signature check stubbed. ServiceCall is the shape the design needs;
-what exists is util_ipc::AsyncTransaction with no device server behind it.
-
-There is no production composition: the eRoT board has no apps declared, so
-every process above runs only in the QEMU integration test.
+The eRoT board declares no apps in target/ast10x0/erot/system.json5, so no
+process on this page runs on the eRoT.
