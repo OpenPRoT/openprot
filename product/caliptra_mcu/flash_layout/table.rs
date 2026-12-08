@@ -97,11 +97,10 @@ impl<F: Flash> PartitionFlash<F> {
     /// [`read_partition_table`] and compare.
     ///
     /// Changing the table is a read, a change and a write. In caliptra-mcu-sw
-    /// the ROM and the runtime both do this. The ROM runs before the runtime,
-    /// so their updates do not overlap. The flash service and this method do
-    /// not coordinate callers. Two updates that overlap can lose one of the
-    /// changes, so a caller that updates the table must be the only one doing
-    /// so at that time.
+    /// only the runtime changes the table, and the ROM reads it at boot. The
+    /// flash service and this method do not coordinate callers. Two updates
+    /// that overlap can lose one of the changes, so a caller that updates the
+    /// table must be the only one doing so at that time.
     ///
     /// The table is stored in the byte order of the CPU, as zerocopy lays it
     /// out. The readers of the table, such as the ROM, must share it.
