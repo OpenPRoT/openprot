@@ -116,7 +116,7 @@
         }
       },
       "targets": [
-        "//target/earlgrey/..."
+        "//product/earlgrey/..."
       ]
     },
     {
@@ -178,7 +178,7 @@
         }
       },
       "targets": [
-        "//target/earlgrey/..."
+        "//product/earlgrey/..."
       ]
     },
     {

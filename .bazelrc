@@ -150,8 +150,8 @@ common:release --stamp=false
 common:release --incompatible_strict_action_env
 
 # --- Earl Grey RISC-V kernel target ---
-# Platform setup for building //target/earlgrey/* artifacts.
-common:k_earlgrey --platforms=//target/earlgrey:earlgrey
+# Platform setup for building //product/earlgrey/* artifacts.
+common:k_earlgrey --platforms=//product/earlgrey:earlgrey
 build:k_earlgrey --build_tag_filters=-do_not_build,-kernel_doc_test
 
 # Site-local overrides. Kept last so developer machine-specific settings (e.g. a

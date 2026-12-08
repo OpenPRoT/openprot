@@ -108,7 +108,7 @@ The same applies to Earl Grey:
 
 ```bash
 bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
-  --config=k_earlgrey //target/earlgrey/...
+  --config=k_earlgrey //product/earlgrey/...
 ```
 
 #### Troubleshooting: rust-analyzer shows nothing for a file or a new target
@@ -126,7 +126,7 @@ in `rust-project.json`. Check, in order:
    | Directory               | Config                          |
    |-------------------------|---------------------------------|
    | `target/ast10x0/`       | `--config=virt_ast10x0`         |
-   | `target/earlgrey/`      | `--config=k_earlgrey`           |
+   | `product/earlgrey/`     | `--config=k_earlgrey`           |
    | `product/caliptra_mcu/` | `--config=k_veer`               |
 
 3. **No config exists for your target?** Add one to `.bazelrc` next to the existing
@@ -213,7 +213,7 @@ suggested starting point:
 `discoverConfig` (as `--bazel_arg=--config=...`) and in `check.overrideCommand`. Change both
 to the config for the code you work on, and change the label in `check.overrideCommand` to
 match. The configs are listed in the table in step 3 and defined in `.bazelrc`; for
-example, use `k_earlgrey` and `//target/earlgrey/...` for Earl Grey. Without the right
+example, use `k_earlgrey` and `//product/earlgrey/...` for Earl Grey. Without the right
 config, crates that only build for an embedded target are skipped with no error, so their
 files get no highlighting or diagnostics. After changing either command, run
 "rust-analyzer: Restart server".

@@ -65,7 +65,7 @@ All workflows follow these rules:
   identity is isolated from the build steps, is the path to L3.
 - **Hermeticity.** The release workflow checks that the release target does
   not reach the non-hermetic repos (`@nonhermetic` in
-  `target/earlgrey/tooling/signing/nonhermetic.bzl`, which reads `$HOME`, the
+  `product/earlgrey/tooling/signing/nonhermetic.bzl`, which reads `$HOME`, the
   pip repo, the locally built QEMU, or the HSM and Caliptra repos), and builds
   with `--incompatible_strict_action_env`. Remaining gaps in the release
   closure:
