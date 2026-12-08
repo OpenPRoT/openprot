@@ -70,7 +70,7 @@ jobs:
       # HSM/Caliptra repos. Write to a file first so a failing bazel call fails
       # the step instead of looking like "no matches".
       run: |
-        BAD='(^|@@?)//target/earlgrey|nonhermetic|openprot_python_deps|qemu_opentitan|cloud_kms|caliptra'
+        BAD='(^|@@?)//product/earlgrey|nonhermetic|openprot_python_deps|qemu_opentitan|cloud_kms|caliptra'
         bazel --nosystem_rc --nohome_rc cquery \
             --config=release \
             --platforms="${RELEASE_PLATFORM}" \

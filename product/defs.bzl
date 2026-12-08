@@ -7,7 +7,7 @@
 # TARGET_COMPATIBLE_WITH for crates that don't depend on target-specific code.
 KERNEL_TARGET_COMPATIBLE_WITH = select({
     "//product/caliptra_mcu:target_veer": [],
+    "//product/earlgrey:target_earlgrey": [],
     "//target/ast10x0:target_ast10x0": [],
-    "//target/earlgrey:target_earlgrey": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })

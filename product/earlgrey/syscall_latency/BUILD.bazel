@@ -1,0 +1,118 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/earlgrey/signing/keys:defs.bzl", "FPGA_ECDSA_KEY", "SILICON_ECDSA_KEY")
+load("//product/earlgrey/tooling:opentitan_runner.bzl", "opentitan_runner")
+
+rust_app(
+    name = "syscall_latency",
+    srcs = [
+        "main.rs",
+    ],
+    codegen_crate_name = "syscall_latency_codegen",
+    crate_features = select({
+        "//product/earlgrey:fpga": ["fpga"],
+        "//product/earlgrey:qemu": ["qemu"],
+        "//product/earlgrey:silicon": ["silicon"],
+        "//product/earlgrey:verilator": ["verilator"],
+        "//conditions:default": [],
+    }),
+    crate_name = "syscall_latency",
+    edition = "2024",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        "//product/earlgrey:clock_domain",
+        "//product/earlgrey:config",
+        "//product/earlgrey/registers",
+        "@pigweed//pw_base64/rust:pw_base64",
+        "@pigweed//pw_kernel/syscall:syscall_user",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+system_image(
+    name = "measure_syscall_latency",
+    apps = [
+        ":syscall_latency",
+    ],
+    kernel = ":target",
+    platform = "//product/earlgrey",
+    system_config = ":system_config",
+    tags = ["kernel"],
+)
+
+target_linker_script(
+    name = "linker_script",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    template = "//product/earlgrey:linker_script_template",
+)
+
+filegroup(
+    name = "system_config",
+    srcs = ["system.json5"],
+)
+
+target_codegen(
+    name = "codegen",
+    arch = "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+    system_config = ":system_config",
+)
+
+rust_binary(
+    name = "target",
+    srcs = [
+        "target.rs",
+    ],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        ":codegen",
+        ":linker_script",
+        "//product/earlgrey:entry",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/lib/memory_config",
+        "@pigweed//pw_kernel/subsys/console:console_backend",
+        "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+    ],
+)
+
+opentitan_runner(
+    name = "measure_syscall_latency_verilator",
+    interface = "verilator",
+    target = ":measure_syscall_latency",
+)
+
+opentitan_runner(
+    name = "measure_syscall_latency_hyper310",
+    ecdsa_key = FPGA_ECDSA_KEY,
+    interface = "hyper310",
+    target = ":measure_syscall_latency",
+)
+
+opentitan_runner(
+    name = "measure_syscall_latency_hyper340",
+    ecdsa_key = FPGA_ECDSA_KEY,
+    interface = "hyper340",
+    target = ":measure_syscall_latency",
+)
+
+opentitan_runner(
+    name = "measure_syscall_latency_silicon",
+    ecdsa_key = SILICON_ECDSA_KEY,
+    interface = "teacup",
+    tags = ["manual"],
+    target = ":measure_syscall_latency",
+)

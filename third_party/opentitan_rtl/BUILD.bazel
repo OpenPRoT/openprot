@@ -1,7 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-package(default_visibility = ["//target/earlgrey/tooling:__pkg__"])
+package(default_visibility = ["//product/earlgrey/tooling:__pkg__"])
 
 filegroup(
     name = "qemu_constants",

@@ -32,9 +32,9 @@ When regeneration is genuinely needed:
     *   `hw/top_earlgrey/data/autogen/top_earlgrey.gen.hjson`
     (You can copy them anywhere, e.g. to a temporary `tmp/` directory).
 
-2.  Run the dumper tool `//target/earlgrey/tooling:qemu_constants_dumper` to generate the new JSON file. Pass the temporary paths explicitly:
+2.  Run the dumper tool `//product/earlgrey/tooling:qemu_constants_dumper` to generate the new JSON file. Pass the temporary paths explicitly:
     ```bash
-    bazel run //target/earlgrey/tooling:qemu_constants_dumper -- \
+    bazel run //product/earlgrey/tooling:qemu_constants_dumper -- \
       --json \
       --out $PWD/third_party/opentitan_rtl/qemu_constants.json \
       --top earlgrey \
