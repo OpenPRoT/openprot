@@ -11,7 +11,6 @@ load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_t
 veer_system_image(
     name = "lc_ctrl",
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
 )
 
 target_linker_script(
@@ -36,7 +35,7 @@ rust_binary(
     name = "target",
     srcs = ["target.rs"],
     crate_features = select({
-        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     edition = "2024",

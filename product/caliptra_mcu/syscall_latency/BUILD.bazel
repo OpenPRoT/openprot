@@ -17,9 +17,8 @@ rust_app(
     ],
     codegen_crate_name = "app_syscall_latency",
     crate_features = select({
-        "//product/caliptra_mcu:emulator": ["emulator"],
-        "//product/caliptra_mcu:fpga": ["fpga"],
-        "//product/caliptra_mcu:silicon": ["silicon"],
+        "//product/caliptra_mcu/emulator:product": ["emulator"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     crate_name = "syscall_latency",
@@ -42,7 +41,6 @@ veer_system_image(
         ":syscall_latency",
     ],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )

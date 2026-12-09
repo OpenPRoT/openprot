@@ -1,100 +1,39 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
-load("@pigweed//pw_build:merge_flags.bzl", "flags_from_dict")
-load("@pigweed//pw_kernel:flags.bzl", "KERNEL_DEVICE_COMMON_FLAGS")
-
-config_setting(
-    name = "app",
-    flag_values = {"@pigweed//pw_kernel/userspace:is_app_build": "True"},
-)
-
-# An AST1080 build of a userspace app. Its flags are a superset of :app's, so
-# it wins the select below where both match.
-config_setting(
-    name = "ast1080_app",
-    flag_values = {
-        ":target_type": "ast1080",
-        "@pigweed//pw_kernel/userspace:is_app_build": "True",
-    },
-)
-
-# An AST1080 build of kernel code (not a userspace app).
-config_setting(
-    name = "ast1080_kernel",
-    flag_values = {
-        ":target_type": "ast1080",
-        "@pigweed//pw_kernel/userspace:is_app_build": "False",
-    },
-)
-
-# Log backend by target type. AST1080 uses the tokenized backend, like the
-# AST10x0 targets (pigweed's default): the UART carries base64 tokens that the
-# host detokenizes against the ELF. The emulator and FPGA keep plaintext logs,
-# which their host tests match on.
-alias(
-    name = "log_backend",
-    # Same kernel/app split as pigweed's own log_backend_{basic,tokenized}
-    # aliases, which are not visible from here.
-    actual = select({
-        ":app": "@pigweed//pw_kernel/userspace/log_backend:basic",
-        ":ast1080_app": "@pigweed//pw_kernel/userspace/log_backend:tokenized",
-        ":ast1080_kernel": "@pigweed//pw_kernel/subsys/console:pw_log_backend_tokenized",
-        "//conditions:default": "@pigweed//pw_kernel/subsys/console:pw_log_backend_basic",
-    }),
-    tags = ["kernel"],
-    visibility = ["//visibility:public"],
-)
-
-platform(
-    name = "veer",
-    constraint_values = [
-        "//product/caliptra_mcu/chip:target_veer",
-        "@pigweed//pw_kernel/arch/riscv:timer_clint",
-        "@pigweed//pw_build/constraints/riscv/extensions:I",
-        "@pigweed//pw_build/constraints/riscv/extensions:M",
-        "@pigweed//pw_build/constraints/riscv/extensions:C",
-        "@pigweed//pw_build/constraints/riscv/extensions:A.not",
-        "@pigweed//pw_build/constraints/rust:no_std",
-        "@platforms//cpu:riscv32",
-        "@platforms//os:none",
-    ],
-    flags = flags_from_dict(
-        KERNEL_DEVICE_COMMON_FLAGS | {
-            "@pigweed//pw_kernel/arch/riscv:veer_pic": True,
-            "@pigweed//pw_kernel/config:kernel_config": "//product/caliptra_mcu/chip:config",
-            "@pigweed//pw_kernel/subsys/console:console_backend": "//product/caliptra_mcu/chip:console",
-            "@pigweed//pw_log/rust:pw_log_backend": ":log_backend",
-        },
-    ),
+# Which product of the class a build is for. Each product directory defines
+# one value, `:product`, and its Bazel platform has that value.
+constraint_setting(
+    name = "product",
     visibility = [":__subpackages__"],
 )
 
-string_flag(
-    name = "target_type",
-    build_setting_default = "silicon",
-    values = [
-        "silicon",
-        "fpga",
-        "emulator",
-        "ast1080",
-    ],
+# The `caliptra_mcu_product` crate of the product a build is for. The crate
+# gives the chip code the product's memory map, straps and clock rate, and its
+# console and test exit. A product's Bazel platform sets this flag to the crate
+# in the product's directory. product.bzl lists what the crate exports.
+label_flag(
+    name = "product_crate",
+    build_setting_default = ":no_product",
+    visibility = [":__subpackages__"],
 )
 
-config_setting(
-    name = "silicon",
-    flag_values = {":target_type": "silicon"},
+# The file of system config values of the product a build is for, which
+# `veer_system_config` fills a template from. A product's Bazel platform sets
+# this flag to `:system_config_values` in the product's directory.
+label_flag(
+    name = "system_config_values",
+    build_setting_default = ":no_product",
+    visibility = [":__subpackages__"],
 )
 
-config_setting(
-    name = "fpga",
-    flag_values = {":target_type": "fpga"},
-)
-
-config_setting(
-    name = "emulator",
-    flag_values = {":target_type": "emulator"},
+# What the two flags above point at in a build that is not for a product, such
+# as a build for the build machine or for //product/caliptra_mcu/chip:veer. A
+# target that needs a product is incompatible with such a build.
+filegroup(
+    name = "no_product",
+    target_compatible_with = ["@platforms//:incompatible"],
+    visibility = [":__subpackages__"],
 )
 
 # Builds for a VeeR target. The VeeR core implements the Zbc carryless multiply
@@ -103,10 +42,4 @@ config_setting(
     name = "zbc_enabled",
     constraint_values = ["//product/caliptra_mcu/chip:target_veer"],
     visibility = ["//util:__subpackages__"],
-)
-
-# ASPEED AST1080 Caliptra-SS MCU.
-config_setting(
-    name = "ast1080",
-    flag_values = {":target_type": "ast1080"},
 )

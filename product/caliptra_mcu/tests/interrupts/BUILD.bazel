@@ -10,7 +10,6 @@ load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_t
 veer_system_image(
     name = "interrupts",
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
 )
 
 target_linker_script(

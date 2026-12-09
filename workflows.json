@@ -148,7 +148,7 @@
         "build_type": "bazel",
         "args": [
           "--keep_going",
-          "--config=fpga",
+          "--config=caliptra_mcu_fpga",
           "--build_tag_filters=+fpga,-disabled"
         ],
         "driver_options": {

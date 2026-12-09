@@ -19,8 +19,8 @@ rust_library(
     crate_name = "veer_flash_layout",
     edition = "2024",
     target_compatible_with = TARGET_COMPATIBLE_WITH + select({
-        "//product/caliptra_mcu:ast1080": ["@platforms//:incompatible"],
-        "//product/caliptra_mcu:fpga": ["@platforms//:incompatible"],
+        "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
+        "//product/caliptra_mcu/fpga:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     deps = [

@@ -3,7 +3,28 @@
 
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/caliptra_mcu:product.bzl", "caliptra_mcu_product")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact")
+
+# The Caliptra MCU test FPGA, the caliptra-mcu-sw bitstream on a VCK190.
+caliptra_mcu_product(name = "fpga")
+
+# The product's crate. It builds for the MCU and for the build machine, which
+# get the caliptra-mcu-sw crates from different crate repositories.
+rust_library(
+    name = "product_crate",
+    srcs = ["product.rs"],
+    crate_name = "caliptra_mcu_product",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:flash",
+    ] + select({
+        "@platforms//os:none": ["@rust_caliptra_crates//:caliptra-mcu-config-fpga"],
+        "//conditions:default": ["@rust_caliptra_crates_host//:caliptra-mcu-config-fpga"],
+    }),
+)
 
 # Symlink the external @caliptra_fpga_bitstream PDI into this package so it
 # lands at _main/product/caliptra_mcu/fpga/ in FPGA tests' runfiles, next to
@@ -36,7 +57,7 @@ filegroup(
     visibility = ["//product/caliptra_mcu:__subpackages__"],
 )
 
-# `--run_under` wrapper for `bazel test --config=fpga`.
+# `--run_under` wrapper for `bazel test --config=caliptra_mcu_fpga`.
 native_binary(
     name = "run_remote",
     src = "run_remote.sh",

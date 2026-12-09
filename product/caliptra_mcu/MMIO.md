@@ -101,10 +101,11 @@ only the registers it uses:
 
 ## Exceptions
 
-- `chip/entry.rs` (`exit`) and `chip/console.rs` write to the emulator UART, the FPGA
-  debug FIFO and the AST1080 UART at fixed addresses. They are part of the
-  kernel image and have no driver. Each `unsafe` block there has a `SAFETY`
-  comment.
+- The crate of each product (`emulator/product.rs`, `fpga/product.rs` and
+  `ast1080/product.rs`) writes the console output and the exit code of a test
+  to the emulator UART, the FPGA debug FIFO and the AST1080 UART at fixed
+  addresses. That code is part of the kernel image and has no driver. Each
+  `unsafe` block there has a `SAFETY` comment.
 
 Not MMIO here:
 
@@ -122,7 +123,7 @@ Not MMIO here:
 |---|---------|---------|---------|
 | 1 | `Reg` enum over `veer_mmio::MmioBlock`, driver generic over `Mmio<Reg>` | `wdt.rs`, `mci.rs`, `otp.rs`, `lc_ctrl.rs`, `mcu_mbox.rs`, `axi_cdma.rs`, `flash.rs`, `i3c/lib.rs`, `ocp_recovery/ocp_recovery.rs` | Boundary form. Keep. The `unsafe fn new(base)` constructors are legacy. |
 | 2 | `&'static` reference to a tock-registers struct, made from an address and stored in the driver | `mailbox.rs` | Violation, legacy. It has no host tests. |
-| 3 | Volatile access at a fixed address | `chip/entry.rs`, `chip/console.rs` | Allowed only as the exception above. |
+| 3 | Volatile access at a fixed address | `<product>/product.rs` | Allowed only as the exception above. |
 | 4 | Volatile access in an on-device test or benchmark | `tests/**/target.rs`, `syscall_latency/main.rs` | Legacy. See the enforcement section. |
 
 ### Bad and good
@@ -163,7 +164,7 @@ in a file that already has legacy ones.
 
 What it does not cover, so review checks it:
 
-- `tests/`, `chip/entry.rs`, `chip/console.rs` and `handoff.rs` are not scanned. New
+- `tests/`, the `<product>/product.rs` files and `handoff.rs` are not scanned. New
   tests should still use the drivers where they can.
 - Calls to the existing unsafe constructors, references to tock-registers
   structs, and missing `SAFETY` comments.

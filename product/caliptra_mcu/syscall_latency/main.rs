@@ -8,8 +8,6 @@ use pw_status::Result;
 //use registers::rv_timer::RvTimer;
 use userspace::{entry, syscall};
 
-#[cfg(feature = "silicon")]
-const IO_CLOCK_HZ: u64 = 24_000_000;
 #[cfg(feature = "fpga")]
 const IO_CLOCK_HZ: u64 = 6_000_000;
 #[cfg(feature = "emulator")]

@@ -34,7 +34,6 @@ veer_system_image(
     name = "rng",
     apps = [":test_rng"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )

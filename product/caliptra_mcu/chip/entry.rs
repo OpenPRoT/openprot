@@ -12,18 +12,15 @@ use veer_wdt::Wdt;
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn pw_assert_HandleFailure() -> ! {
-    #[cfg(any(feature = "emulator", feature = "fpga"))]
-    exit(1);
-
-    #[cfg(not(any(feature = "emulator", feature = "fpga")))]
-    {
-        use kernel::Arch as _;
-        Arch::panic()
+    if caliptra_mcu_product::REPORTS_EXIT {
+        exit(1);
     }
+    use kernel::Arch as _;
+    Arch::panic()
 }
 
-/// Stops the MCU if the watchdog has raised its NMI. On the emulator and the
-/// FPGA it first reports a failure to the host, as [`exit`] does.
+/// Stops the MCU if the watchdog has raised its NMI. It first reports a
+/// failure to the host, as [`exit`] does.
 ///
 /// The caliptra-mcu-sw ROM points the NMI vector at its own entry and locks
 /// it. After the NMI the ROM runs again and jumps to the image that is in
@@ -52,30 +49,10 @@ fn main() -> ! {
     kernel::main(Arch, unsafe { &mut INIT_STATE });
 }
 
+/// Reports `code` to the host that runs the test, on a product that has one,
+/// and stops the MCU. 0 is a pass.
 pub fn exit(code: u32) -> ! {
-    #[cfg(not(any(feature = "emulator", feature = "fpga")))]
-    let _ = code;
-
-    #[cfg(feature = "emulator")]
-    unsafe {
-        // SAFETY: 0x1000_1041 is the emulator UART TX register. Writing 0xff
-        // (pass) or 0x01 (fail) signals ExitStatus to ModelEmulated
-        // (matching caliptra-mcu-sw/platforms/emulator/rom/src/io.rs::exit_emulator).
-        let tx = core::ptr::with_exposed_provenance_mut::<u8>(0x1000_1041);
-        let byte: u8 = if code == 0 { 0xff } else { 0x01 };
-        tx.write_volatile(byte);
-    }
-
-    #[cfg(feature = "fpga")]
-    unsafe {
-        // SAFETY: dbg_fifo_push (0xA401_1014) is the FPGA wrapper's
-        // debug/exit register; writing 0xff/0x01 (valid bit 0x100 set)
-        // signals pass/fail to the host, matching
-        // caliptra-mcu-sw/platforms/fpga/rom/src/io.rs::exit_fpga.
-        let dbg_fifo_push = core::ptr::without_provenance_mut::<u32>(0xA401_1014);
-        let byte: u32 = if code == 0 { 0xff } else { 0x01 };
-        dbg_fifo_push.write_volatile(byte | 0x100);
-    }
+    caliptra_mcu_product::report_exit(code);
     loop {}
 }
 
