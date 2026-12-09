@@ -84,8 +84,6 @@ impl<T: ?Sized> DerefMut for Never<'_, T> {
 /// Owned response buffer. `SpdmPalAlloc::LargeBuf` has no borrow of the PAL, so
 /// the storage lives inline in the value. CHALLENGE_AUTH always builds its
 /// response in one, even when it is small.
-// ponytail: inline 2 KiB array, moved by value; swap for a pooled static buffer
-// if chunked transfers (responses over one MTU) are ever enabled.
 pub struct LargeBuf {
     data: [u8; LARGE_SIZE],
     len: usize,
@@ -101,32 +99,6 @@ impl Deref for LargeBuf {
 impl DerefMut for LargeBuf {
     fn deref_mut(&mut self) -> &mut [u8] {
         &mut self.data[..self.len]
-    }
-}
-
-/// `SpdmPalAlloc::Bytes`: either a pool slot or a large buffer that was
-/// trimmed to its final length by `large_buf_into_bytes`.
-pub enum Bytes<'a> {
-    Slot(SlotBuf<'a>),
-    Large(LargeBuf),
-}
-
-impl Deref for Bytes<'_> {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        match self {
-            Bytes::Slot(b) => b,
-            Bytes::Large(b) => b,
-        }
-    }
-}
-
-impl DerefMut for Bytes<'_> {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        match self {
-            Bytes::Slot(b) => b,
-            Bytes::Large(b) => b,
-        }
     }
 }
 
@@ -245,7 +217,7 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
         Self: 'a,
         T: 'a;
     type Bytes<'a>
-        = Bytes<'a>
+        = SlotBuf<'a>
     where
         Self: 'a;
     type LargeBuf = LargeBuf;
@@ -256,11 +228,9 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
     }
 
     fn alloc_bytes(&self, _io: &impl SpdmPalIo, len: usize) -> PalResult<Self::Bytes<'_>> {
-        self.take(len).map(Bytes::Slot)
+        self.take(len)
     }
 
-    // ponytail: reporting 0 (< mtu) keeps CHUNK unadvertised, as before; the
-    // large buffer is still available for single-MTU responses.
     fn large_buffered_msg_capacity(&self) -> usize {
         0
     }
@@ -275,20 +245,15 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
         })
     }
 
-    fn large_buf_into_bytes(
-        &self,
-        mut buf: Self::LargeBuf,
-        len: usize,
-    ) -> PalResult<Self::Bytes<'_>> {
+    fn large_buf_into_bytes(&self, buf: Self::LargeBuf, len: usize) -> PalResult<Self::Bytes<'_>> {
         if len > buf.len {
             return Err(INVARIANT);
         }
-        buf.len = len;
-        Ok(Bytes::Large(buf))
+        let mut bytes = self.take(len)?;
+        bytes.copy_from_slice(&buf[..len]);
+        Ok(bytes)
     }
 
-    // ponytail: persistent boxes hold session state; KEY_EXCHANGE is not part
-    // of this test, so it fails cleanly instead of needing a static pool.
     fn alloc_persistent<T: Sized + 'static>(&self, _value: T) -> PalResult<Self::PersistentBox<T>> {
         Err(NOT_IMPLEMENTED)
     }
@@ -466,8 +431,6 @@ impl<C: MctpClient> SpdmPalCertStore for MockPal<'_, C> {
 
 // ---- measurements ----------------------------------------------------------
 
-// ponytail: no measurement blocks; GET_MEASUREMENTS answers with an empty,
-// signed record, which is all the round needs.
 impl<C: MctpClient> SpdmPalMeasurements for MockPal<'_, C> {
     fn measurement_info(&self) -> &[MeasurementInfo] {
         &[]

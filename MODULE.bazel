@@ -78,20 +78,6 @@ crate.from_cargo(
     ],
 )
 
-# spdm_lib_chunk_get.patch makes spdm-lib answer CHUNK_GET with the chunks of
-# a large response: the handler accepts the request while a large response is
-# in progress, encodes a chunk without an error, and moves to the next chunk
-# after each CHUNK_RESPONSE. A signature that starts in one chunk and ends in
-# the next is computed once. The patch also puts the handle of a large
-# response in the extended error data of the ERROR response, as DSP0274
-# specifies.
-crate.annotation(
-    crate = "spdm-lib",
-    patch_args = ["-p1"],
-    patches = ["//third_party/crates_io:spdm_lib_chunk_get.patch"],
-    repositories = ["rust_crates"],
-)
-
 # mdbook preprocessors for //docs. They are host-only tools, so they get their
 # own crate universe instead of joining the firmware crate graph in
 # //third_party/crates_io.

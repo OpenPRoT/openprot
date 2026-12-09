@@ -93,8 +93,6 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MctpPalTransport<'s, C> {
         0
     }
 
-    // ponytail: heartbeat is feature-gated off, so no clock is needed; wire
-    // the kernel monotonic clock here if `spdm-set-heartbeat` is ever enabled.
     fn now(&self) -> Milliseconds {
         Milliseconds(0)
     }
