@@ -146,32 +146,6 @@ impl DerefMut for LargeBuf {
     }
 }
 
-/// `SpdmPalAlloc::Bytes`: either a pool slot or a large buffer that was
-/// trimmed to its final length by `large_buf_into_bytes`.
-pub enum Bytes<'a> {
-    Slot(SlotBuf<'a>),
-    Large(LargeBuf),
-}
-
-impl Deref for Bytes<'_> {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        match self {
-            Bytes::Slot(b) => b,
-            Bytes::Large(b) => b,
-        }
-    }
-}
-
-impl DerefMut for Bytes<'_> {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        match self {
-            Bytes::Slot(b) => b,
-            Bytes::Large(b) => b,
-        }
-    }
-}
-
 /// The slot of the certificate store.
 const SLOT: u8 = 0;
 
@@ -513,7 +487,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
         Self: 'a,
         T: 'a;
     type Bytes<'a>
-        = Bytes<'a>
+        = SlotBuf<'a>
     where
         Self: 'a;
     type LargeBuf = LargeBuf;
@@ -524,7 +498,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
     }
 
     fn alloc_bytes(&self, _io: &impl SpdmPalIo, len: usize) -> PalResult<Self::Bytes<'_>> {
-        self.take(len).map(Bytes::Slot)
+        self.take(len)
     }
 
     fn large_buffered_msg_capacity(&self) -> usize {
@@ -543,14 +517,15 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
 
     fn large_buf_into_bytes(
         &self,
-        mut buf: Self::LargeBuf,
+        buf: Self::LargeBuf,
         len: usize,
     ) -> PalResult<Self::Bytes<'_>> {
         if len > buf.len {
             return Err(INVARIANT);
         }
-        buf.len = len;
-        Ok(Bytes::Large(buf))
+        let mut bytes = self.take(len)?;
+        bytes.copy_from_slice(&buf[..len]);
+        Ok(bytes)
     }
 
     fn alloc_persistent<T: Sized + 'static>(&self, _value: T) -> PalResult<Self::PersistentBox<T>> {
