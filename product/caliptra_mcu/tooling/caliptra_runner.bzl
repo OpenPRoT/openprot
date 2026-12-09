@@ -224,9 +224,9 @@ def caliptra_mcu_image(
         name,
         image,
         interface,
-        caliptra_rom = "//product/caliptra_mcu/tooling:caliptra_rom_{}",
-        caliptra_firmware = "//product/caliptra_mcu/tooling:caliptra_firmware_{}",
-        mcu_rom = "//product/caliptra_mcu/tooling:mcu_rom_{}",
+        caliptra_rom = "//product/caliptra_mcu/{}:caliptra_rom",
+        caliptra_firmware = "//product/caliptra_mcu/{}:caliptra_firmware",
+        mcu_rom = "//product/caliptra_mcu/{}:mcu_rom",
         tags = None,
         target_compatible_with = None,
         **kwargs):
@@ -315,8 +315,8 @@ def caliptra_test(
         test_data = list(data) + [image_label]
         if iface == "fpga":
             # Board-side script and bitstream used by
-            # //product/caliptra_mcu/tooling/fpga:run_remote.
-            test_data.append("//product/caliptra_mcu/tooling/fpga:board_files")
+            # //product/caliptra_mcu/fpga:run_remote.
+            test_data.append("//product/caliptra_mcu/fpga:board_files")
 
         rust_test(
             name = target_name,

@@ -20,7 +20,7 @@ set -euo pipefail
 readonly LOCK_FILE=/run/lock/openprot-fpga.lock
 readonly MAX_LOCK_WAIT_SECONDS=120
 # Our bitstream, synced with the test (path relative to <runfiles-dir>/_main).
-readonly BITSTREAM=product/caliptra_mcu/tooling/fpga/caliptra-bitstream.pdi
+readonly BITSTREAM=product/caliptra_mcu/fpga/caliptra-bitstream.pdi
 # Where the kernel FPGA manager loads bitstreams from (by name). Upstream xtask
 # loads its bitstream from the same path, so comparing it against BITSTREAM
 # tells whether the last-loaded bitstream is ours.

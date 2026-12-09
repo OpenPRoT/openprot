@@ -60,7 +60,7 @@ for var in "${FORWARDED_ENV[@]}"; do
 done
 remote_cmd=(
   sudo env "${env_vars[@]}"
-  "$REMOTE_RUNFILES/_main/product/caliptra_mcu/tooling/fpga/run_on_board.sh"
+  "$REMOTE_RUNFILES/_main/product/caliptra_mcu/fpga/run_on_board.sh"
   "$REMOTE_RUNFILES" "./$TEST_BINARY" "$@"
 )
 

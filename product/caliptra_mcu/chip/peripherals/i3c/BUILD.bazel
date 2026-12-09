@@ -17,7 +17,7 @@ rust_library(
     edition = "2024",
     deps = [
         "//hal/blocking",
-        "//product/caliptra_mcu:ast1080_memory_map",
+        "//product/caliptra_mcu/ast1080:memory_map",
         "//product/caliptra_mcu/chip/peripherals:mmio",
         "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",

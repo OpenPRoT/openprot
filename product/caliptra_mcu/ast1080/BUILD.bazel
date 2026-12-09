@@ -1,0 +1,23 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# Single AST1080 memory map, used by //product/caliptra_mcu/chip:config (MCU) and the host-side
+# render_system_config tool. The two sides get caliptra-mcu-config from
+# different crate repos, so pick the one matching the build platform.
+rust_library(
+    name = "memory_map",
+    srcs = ["memory_map.rs"],
+    crate_name = "ast1080_memory_map",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = select({
+        "@platforms//os:none": [
+            "@rust_caliptra_crates//:caliptra-mcu-config",
+        ],
+        "//conditions:default": [
+            "@rust_caliptra_crates_host//:caliptra-mcu-config",
+        ],
+    }),
+)

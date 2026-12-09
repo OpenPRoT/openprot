@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load(":caliptra_runner.bzl", "caliptra_boot_artifact")
 
 exports_files(
     ["on_device_test.rs"],
@@ -17,7 +16,7 @@ rust_binary(
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
-        "//product/caliptra_mcu:ast1080_memory_map",
+        "//product/caliptra_mcu/ast1080:memory_map",
         "//product/caliptra_mcu/chip/peripherals:flash",
         "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
         "//product/caliptra_mcu/chip/registers",
@@ -57,50 +56,4 @@ rust_test(
     crate = ":test_boot_files",
     edition = "2024",
     target_compatible_with = ["@platforms//os:linux"],
-)
-
-# ── Canonical Emulator Boot Singletons ──
-
-caliptra_boot_artifact(
-    name = "caliptra_rom_emulator",
-    interface = "emulator",
-    target = "//third_party/caliptra/caliptra-sw:caliptra_rom_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
-)
-
-caliptra_boot_artifact(
-    name = "caliptra_firmware_emulator",
-    interface = "emulator",
-    target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
-)
-
-caliptra_boot_artifact(
-    name = "mcu_rom_emulator",
-    interface = "emulator",
-    target = "//third_party/caliptra/caliptra-mcu-sw:mcu_rom_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
-)
-
-# ── Canonical FPGA Boot Singletons ──
-
-caliptra_boot_artifact(
-    name = "caliptra_rom_fpga",
-    interface = "fpga",
-    target = "//third_party/caliptra/caliptra-sw:caliptra_rom_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
-)
-
-caliptra_boot_artifact(
-    name = "caliptra_firmware_fpga",
-    interface = "fpga",
-    target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
-)
-
-caliptra_boot_artifact(
-    name = "mcu_rom_fpga",
-    interface = "fpga",
-    target = "//third_party/caliptra/caliptra-mcu-sw:mcu_rom_bin",
-    visibility = ["//product/caliptra_mcu:__subpackages__"],
 )
