@@ -40,9 +40,8 @@ rules:
         # The boundary.
         - /product/caliptra_mcu/chip/peripherals/mmio.rs
         # Documented exceptions: the exit and console writes of the kernel
-        # image, which run without a driver.
-        - /product/caliptra_mcu/chip/entry.rs
-        - /product/caliptra_mcu/chip/console.rs
+        # image, which run without a driver. Each product's crate has them.
+        - /product/caliptra_mcu/*/product.rs
         # Reads the tables that the ROM leaves in MCU SRAM, which are memory.
         - /product/caliptra_mcu/chip/peripherals/handoff.rs
         # On-device tests read timers and provoke hardware conditions that the

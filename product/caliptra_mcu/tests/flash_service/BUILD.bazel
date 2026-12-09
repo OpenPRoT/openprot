@@ -19,7 +19,6 @@ veer_system_image(
         ":flash_client",
     ],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )
@@ -29,7 +28,7 @@ rust_app(
     srcs = ["server_main.rs"],
     codegen_crate_name = "app_flash_server",
     crate_features = select({
-        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     edition = "2024",

@@ -4,34 +4,22 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 exports_files(
-    ["on_device_test.rs"],
+    [
+        "on_device_test.rs",
+        "system_config_values.rs",
+    ],
     visibility = ["//product/caliptra_mcu:__subpackages__"],
 )
 
-# Fills a system config template with caliptra-mcu-sw memory map values.
+# Fills a system config template with the values of a product, which
+# `system_config_values.rs` writes. `caliptra_mcu_product` builds that file
+# with each product's crate.
 rust_binary(
     name = "render_system_config",
     srcs = ["render_system_config.rs"],
     edition = "2024",
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//product/caliptra_mcu:__subpackages__"],
-    deps = [
-        "//product/caliptra_mcu/ast1080:memory_map",
-        "//product/caliptra_mcu/chip/peripherals:flash",
-        "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
-        "//product/caliptra_mcu/chip/registers",
-        "@rust_caliptra_crates_host//:caliptra-mcu-config",
-        "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
-        "@rust_caliptra_crates_host//:caliptra-mcu-config-fpga",
-    ],
-)
-
-# Host tests of which I3C core the renderer picks for each strap value.
-rust_test(
-    name = "render_system_config_test",
-    crate = ":render_system_config",
-    edition = "2024",
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 # Helper crate that loads the Caliptra/MCU boot binaries listed in the JSON

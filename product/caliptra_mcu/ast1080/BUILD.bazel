@@ -2,22 +2,46 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/caliptra_mcu:product.bzl", "caliptra_mcu_product")
 
-# Single AST1080 memory map, used by //product/caliptra_mcu/chip:config (MCU) and the host-side
-# render_system_config tool. The two sides get caliptra-mcu-config from
-# different crate repos, so pick the one matching the build platform.
+# The Caliptra MCU that is built into the ASPEED AST1080.
+caliptra_mcu_product(
+    name = "ast1080",
+    flags = {
+        "@pigweed//pw_log/rust:pw_log_backend": "//product/caliptra_mcu/ast1080:log_backend",
+    },
+)
+
+# The tokenized log backend, as the AST10x0 targets use (pigweed's default):
+# the UART carries base64 tokens that the host detokenizes against the ELF.
+alias(
+    name = "log_backend",
+    # Same kernel/app split as pigweed's own log_backend_tokenized alias, which
+    # is not visible from here.
+    actual = select({
+        "//product/caliptra_mcu/chip:app": "@pigweed//pw_kernel/userspace/log_backend:tokenized",
+        "//conditions:default": "@pigweed//pw_kernel/subsys/console:pw_log_backend_tokenized",
+    }),
+    tags = ["kernel"],
+    visibility = ["//visibility:public"],
+)
+
+# The product's crate. It builds for the MCU and for the build machine, which
+# get the caliptra-mcu-sw crates from different crate repositories.
 rust_library(
-    name = "memory_map",
-    srcs = ["memory_map.rs"],
-    crate_name = "ast1080_memory_map",
+    name = "product_crate",
+    srcs = [
+        "memory_map.rs",
+        "product.rs",
+    ],
+    crate_name = "caliptra_mcu_product",
+    crate_root = "product.rs",
     edition = "2024",
     visibility = ["//product/caliptra_mcu:__subpackages__"],
-    deps = select({
-        "@platforms//os:none": [
-            "@rust_caliptra_crates//:caliptra-mcu-config",
-        ],
-        "//conditions:default": [
-            "@rust_caliptra_crates_host//:caliptra-mcu-config",
-        ],
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
+    ] + select({
+        "@platforms//os:none": ["@rust_caliptra_crates//:caliptra-mcu-config"],
+        "//conditions:default": ["@rust_caliptra_crates_host//:caliptra-mcu-config"],
     }),
 )

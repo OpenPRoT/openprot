@@ -163,11 +163,10 @@ two process binaries. See
 [`product/caliptra_mcu/ipc/user/BUILD.bazel`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/ipc/user/BUILD.bazel):
 
 ```python
-system_image(
+veer_system_image(
     name = "ipc",
     apps = ["@pigweed//pw_kernel/tests/ipc/user:ipc"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )

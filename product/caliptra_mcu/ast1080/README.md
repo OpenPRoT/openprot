@@ -4,7 +4,7 @@
 
 ### OpenPRoT
 
-Build: bazel build --config=k_veer --//product/caliptra_mcu:target_type=ast1080 //product/caliptra_mcu/tests/i3c_service:i3c_service_image
+Build: bazel build --config=caliptra_mcu_ast1080 //product/caliptra_mcu/tests/i3c_service:i3c_service_image
 
 ### ASpeed Support
 

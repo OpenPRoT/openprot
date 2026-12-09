@@ -15,7 +15,7 @@ rust_app(
     srcs = ["test_image_auth.rs"],
     codegen_crate_name = "test_image_auth_codegen",
     crate_features = select({
-        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     edition = "2024",
@@ -62,7 +62,6 @@ veer_system_image(
     name = "image_auth",
     apps = [":test_image_auth"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     soc_images = {
         "emulator": SOC_IMAGES,
         "fpga": SOC_IMAGES,

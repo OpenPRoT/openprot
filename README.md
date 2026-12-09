@@ -123,11 +123,11 @@ in `rust-project.json`. Check, in order:
    on the host platform, with no error. Pass the config that selects its platform
    after the `--`. The configs are defined in `.bazelrc`:
 
-   | Directory               | Config                          |
-   |-------------------------|---------------------------------|
-   | `target/ast10x0/`       | `--config=virt_ast10x0`         |
-   | `product/earlgrey/`     | `--config=k_earlgrey`           |
-   | `product/caliptra_mcu/` | `--config=k_veer`               |
+   | Directory               | Config                           |
+   |-------------------------|----------------------------------|
+   | `target/ast10x0/`       | `--config=virt_ast10x0`          |
+   | `product/earlgrey/`     | `--config=k_earlgrey`            |
+   | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator` |
 
 3. **No config exists for your target?** Add one to `.bazelrc` next to the existing
    ones. It must use the `common:` prefix, not just `build:`, so the setting also

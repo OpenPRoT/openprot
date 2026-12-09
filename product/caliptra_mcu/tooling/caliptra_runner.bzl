@@ -19,6 +19,10 @@ _INTERFACE_COMPAT = {
     ],
 }
 
+# The interfaces of `caliptra_mcu_hw_model`. Each is also the name of the
+# product whose images it runs.
+INTERFACES = sorted(_INTERFACE_COMPAT.keys())
+
 def _interface_tags(tags, interface, extra = []):
     """Returns `tags` plus the `interface` tag and `extra`, deduplicated.
 
@@ -38,13 +42,12 @@ def _rlocationpath(ctx, f):
     return ctx.workspace_name + "/" + f.short_path
 
 def _boot_artifact_transition_impl(_, attr):
-    # Pin platforms, //product/caliptra_mcu:target_type, and //third_party/caliptra:platform
-    # to constants so caller flag state never forks a duplicate ST-<hash> build
-    # directory for Caliptra ROM, Caliptra FW (FMC + RT), or MCU ROM.
+    # Pin platforms and //third_party/caliptra:platform to constants so caller
+    # flag state never forks a duplicate ST-<hash> build directory for Caliptra
+    # ROM, Caliptra FW (FMC + RT), or MCU ROM.
     platform = "fpga" if attr.interface == "fpga" else "emulator"
     return {
         "//command_line_option:platforms": ["//third_party/caliptra/platforms:caliptra"],
-        "//product/caliptra_mcu:target_type": platform,
         "//third_party/caliptra:platform": platform,
     }
 
@@ -53,7 +56,6 @@ _boot_artifact_transition = transition(
     inputs = [],
     outputs = [
         "//command_line_option:platforms",
-        "//product/caliptra_mcu:target_type",
         "//third_party/caliptra:platform",
     ],
 )
@@ -87,29 +89,8 @@ def caliptra_boot_artifact(name, interface = "emulator", tags = None, target_com
         **kwargs
     )
 
-def _mcu_image_transition_impl(_, attr):
-    # Pin platforms, //product/caliptra_mcu:target_type, and //third_party/caliptra:platform
-    # so each MCU system_image is built in a single canonical configuration per
-    # interface regardless of whether the top-level target is x86_64 or aarch64.
-    platform = "fpga" if attr.interface == "fpga" else "emulator"
-    return {
-        "//command_line_option:platforms": ["//product/caliptra_mcu:veer"],
-        "//product/caliptra_mcu:target_type": platform,
-        "//third_party/caliptra:platform": platform,
-    }
-
-_mcu_image_transition = transition(
-    implementation = _mcu_image_transition_impl,
-    inputs = [],
-    outputs = [
-        "//command_line_option:platforms",
-        "//product/caliptra_mcu:target_type",
-        "//third_party/caliptra:platform",
-    ],
-)
-
 def _caliptra_mcu_image_impl(ctx):
-    system_image_info = ctx.attr.image[0][SystemImageInfo]
+    system_image_info = ctx.attr.image[SystemImageInfo]
     bin_file = system_image_info.bin
     platform = "fpga" if ctx.attr.interface == "fpga" else "emulator"
 
@@ -186,7 +167,6 @@ _caliptra_mcu_image = rule(
             mandatory = True,
         ),
         "image": attr.label(
-            cfg = _mcu_image_transition,
             mandatory = True,
             providers = [SystemImageInfo],
         ),
@@ -208,9 +188,6 @@ _caliptra_mcu_image = rule(
         "vendor_pk_hash": attr.string(
             default = DEFAULT_VENDOR_PK_HASH,
         ),
-        "_allowlist_function_transition": attr.label(
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
         "_signer": attr.label(
             allow_single_file = True,
             cfg = "exec",
@@ -230,7 +207,7 @@ def caliptra_mcu_image(
         tags = None,
         target_compatible_with = None,
         **kwargs):
-    """Transitions a Pigweed system_image to the given interface (emulator or fpga) and signs its SoC manifest once."""
+    """Signs the SoC manifest of a Pigweed system_image built for the product that the interface (emulator or fpga) runs."""
     if interface not in _INTERFACE_COMPAT:
         fail("caliptra_mcu_image interface must be 'emulator' or 'fpga', got: {}".format(interface))
     if target_compatible_with == None:

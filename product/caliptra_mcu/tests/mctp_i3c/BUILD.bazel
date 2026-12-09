@@ -145,7 +145,6 @@ veer_system_image(
     name = "mctp_i3c_image",
     apps = [":mctp_i3c"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )
