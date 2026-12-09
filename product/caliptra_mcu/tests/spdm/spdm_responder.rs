@@ -7,7 +7,9 @@
 //! certificate chain, signs with the key of the chain's leaf certificate and
 //! has one measurement, a quote of Caliptra's PCRs. It supports
 //! `GET_VERSION`, `GET_CAPABILITIES`, `NEGOTIATE_ALGORITHMS`, `GET_DIGESTS`,
-//! `GET_CERTIFICATE`, `CHALLENGE`, `GET_MEASUREMENTS` and `CHUNK_GET`.
+//! `GET_CERTIFICATE`, `CHALLENGE`, `GET_MEASUREMENTS` and `CHUNK_GET`. It
+//! also supports one session at a time: `KEY_EXCHANGE`, then `FINISH`,
+//! `GET_MEASUREMENTS` and `END_SESSION` in secured messages.
 //! `platform.rs` has the `SpdmPal` that the stack needs.
 
 #![no_main]
@@ -46,7 +48,7 @@ fn entry() {
     let mailbox = unsafe { Mailbox::new(MBOX_BASE, SOC_IFC_BASE) };
 
     let stack = Stack::new(IpcMctpClient::new(handle::MCTP));
-    let Ok(transport) = MctpPalTransport::new(&stack) else {
+    let Ok(transport) = MctpPalTransport::with_secured_messages(&stack) else {
         fail("no MCTP listener");
     };
 

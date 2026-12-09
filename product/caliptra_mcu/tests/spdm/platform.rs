@@ -27,9 +27,11 @@
 //!
 //! The session cryptography uses the Caliptra core: ECDH, HKDF, HMAC and
 //! AES-256-GCM through its cryptographic mailbox. A key is a `Cmk`, so the
-//! secrets of a session do not cross the mailbox in the clear. The MCTP
-//! transport does not carry secured messages, so the stack does not
-//! advertise sessions and does not call this code.
+//! secrets of a session do not cross the mailbox in the clear. A secured
+//! message is 24 bytes longer than its SPDM message and is built in a
+//! scratch slot, so a session carries SPDM responses of at most
+//! `SLOT_SIZE - 24` bytes. A chunk of a large response has
+//! `DataTransferSize` bytes, which is more.
 //!
 //! There is no heap: scratch comes from a small fixed pool, and a persistent
 //! allocation holds its value inline.
@@ -58,6 +60,7 @@ use spdm_traits::{
     SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport,
     SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
+use userspace::time::{Clock, Instant, SystemClock};
 use veer_cmk::{CaliptraKeys, Cmk};
 use veer_dpe::CaliptraDpe;
 use veer_ecdh::{CaliptraEcdh, EcdhContext, CONTEXT_WORDS, EXCHANGE_DATA_SIZE};
@@ -385,6 +388,8 @@ pub struct VeerPal<'m, 's, C: MctpClient, S> {
     key: LeafKey<'m>,
     /// SHA-384 hash of the first certificate of the chain.
     root_hash: [u8; SHA384_SIZE],
+    /// The time that `now` counts from.
+    start: Instant,
 }
 
 impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
@@ -407,6 +412,7 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
             store: RefCell::new(store),
             key,
             root_hash,
+            start: SystemClock::now(),
         })
     }
 
@@ -476,8 +482,10 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> SpdmPalIoTransport for VeerPal<
     fn header_size(&self) -> usize {
         self.transport.header_size()
     }
+    // The stack ends a session whose handshake is not finished 5 seconds
+    // after `KEY_EXCHANGE`.
     fn now(&self) -> Milliseconds {
-        self.transport.now()
+        Milliseconds((SystemClock::now() - self.start).as_millis() as u64)
     }
     // The MCTP server accepts messages of at most 1032 bytes, less than the
     // transport's own MTU.
