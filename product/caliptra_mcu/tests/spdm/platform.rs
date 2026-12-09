@@ -128,8 +128,6 @@ impl<T: ?Sized> DerefMut for Never<'_, T> {
 /// Owned response buffer. `SpdmPalAlloc::LargeBuf` has no borrow of the PAL, so
 /// the storage lives inline in the value. CHALLENGE_AUTH always builds its
 /// response in one, even when it is small.
-// ponytail: inline 2 KiB array, moved by value; swap for a pooled static buffer
-// if chunked transfers (responses over one MTU) are ever enabled.
 pub struct LargeBuf {
     data: [u8; LARGE_SIZE],
     len: usize,
@@ -555,8 +553,6 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
         Ok(Bytes::Large(buf))
     }
 
-    // ponytail: persistent boxes hold session state; KEY_EXCHANGE is not part
-    // of this test, so it fails cleanly instead of needing a static pool.
     fn alloc_persistent<T: Sized + 'static>(&self, _value: T) -> PalResult<Self::PersistentBox<T>> {
         Err(NOT_IMPLEMENTED)
     }
