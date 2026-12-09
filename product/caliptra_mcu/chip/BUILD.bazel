@@ -76,7 +76,7 @@ rust_library(
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
-        "//product/caliptra_mcu:ast1080_memory_map",
+        "//product/caliptra_mcu/ast1080:memory_map",
         "@pigweed//pw_kernel/config:kernel_config_interface",
         "@pigweed//pw_kernel/lib/memory_config",
         "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
