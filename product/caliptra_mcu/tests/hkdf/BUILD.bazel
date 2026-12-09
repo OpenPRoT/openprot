@@ -18,12 +18,12 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     deps = [
-        "//product/caliptra_mcu:config",
-        "//product/caliptra_mcu/peripherals:cmk",
-        "//product/caliptra_mcu/peripherals:ecdh",
-        "//product/caliptra_mcu/peripherals:hkdf",
-        "//product/caliptra_mcu/peripherals:hmac",
-        "//product/caliptra_mcu/peripherals:mailbox",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:cmk",
+        "//product/caliptra_mcu/chip/peripherals:ecdh",
+        "//product/caliptra_mcu/chip/peripherals:hkdf",
+        "//product/caliptra_mcu/chip/peripherals:hmac",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
@@ -43,7 +43,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 veer_system_config(
@@ -66,7 +66,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/caliptra_mcu:entry",
+        "//product/caliptra_mcu/chip:entry",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",

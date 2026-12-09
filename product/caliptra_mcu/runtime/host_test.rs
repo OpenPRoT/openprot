@@ -82,7 +82,7 @@ fn on_fpga() -> bool {
 }
 
 /// Clock cycles in a second of the image's time: `SYSTEM_CLOCK_HZ` in
-/// `product/caliptra_mcu/config.rs`. The watchdog and `mtime` count these cycles.
+/// `product/caliptra_mcu/chip/config.rs`. The watchdog and `mtime` count these cycles.
 fn clock_hz() -> u64 {
     if on_fpga() {
         20_000_000
