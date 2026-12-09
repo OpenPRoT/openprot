@@ -1,0 +1,27 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact")
+
+# ── Canonical Emulator Boot Singletons ──
+
+caliptra_boot_artifact(
+    name = "caliptra_rom",
+    interface = "emulator",
+    target = "//third_party/caliptra/caliptra-sw:caliptra_rom_bin",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
+
+caliptra_boot_artifact(
+    name = "caliptra_firmware",
+    interface = "emulator",
+    target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
+
+caliptra_boot_artifact(
+    name = "mcu_rom",
+    interface = "emulator",
+    target = "//third_party/caliptra/caliptra-mcu-sw:mcu_rom_bin",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)

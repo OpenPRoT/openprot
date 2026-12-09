@@ -14,7 +14,7 @@ runs on the VeeR EL2 MCU of a Caliptra Subsystem. The code is under
 
 A test that boots an MCU image is defined once and has a target for each
 product. [Usage](../../usage.md) says how to run tests, and
-[`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md)
+[`product/caliptra_mcu/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md)
 says how the tests reach the FPGA board.
 
 ## Boot
