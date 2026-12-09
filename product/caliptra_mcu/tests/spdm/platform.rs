@@ -407,6 +407,12 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
 }
 
 impl<C: MctpClient, S: CertificateStore> SpdmPal for VeerPal<'_, '_, C, S> {
+    /// The responder sends a large response in chunks. It accepts no large
+    /// request.
+    fn max_inbound_spdm_request_size(&self) -> usize {
+        self.mtu()
+    }
+
     fn generate_nonce(&self, io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
         self.fill_random(io, out)
     }
