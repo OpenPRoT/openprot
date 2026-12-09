@@ -37,6 +37,11 @@
 //! `LockdownLatch` is the terminal capability: latch the platform into its safe
 //! state, one-way, at the top of the escalation ladder.
 //!
+//! `SelfReset` is the reset that boots the eRoT's trial image. The eRoT
+//! resets itself, so the call does not come back and has nothing to
+//! return. Separate from `BootControl`, whose hold-then-release pair
+//! needs a caller still running for the second call.
+//!
 //! This crate is a dependency-free leaf: it holds the capability contracts,
 //! and everything depends downward on it. Concrete adapters bind a capability
 //! to a signal source and live in their own crates, so naming a capability
@@ -52,6 +57,7 @@ mod boot_watch;
 mod evidence;
 mod lockdown_latch;
 mod recovery;
+mod self_reset;
 mod svn_floor;
 mod trial_boot;
 mod updatable;
@@ -61,6 +67,7 @@ pub use boot_watch::{BootWatch, FailureCause, WalkVerdict};
 pub use evidence::{BootStatus, EvidenceReader};
 pub use lockdown_latch::LockdownLatch;
 pub use recovery::{Recovery, RestoreOutcome};
+pub use self_reset::{NoReset, SelfReset};
 pub use svn_floor::{Svn, SvnFloor};
 pub use trial_boot::TrialBoot;
 pub use updatable::{PayloadReadError, PayloadSource, StageProgress, Updatable, UpdateError};
