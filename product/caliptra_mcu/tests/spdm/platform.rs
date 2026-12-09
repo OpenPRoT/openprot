@@ -515,11 +515,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
         })
     }
 
-    fn large_buf_into_bytes(
-        &self,
-        buf: Self::LargeBuf,
-        len: usize,
-    ) -> PalResult<Self::Bytes<'_>> {
+    fn large_buf_into_bytes(&self, buf: Self::LargeBuf, len: usize) -> PalResult<Self::Bytes<'_>> {
         if len > buf.len {
             return Err(INVARIANT);
         }
