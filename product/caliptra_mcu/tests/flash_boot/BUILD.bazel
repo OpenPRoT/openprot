@@ -1,0 +1,116 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//product:app_no_panics_test.bzl", "app_no_panics_test")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_test")
+
+# The partition table exists only in the emulator's layout.
+EMULATOR_ONLY = CHIP_COMPATIBLE_WITH + select({
+    "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
+    "//product/caliptra_mcu/fpga:product": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+# The firmware of the flash-boot tests. It reports PASS and stops, and it
+# never touches the flash, so the flash that a run leaves behind is the flash
+# that the test wrote. A test of the flash service or of the partition service
+# does not use this image, and a change to those tests cannot change it.
+veer_system_image(
+    name = "flash_boot",
+    apps = [":flash_boot_app"],
+    kernel = ":target",
+    system_config = ":system_config",
+    tags = ["kernel"],
+)
+
+rust_app(
+    name = "flash_boot_app",
+    srcs = ["main.rs"],
+    codegen_crate_name = "flash_boot_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+target_linker_script(
+    name = "linker_script",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    template = "//product/caliptra_mcu/chip:linker_script_template",
+)
+
+veer_system_config(
+    name = "system_config",
+    src = "system.json5.tmpl",
+)
+
+target_codegen(
+    name = "codegen",
+    arch = "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+    system_config = ":system_config",
+)
+
+rust_binary(
+    name = "target",
+    srcs = ["target.rs"],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        ":codegen",
+        ":linker_script",
+        "//product/caliptra_mcu/chip:entry",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/subsys/console:console_backend",
+        "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+    ],
+)
+
+# Boots the flash_boot image from flash with the caliptra-mcu-sw flash-boot MCU
+# ROM, from a partition table and flash images that OpenPRoT wrote.
+caliptra_test(
+    name = "flash_boot_test",
+    srcs = ["flash_boot_test.rs"],
+    data = [
+        "//product/caliptra_mcu/emulator:mcu_rom_flash_boot",
+        "//third_party/caliptra/caliptra-mcu-sw:emulator",
+    ],
+    env = {
+        "MCU_EMULATOR": "$(rlocationpath //third_party/caliptra/caliptra-mcu-sw:emulator)",
+        "MCU_FLASH_BOOT_ROM": "$(rlocationpath //product/caliptra_mcu/emulator:mcu_rom_flash_boot)",
+    },
+    interfaces = ["emulator"],
+    mcu_image = ":flash_boot",
+    deps = [
+        "//product/caliptra_mcu/flash_layout:flash_layout_host",
+        "//product/caliptra_mcu/tooling:flash_boot_images",
+        "//product/caliptra_mcu/tooling:flash_boot_runner",
+        "@rules_rust//rust/runfiles",
+    ],
+)
+
+rust_binary_no_panics_test(
+    name = "no_panics_test",
+    binary = ":flash_boot",
+    tags = ["kernel"],
+)
+
+app_no_panics_test(
+    name = "app_no_panics_test",
+    image = ":flash_boot",
+    tags = ["kernel"],
+)
