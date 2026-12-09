@@ -1,0 +1,12 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+# Clippy config of the `clippy_exported_api` build in workflows.json.
+#
+# By default Clippy skips a lint on an exported item where the fix changes a
+# public signature: `wrong_self_convention`, `enum_variant_names` and others.
+# `wrong_self_convention` checks that the prefix of a method name (`as_`,
+# `to_`, `into_`, `is_`, `from_`) matches the form of `self`. With the option
+# below Clippy applies those lints to exported items too, in the crates on the
+# opt-in target list of the build.
+avoid-breaking-exported-api = false

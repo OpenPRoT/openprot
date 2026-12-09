@@ -48,6 +48,9 @@ pub enum ResetControl {
 
 /// The mode the Recovery Agent selects in the `DEVICE_RESET` forced recovery
 /// byte, which the device enters at the next platform reset.
+// The OCP Recovery spec names the value 0x0 "No forced recovery", so the
+// variant name contains the enum name.
+#[allow(clippy::enum_variant_names)]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout,
 )]
