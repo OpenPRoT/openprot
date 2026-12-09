@@ -5,23 +5,29 @@
 
 /// Actuation capability: reset the eRoT itself.
 ///
-/// Activating the eRoT's own update ends here: record the session, mark
-/// the trial pending, reset. The boot selector then runs the trial image
-/// and [`settle_self_update`](crate::SelfUpdate) judges it on the way up.
+/// [`BootControl`](crate::BootControl) splits a reset into `hold_in_reset`
+/// and `release`, which needs a caller that survives the first call. The
+/// caller of `reset` does not survive a reset that happens. The receiver
+/// is `&mut self` like the other capabilities.
 ///
-/// Not [`BootControl`](crate::BootControl), whose `hold_in_reset` and
-/// `release` are two calls: the caller has to survive the first to make
-/// the second. This caller does not survive `reset`. The receiver is
-/// `&mut self` like the other capabilities, which also lets an
-/// implementation record the attempt, as the driver tests' mock does.
+/// # Preconditions
+///
+/// The caller does its own preparation before it calls `reset`. `reset`
+/// only resets the eRoT.
 ///
 /// # Errors
 ///
 /// `reset` returns only when the reset did not happen.
-/// [`Infallible`](core::convert::Infallible) enforces it: with no success
-/// value, an implementation that returns at all returns an error. `Err`
-/// means the old image still runs with the trial marked, so the next
-/// reset from any source boots the trial.
+/// [`Infallible`](core::convert::Infallible) enforces this: the type has
+/// no success value, so any return is an error.
+///
+/// After an `Err` the eRoT keeps running, and the caller's preparation
+/// is as the caller left it. The caller decides whether to undo it or to
+/// try again.
+///
+/// The trait does not say whether a later call can succeed. Each
+/// implementation documents which of its errors are permanent and which
+/// are transient.
 pub trait SelfReset {
     /// Why the reset did not happen. Each platform defines its own
     /// failures.
@@ -33,11 +39,10 @@ pub trait SelfReset {
     fn reset(&mut self) -> Result<core::convert::Infallible, Self::Error>;
 }
 
-/// The reset for a board that cannot reset itself: it fails instead of
-/// pretending. A board that does update itself implements `SelfReset`
-/// properly. Boards that never update themselves keep `()` rather than
-/// naming a type they never call, like the `()` impls of `SelfUpdate`
-/// and `Recovery`.
+/// The reset for a board that cannot reset itself: it returns
+/// [`NoReset`]. A board that can reset itself implements `SelfReset` with
+/// that reset. A board that never resets itself can name `()` rather than
+/// a type it never calls.
 impl SelfReset for () {
     type Error = NoReset;
 
@@ -46,7 +51,8 @@ impl SelfReset for () {
     }
 }
 
-/// This board cannot reset the eRoT.
+/// This board cannot reset the eRoT. The failure is permanent: a retry
+/// returns the same error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoReset;
 
@@ -63,7 +69,6 @@ mod tests {
     use super::*;
 
     // `()` is the reset type a board that cannot reset itself names.
-    // The QEMU scenarios run this impl.
     #[test]
     fn a_board_with_no_way_to_reset_says_so() {
         assert_eq!(().reset().unwrap_err(), NoReset);
