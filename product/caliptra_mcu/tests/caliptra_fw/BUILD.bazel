@@ -15,7 +15,7 @@ rust_app(
     srcs = ["test_caliptra_fw.rs"],
     codegen_crate_name = "test_caliptra_fw_codegen",
     crate_features = select({
-        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     edition = "2024",
@@ -55,7 +55,7 @@ caliptra_boot_artifact(
 genrule(
     name = "caliptra_firmware",
     srcs = select({
-        "//product/caliptra_mcu:fpga": [":caliptra_firmware_fpga"],
+        "//product/caliptra_mcu/fpga:product": [":caliptra_firmware_fpga"],
         "//conditions:default": [":caliptra_firmware_emulator"],
     }),
     outs = ["caliptra_firmware.bin"],
@@ -77,7 +77,6 @@ veer_system_image(
     name = "caliptra_fw",
     apps = [":test_caliptra_fw"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )

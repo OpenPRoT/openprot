@@ -21,15 +21,8 @@ pub use kernel_config::{
 //
 //const PLIC_SIZE: usize = 0x0000_5400;
 
-// MCU memory map for the selected target type, taken from upstream caliptra-mcu-sw
-#[cfg(feature = "ast1080")]
-use ast1080_memory_map::{AST1080_MCU_STRAPS as MCU_STRAPS, AST1080_MEMORY_MAP as MCU_MEMORY_MAP};
-#[cfg(not(any(feature = "fpga", feature = "ast1080")))]
-use caliptra_mcu_config_emulator::{
-    EMULATOR_MCU_STRAPS as MCU_STRAPS, EMULATOR_MEMORY_MAP as MCU_MEMORY_MAP,
-};
-#[cfg(feature = "fpga")]
-use caliptra_mcu_config_fpga::{FPGA_MCU_STRAPS as MCU_STRAPS, FPGA_MEMORY_MAP as MCU_MEMORY_MAP};
+// The product's memory map and straps.
+use caliptra_mcu_product::{MCU_MEMORY_MAP, MCU_STRAPS};
 
 /// Whether the second I3C core (i3c1) is the one the platform straps select for
 /// MCTP. The MCU ROM and runtime read the same strap, `active_i3c`, so this
@@ -73,18 +66,7 @@ const DCCM_BASE: usize = MCU_MEMORY_MAP.dccm_offset as usize;
 pub struct KernelConfig;
 
 impl KernelConfigInterface for KernelConfig {
-    #[cfg(feature = "silicon")]
-    const SYSTEM_CLOCK_HZ: u64 = 100_000_000;
-    // Matches TIMER_FREQUENCY_HZ in
-    // third_party/caliptra/caliptra-mcu-sw/platforms/fpga/runtime/src/main.rs,
-    // the confirmed clock rate for this core on the VCK190 build.
-    #[cfg(feature = "fpga")]
-    const SYSTEM_CLOCK_HZ: u64 = 20_000_000;
-    #[cfg(feature = "emulator")]
-    const SYSTEM_CLOCK_HZ: u64 = 1_000_000;
-    // TIMER_FREQUENCY_HZ in ASPEED's platforms/ast1040/runtime/src/main.rs.
-    #[cfg(feature = "ast1080")]
-    const SYSTEM_CLOCK_HZ: u64 = 400_000_000;
+    const SYSTEM_CLOCK_HZ: u64 = caliptra_mcu_product::SYSTEM_CLOCK_HZ;
 }
 
 impl RiscVKernelConfigInterface for KernelConfig {

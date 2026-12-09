@@ -2,7 +2,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 #
-# Bazel `--run_under` wrapper (`bazel test --config=fpga`) that runs a
+# Bazel `--run_under` wrapper (`bazel test --config=caliptra_mcu_fpga`) that runs a
 # cross-compiled aarch64 FPGA test binary on a remote VCK190 board.
 #
 # Invoked by Bazel as `run_remote <test-binary> [args...]`. It:

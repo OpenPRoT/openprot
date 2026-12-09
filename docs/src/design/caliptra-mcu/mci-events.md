@@ -285,7 +285,7 @@ tests have an `_emulator` and an `_fpga` target each:
 ```bash
 bazel test //product/caliptra_mcu/chip/peripherals:mci_test
 bazel test //product/caliptra_mcu/tests/mci:mci_test_emulator //product/caliptra_mcu/runtime:runtime_test_emulator
-bazel test --config=fpga //product/caliptra_mcu/tests/mci:mci_test_fpga //product/caliptra_mcu/runtime:runtime_test_fpga
+bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/tests/mci:mci_test_fpga //product/caliptra_mcu/runtime:runtime_test_fpga
 ```
 
 The tests have these limits:

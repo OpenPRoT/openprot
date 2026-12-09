@@ -15,7 +15,6 @@ veer_system_image(
     name = "runtime",
     apps = [":services"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
     visibility = ["//visibility:public"],
