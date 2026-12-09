@@ -5,7 +5,6 @@ load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@pigweed//pw_build:merge_flags.bzl", "flags_from_dict")
 load("@pigweed//pw_kernel:flags.bzl", "KERNEL_DEVICE_COMMON_FLAGS")
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH")
 
 config_setting(
     name = "app",
@@ -52,7 +51,7 @@ alias(
 platform(
     name = "veer",
     constraint_values = [
-        ":target_veer",
+        "//product/caliptra_mcu/chip:target_veer",
         "@pigweed//pw_kernel/arch/riscv:timer_clint",
         "@pigweed//pw_build/constraints/riscv/extensions:I",
         "@pigweed//pw_build/constraints/riscv/extensions:M",
@@ -65,8 +64,8 @@ platform(
     flags = flags_from_dict(
         KERNEL_DEVICE_COMMON_FLAGS | {
             "@pigweed//pw_kernel/arch/riscv:veer_pic": True,
-            "@pigweed//pw_kernel/config:kernel_config": ":config",
-            "@pigweed//pw_kernel/subsys/console:console_backend": ":console",
+            "@pigweed//pw_kernel/config:kernel_config": "//product/caliptra_mcu/chip:config",
+            "@pigweed//pw_kernel/subsys/console:console_backend": "//product/caliptra_mcu/chip:console",
             "@pigweed//pw_log/rust:pw_log_backend": ":log_backend",
         },
     ),
@@ -103,7 +102,7 @@ config_setting(
 # (caliptra-mcu-sw uses `clmul` on it), so crates select on this to turn it on.
 config_setting(
     name = "zbc_enabled",
-    constraint_values = [":target_veer"],
+    constraint_values = ["//product/caliptra_mcu/chip:target_veer"],
     visibility = ["//util:__subpackages__"],
 )
 
@@ -111,85 +110,6 @@ config_setting(
 config_setting(
     name = "ast1080",
     flag_values = {":target_type": "ast1080"},
-)
-
-constraint_value(
-    name = "target_veer",
-    constraint_setting = "@pigweed//pw_kernel/target:target",
-    visibility = [
-        ":__subpackages__",
-        "//services:__subpackages__",
-    ],
-)
-
-rust_library(
-    name = "entry",
-    srcs = [
-        "entry.rs",
-    ],
-    crate_features = select({
-        ":ast1080": ["ast1080"],
-        ":emulator": ["emulator"],
-        ":fpga": ["fpga"],
-        ":silicon": ["silicon"],
-        "//conditions:default": [],
-    }),
-    edition = "2024",
-    tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
-    visibility = [":__subpackages__"],
-    deps = [
-        ":config",
-        "//product/caliptra_mcu/peripherals:wdt",
-        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
-        "@pigweed//pw_kernel/kernel",
-        "@pigweed//pw_kernel/lib/memory_config",
-        "@rust_crates//:riscv-rt",
-    ],
-)
-
-rust_library(
-    name = "console",
-    srcs = ["console.rs"],
-    crate_features = select({
-        ":ast1080": ["ast1080"],
-        ":emulator": ["emulator"],
-        ":fpga": ["fpga"],
-        ":silicon": ["silicon"],
-        "//conditions:default": [],
-    }),
-    crate_name = "console_backend",
-    edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
-    deps = [
-        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
-        "@pigweed//pw_kernel/kernel",
-        "@pigweed//pw_status/rust:pw_status",
-        "@rust_crates//:embedded-io",
-    ],
-)
-
-rust_library(
-    name = "config",
-    srcs = ["config.rs"],
-    crate_features = select({
-        ":ast1080": ["ast1080"],
-        ":emulator": ["emulator"],
-        ":fpga": ["fpga"],
-        ":silicon": ["silicon"],
-        "//conditions:default": [],
-    }),
-    crate_name = "kernel_config",
-    edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
-    visibility = [":__subpackages__"],
-    deps = [
-        ":ast1080_memory_map",
-        "@pigweed//pw_kernel/config:kernel_config_interface",
-        "@pigweed//pw_kernel/lib/memory_config",
-        "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
-        "@rust_caliptra_crates//:caliptra-mcu-config-fpga",
-    ],
 )
 
 # Single AST1080 memory map, used by :config (MCU) and the host-side
@@ -208,10 +128,4 @@ rust_library(
             "@rust_caliptra_crates_host//:caliptra-mcu-config",
         ],
     }),
-)
-
-filegroup(
-    name = "linker_script_template",
-    srcs = ["target.ld.jinja"],
-    visibility = [":__subpackages__"],
 )

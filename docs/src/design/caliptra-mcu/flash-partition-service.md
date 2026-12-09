@@ -84,7 +84,7 @@ Tock kernel.
 
 | In caliptra-mcu-sw | In the OpenPRoT runtime image |
 |---|---|
-| Flash controller driver | `SoftFlash` in `product/caliptra_mcu/peripherals/flash.rs`, which presents the emulator's or the FPGA's flash controller as NOR flash |
+| Flash controller driver | `SoftFlash` in `product/caliptra_mcu/chip/peripherals/flash.rs`, which presents the emulator's or the FPGA's flash controller as NOR flash |
 | Flash virtualizer, which serializes the operations of the partitions | The partition service's request loop, which runs one request to completion before it takes the next |
 | Flash partition capsule: a partition is an offset and a size | Windows, in `veer_flash_partition` (`product/caliptra_mcu/flash_partition`) |
 | Flash userland API, with a driver number for each partition | The flash client, `FlashIpcClient`, on a window channel |

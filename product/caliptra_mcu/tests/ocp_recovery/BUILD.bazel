@@ -18,7 +18,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 rust_binary_no_panics_test(
@@ -54,9 +54,9 @@ rust_binary(
         ":image",
         ":linker_script",
         "//hal/blocking/ocp_recovery",
-        "//product/caliptra_mcu:config",
-        "//product/caliptra_mcu:entry",
-        "//product/caliptra_mcu/peripherals/ocp_recovery",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip:entry",
+        "//product/caliptra_mcu/chip/peripherals/ocp_recovery",
         "//util/error",
         "//util/types",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
@@ -78,8 +78,8 @@ caliptra_test(
     mcu_image = ":ocp_recovery",
     deps = [
         ":image",
-        "//product/caliptra_mcu/peripherals/ocp_recovery",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/peripherals/ocp_recovery",
+        "//product/caliptra_mcu/chip/registers",
         "@rust_caliptra_crates//:caliptra-ureg",
     ],
 )

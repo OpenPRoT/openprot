@@ -1,0 +1,91 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH")
+
+constraint_value(
+    name = "target_veer",
+    constraint_setting = "@pigweed//pw_kernel/target:target",
+    visibility = [
+        "//product/caliptra_mcu:__subpackages__",
+        "//services:__subpackages__",
+    ],
+)
+
+rust_library(
+    name = "entry",
+    srcs = [
+        "entry.rs",
+    ],
+    crate_features = select({
+        "//product/caliptra_mcu:ast1080": ["ast1080"],
+        "//product/caliptra_mcu:emulator": ["emulator"],
+        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu:silicon": ["silicon"],
+        "//conditions:default": [],
+    }),
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        ":config",
+        "//product/caliptra_mcu/chip/peripherals:wdt",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/lib/memory_config",
+        "@rust_crates//:riscv-rt",
+    ],
+)
+
+rust_library(
+    name = "console",
+    srcs = ["console.rs"],
+    crate_features = select({
+        "//product/caliptra_mcu:ast1080": ["ast1080"],
+        "//product/caliptra_mcu:emulator": ["emulator"],
+        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu:silicon": ["silicon"],
+        "//conditions:default": [],
+    }),
+    crate_name = "console_backend",
+    edition = "2024",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_crates//:embedded-io",
+    ],
+)
+
+rust_library(
+    name = "config",
+    srcs = ["config.rs"],
+    crate_features = select({
+        "//product/caliptra_mcu:ast1080": ["ast1080"],
+        "//product/caliptra_mcu:emulator": ["emulator"],
+        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//product/caliptra_mcu:silicon": ["silicon"],
+        "//conditions:default": [],
+    }),
+    crate_name = "kernel_config",
+    edition = "2024",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu:ast1080_memory_map",
+        "@pigweed//pw_kernel/config:kernel_config_interface",
+        "@pigweed//pw_kernel/lib/memory_config",
+        "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
+        "@rust_caliptra_crates//:caliptra-mcu-config-fpga",
+    ],
+)
+
+filegroup(
+    name = "linker_script_template",
+    srcs = ["target.ld.jinja"],
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
