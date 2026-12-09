@@ -318,6 +318,61 @@ impl<C: MctpClient> StackListener<'_, C> {
     }
 }
 
+impl<'s, C: MctpClient> StackListener<'s, C> {
+    /// Wait for a message on this listener or on `other`, whichever gets one
+    /// first.
+    ///
+    /// One thread can serve two message types with it. If both listeners
+    /// have a message waiting, the one on this listener is returned and the
+    /// other stays queued for the next receive. The `msg_type` of the
+    /// returned metadata tells which listener the message arrived on, and
+    /// the response channel answers on that listener's stack.
+    ///
+    /// This listener's timeout bounds the wait; a timeout of 0 waits until a
+    /// message arrives. The timeout of `other` is not used. A message longer
+    /// than `buf` is cut to what `buf` holds, and the `payload_size` of the
+    /// metadata is its full length. The client of `other` must talk to the
+    /// same MCTP server as this listener's.
+    ///
+    /// # Errors
+    ///
+    /// `BadArgument` if the client cannot wait on several handles, `TimedOut`
+    /// on timeout, and whatever the client reports. After `TimedOut` no
+    /// message was taken from either listener. After an error that the
+    /// server reports, both listeners can receive again. `InternalError` if
+    /// the client names a handle of neither listener; that message is lost.
+    /// After any error the contents of `buf` are unspecified.
+    pub fn recv_either<'f>(
+        &mut self,
+        other: &StackListener<'s, C>,
+        buf: &'f mut [u8],
+    ) -> Result<(RecvMetadata, &'f mut [u8], StackRespChannel<'s, C>), MctpError> {
+        let (fired, meta) =
+            self.stack
+                .client
+                .recv_any(&[self.handle, other.handle], self.timeout, buf)?;
+        let stack = if fired == self.handle {
+            self.stack
+        } else if fired == other.handle {
+            other.stack
+        } else {
+            return Err(MctpError::from_code(ResponseCode::InternalError));
+        };
+        let resp = StackRespChannel {
+            stack,
+            eid: meta.remote_eid,
+            msg_type: meta.msg_type,
+            tag: meta.msg_tag,
+        };
+        // As in `StackReqChannel::recv`: cut to what `buf` holds.
+        let len = meta.payload_size.min(buf.len());
+        let payload = buf
+            .get_mut(..len)
+            .ok_or(MctpError::from_code(ResponseCode::InternalError))?;
+        Ok((meta, payload, resp))
+    }
+}
+
 impl<'s, C: MctpClient> MctpListener for StackListener<'s, C> {
     type RespChannel<'a>
         = StackRespChannel<'s, C>
@@ -362,6 +417,17 @@ pub struct StackRespChannel<'s, C: MctpClient> {
     eid: u8,
     msg_type: u8,
     tag: u8,
+}
+
+impl<C: MctpClient> StackRespChannel<'_, C> {
+    /// Set the MCTP message type of later sends to the low 7 bits of
+    /// `msg_type`. The high bit, which is the integrity check bit on the
+    /// wire, is ignored.
+    ///
+    /// A new channel sends with the message type of the request it answers.
+    pub fn set_msg_type(&mut self, msg_type: u8) {
+        self.msg_type = msg_type & 0x7f;
+    }
 }
 
 impl<C: MctpClient> MctpRespChannel for StackRespChannel<'_, C> {
@@ -812,6 +878,51 @@ mod tests {
         let (meta, payload, _resp) = listener.recv(&mut buf).unwrap();
         assert_eq!(payload, b"hel");
         assert_eq!(meta.payload_size, 5, "the full length is still reported");
+    }
+
+    #[test]
+    fn recv_either_returns_a_message_on_this_listener() {
+        let stack = Stack::new(MockClient::new());
+        let mut first = stack.listener(1, 0).unwrap();
+        let second = stack.listener(2, 0).unwrap();
+
+        let mut buf = [0u8; 32];
+        let (meta, payload, mut resp) = first.recv_either(&second, &mut buf).unwrap();
+        assert_eq!(meta.msg_type, 1);
+        assert_eq!(payload, b"hello");
+        assert_eq!(resp.remote_eid(), 42);
+        resp.send(b"ok").unwrap();
+    }
+
+    #[test]
+    fn recv_either_returns_a_message_on_the_other_listener() {
+        let stack = Stack::new(MockClient::new());
+        let mut first = stack.listener(1, 0).unwrap();
+        let second = stack.listener(2, 0).unwrap();
+        stack.client.any_fires.set(Some(second.handle));
+
+        let mut buf = [0u8; 32];
+        let (meta, payload, mut resp) = first.recv_either(&second, &mut buf).unwrap();
+        assert_eq!(meta.remote_eid, 42);
+        assert_eq!(payload, b"hello");
+        resp.send(b"ok").unwrap();
+    }
+
+    #[test]
+    fn recv_either_error_leaves_both_listeners_usable() {
+        let stack = Stack::new(MockClient::new());
+        let mut first = stack.listener(1, 0).unwrap();
+        let mut second = stack.listener(2, 0).unwrap();
+        stack.client.any_error.set(Some(ResponseCode::TimedOut));
+
+        let mut buf = [0u8; 32];
+        let err = first.recv_either(&second, &mut buf).err().unwrap();
+        assert_eq!(err.code, ResponseCode::TimedOut);
+        assert_eq!(stack.client.drop_count.get(), 0);
+
+        stack.client.any_error.set(None);
+        first.recv_either(&second, &mut buf).unwrap();
+        second.recv(&mut buf).unwrap();
     }
 
     #[test]
