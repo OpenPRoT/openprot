@@ -54,6 +54,28 @@
       ]
     },
     {
+      "name": "clippy_exported_api",
+      "build_config": {
+        "name": "clippy_exported_api_config",
+        "description": "Run clippy checks that include exported items",
+        "build_type": "bazel",
+        "args": [
+          "--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect",
+          "--output_groups=clippy_checks",
+          "--@rules_rust//rust/settings:clippy.toml=//presubmit:clippy_exported_api/clippy.toml"
+        ],
+        "driver_options": {
+          "@type": "pw.build.proto.BazelDriverOptions",
+          "no_test": true
+        }
+      },
+      "targets": [
+        "//services/ocp-recovery/...",
+        "//services/orchestrator/...",
+        "//util/transport/..."
+      ]
+    },
+    {
       "name": "ci_tests",
       "build_config": {
         "name": "ci_tests_config",
@@ -276,7 +298,8 @@
         "rust_toolchain_check"
       ],
       "builds": [
-        "clippy"
+        "clippy",
+        "clippy_exported_api"
       ]
     },
     {

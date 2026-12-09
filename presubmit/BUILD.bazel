@@ -72,3 +72,5 @@ pw_py_test(
     main = "memory_layout_test.py",
     deps = [":memory_layout"],
 )
+
+exports_files(["clippy_exported_api/clippy.toml"])

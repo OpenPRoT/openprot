@@ -56,6 +56,24 @@ bazelisk build \
 
 `./pw presubmit` invokes the same aspect via the `clippy` build entry.
 
+The `clippy_exported_api` build entry runs the aspect a second time with
+`presubmit/clippy_exported_api/clippy.toml`, over the crates in the target list
+of the entry. The config makes Clippy apply lints such as
+`wrong_self_convention` to exported items too, and the comment in `clippy.toml`
+explains the option. To check a crate by hand:
+
+```bash
+bazelisk build \
+    --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
+    --output_groups=clippy_checks \
+    --@rules_rust//rust/settings:clippy.toml=//presubmit:clippy_exported_api/clippy.toml \
+    //services/orchestrator/...
+```
+
+To add a crate to the check, make the command above pass for the crate and add
+the package pattern to the target list of `clippy_exported_api` in
+`workflows.json`.
+
 ## Documentation
 
 mdbook sources live under `docs/`. Build with:
