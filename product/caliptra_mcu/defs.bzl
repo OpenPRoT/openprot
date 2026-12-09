@@ -9,7 +9,7 @@ load("//product:unittest_image.bzl", "unittest_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_mcu_image")
 
 TARGET_COMPATIBLE_WITH = select({
-    "//product/caliptra_mcu:target_veer": [],
+    "//product/caliptra_mcu/chip:target_veer": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })
 

@@ -18,9 +18,9 @@ rust_binary(
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
         "//product/caliptra_mcu:ast1080_memory_map",
-        "//product/caliptra_mcu/peripherals:flash",
-        "//product/caliptra_mcu/peripherals:mcu_mbox",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/peripherals:flash",
+        "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
+        "//product/caliptra_mcu/chip/registers",
         "@rust_caliptra_crates_host//:caliptra-mcu-config",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-fpga",

@@ -7,7 +7,7 @@ agent can use a mailbox only if it is on that bus with the MCU.
 
 This page describes how a mailbox works and what the driver does. The driver
 is
-[`product/caliptra_mcu/peripherals/mcu_mbox.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/peripherals/mcu_mbox.rs),
+[`product/caliptra_mcu/chip/peripherals/mcu_mbox.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/chip/peripherals/mcu_mbox.rs),
 `veer_mcu_mbox`. The OpenPRoT runtime image does not use the mailboxes. It
 does not take the step that opens a mailbox to agents after a reset (see
 [A command](#a-command)), so no agent can send it a command.

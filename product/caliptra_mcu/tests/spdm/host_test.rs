@@ -29,7 +29,7 @@
 //! the hash of the PCRs and the nonce of the quote, and that the key of the
 //! second certificate, the FMC alias certificate, signed the quote. The
 //! order in which Caliptra hashes the bytes of the nonce differs between the
-//! emulator and the FPGA (see `//product/caliptra_mcu/peripherals:pcr_quote`). It
+//! emulator and the FPGA (see `//product/caliptra_mcu/chip/peripherals:pcr_quote`). It
 //! reads the response again on a connection with a smaller
 //! `DataTransferSize`, for which the signature of the response starts in
 //! one chunk and ends in the next.

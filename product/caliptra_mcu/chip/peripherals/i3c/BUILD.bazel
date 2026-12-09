@@ -18,8 +18,8 @@ rust_library(
     deps = [
         "//hal/blocking",
         "//product/caliptra_mcu:ast1080_memory_map",
-        "//product/caliptra_mcu/peripherals:mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/peripherals:mmio",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
         "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
         "@rust_caliptra_crates//:caliptra-mcu-config-fpga",

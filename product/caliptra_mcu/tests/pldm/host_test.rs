@@ -195,7 +195,7 @@ fn step_for(hw: &mut impl McuHwModel, log: &mut String, gap: Duration) {
 }
 
 /// The cycles of the model in one second of the target's clock: the emulator
-/// build's `SYSTEM_CLOCK_HZ` is 1 MHz (`product/caliptra_mcu/config.rs`).
+/// build's `SYSTEM_CLOCK_HZ` is 1 MHz (`product/caliptra_mcu/chip/config.rs`).
 const CYCLES_PER_SEC: u64 = 1_000_000;
 
 /// Step the model until its cycle count reaches `cycle`.

@@ -24,7 +24,7 @@
 //! the timer 1 period that the ROM sets has to be longer than the interval.
 //! If the image does not restart the watchdog in time, the watchdog raises
 //! the NMI, and the MCU stops: see `stop_after_watchdog_nmi` in
-//! `product/caliptra_mcu/entry.rs`.
+//! `product/caliptra_mcu/chip/entry.rs`.
 
 #![no_std]
 #![no_main]

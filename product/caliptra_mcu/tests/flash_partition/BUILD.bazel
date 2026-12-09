@@ -41,9 +41,9 @@ rust_app(
     target_compatible_with = EMULATOR_ONLY,
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/chip/peripherals:flash",
         "//product/caliptra_mcu/flash_layout",
         "//product/caliptra_mcu/flash_partition",
-        "//product/caliptra_mcu/peripherals:flash",
         "//util/service",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
@@ -60,8 +60,8 @@ rust_app(
     target_compatible_with = EMULATOR_ONLY,
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/chip/peripherals:flash",
         "//product/caliptra_mcu/flash_layout",
-        "//product/caliptra_mcu/peripherals:flash",
         "//services/flash/client-ipc:flash_client_ipc",
         "//util/ipc",
         "@pigweed//pw_kernel/userspace",
@@ -74,7 +74,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 veer_system_config(
@@ -97,7 +97,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/caliptra_mcu:entry",
+        "//product/caliptra_mcu/chip:entry",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",

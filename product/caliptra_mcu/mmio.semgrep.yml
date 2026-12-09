@@ -1,7 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 #
-# Raw MMIO may appear only in `peripherals/mmio.rs` (crate `veer_mmio`).
+# Raw MMIO may appear only in `chip/peripherals/mmio.rs` (crate `veer_mmio`).
 # Policy and rationale: MMIO.md (next to this file).
 #
 # Legacy violations exist in the tree, so a plain scan reports them. Gate on
@@ -24,7 +24,7 @@ rules:
       Raw MMIO outside `veer_mmio`. `read_volatile`/`write_volatile`,
       integer-to-pointer conversions (`with_exposed_provenance`,
       `without_provenance`, `0x... as *const T`), and `pub unsafe fn new*()`
-      constructors belong in `product/caliptra_mcu/peripherals/mmio.rs`. A driver names
+      constructors belong in `product/caliptra_mcu/chip/peripherals/mmio.rs`. A driver names
       its registers in a `Reg` enum and takes an `Mmio<Reg>`. See
       product/caliptra_mcu/MMIO.md.
     # The pattern is a regex rather than a Rust pattern so that code inside
@@ -38,13 +38,13 @@ rules:
         - /product/caliptra_mcu/**/*.rs
       exclude:
         # The boundary.
-        - /product/caliptra_mcu/peripherals/mmio.rs
+        - /product/caliptra_mcu/chip/peripherals/mmio.rs
         # Documented exceptions: the exit and console writes of the kernel
         # image, which run without a driver.
-        - /product/caliptra_mcu/entry.rs
-        - /product/caliptra_mcu/console.rs
+        - /product/caliptra_mcu/chip/entry.rs
+        - /product/caliptra_mcu/chip/console.rs
         # Reads the tables that the ROM leaves in MCU SRAM, which are memory.
-        - /product/caliptra_mcu/peripherals/handoff.rs
+        - /product/caliptra_mcu/chip/peripherals/handoff.rs
         # On-device tests read timers and provoke hardware conditions that the
         # drivers have no method for. New tests should still prefer the
         # drivers.
