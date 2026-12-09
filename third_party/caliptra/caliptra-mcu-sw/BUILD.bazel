@@ -246,6 +246,24 @@ rust_library(
     ],
 )
 
+# The caliptra-mcu-sw emulator program, from its emulator/app/src/main.rs.
+# Tests that need both flash devices preloaded, or the firmware's exit code,
+# run it as a separate program, as caliptra-mcu-sw's own tests do.
+rust_binary(
+    name = "emulator",
+    srcs = ["@caliptra_mcu_sw//:emulator_srcs"],
+    crate_root = "@caliptra_mcu_sw//:emulator/app/src/main.rs",
+    edition = "2021",
+    rustc_flags = CALIPTRA_HW_REV_RUSTC_FLAGS,
+    deps = [
+        ":emulator_lib",
+        ":mcu_testing_common",
+        "//third_party/caliptra/caliptra-sw:caliptra_emu_cpu",
+        "@rust_caliptra_crates_host//:clap",
+        "@rust_caliptra_crates_host//:ctrlc",
+    ],
+)
+
 # Upstream hw/model (crate caliptra-mcu-hw-model) for host-side test binaries.
 # On aarch64, enables `fpga_realtime` so `DefaultHwModel` is `ModelFpgaRealtime`;
 # on x86_64 host, `DefaultHwModel` is `ModelEmulated`. The `builder` feature is
