@@ -37,10 +37,8 @@
 //! `LockdownLatch` is the terminal capability: latch the platform into its safe
 //! state, one-way, at the top of the escalation ladder.
 //!
-//! `SelfReset` is the reset that boots the eRoT's trial image. The eRoT
-//! resets itself, so the call does not come back and has nothing to
-//! return. Separate from `BootControl`, whose hold-then-release pair
-//! needs a caller still running for the second call.
+//! `SelfReset` is the actuation capability for the eRoT's own reset. It
+//! returns only if the reset did not happen.
 //!
 //! This crate is a dependency-free leaf: it holds the capability contracts,
 //! and everything depends downward on it. Concrete adapters bind a capability
