@@ -34,6 +34,18 @@
 //! `DataTransferSize`, for which the signature of the response starts in
 //! one chunk and ends in the next.
 //!
+//! The test then starts a session. It sends `KEY_EXCHANGE` with an ECDH
+//! P-384 public key and checks that the key of the last certificate signed
+//! `KEY_EXCHANGE_RSP`. It derives the handshake secrets from the shared
+//! secret and the transcript, as the key schedule of SPDM does, and checks
+//! the `ResponderVerifyData` of the response. It sends `FINISH` in a secured
+//! message, derives the data secrets, and sends `GET_MEASUREMENTS` and
+//! `END_SESSION` in secured messages. A secured message is the payload of
+//! an MCTP message of type 6: the session ID, a length, the ciphertext and
+//! the tag, as the SPDM stack of the responder reads and writes it. It has
+//! no sequence number field, and the plaintext is a length and the SPDM
+//! message.
+//!
 //! Last, it sends two requests for a slot that has no chain,
 //! `GET_CERTIFICATE` and `CHALLENGE`, and checks that the responder answers
 //! each with an error. It checks that the responder still answers
@@ -49,11 +61,15 @@
 //! The same binary runs on the emulator (x86_64) and on the VCK190, where the
 //! model forwards the socket to the FPGA's I3C host controller.
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use caliptra_mcu_hw_model::McuHwModel;
 use caliptra_mcu_testing_common::i3c_socket::BufferedStream;
 use mctp_i3c_ids::{HOST_EID, OWN_EID};
 use p384::ecdsa::signature::hazmat::PrehashVerifier;
 use p384::ecdsa::{Signature, VerifyingKey};
+use p384::elliptic_curve::point::AffineCoordinates;
+use p384::elliptic_curve::sec1::ToSec1Point;
 use sha2::{Digest, Sha384, Sha512};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -65,6 +81,9 @@ const TARGET_EID: u8 = OWN_EID;
 
 /// The MCTP message type of SPDM (DSP0239).
 const SPDM_MSG_TYPE: u8 = 5;
+
+/// The MCTP message type of a secured message (DSP0239).
+const SECURED_MSG_TYPE: u8 = 6;
 
 /// The MCTP transport header is 4 bytes; the message body (type byte, payload)
 /// follows it.
@@ -103,6 +122,9 @@ const CHUNK_GET: u8 = 0x86;
 const GET_MEASUREMENTS: u8 = 0xe0;
 const GET_CAPABILITIES: u8 = 0xe1;
 const NEGOTIATE_ALGORITHMS: u8 = 0xe3;
+const KEY_EXCHANGE: u8 = 0xe4;
+const FINISH: u8 = 0xe5;
+const END_SESSION: u8 = 0xec;
 const DIGESTS: u8 = 0x01;
 const CERTIFICATE: u8 = 0x02;
 const CHALLENGE_AUTH: u8 = 0x03;
@@ -111,6 +133,9 @@ const CHUNK_RESPONSE: u8 = 0x06;
 const MEASUREMENTS: u8 = 0x60;
 const CAPABILITIES: u8 = 0x61;
 const ALGORITHMS: u8 = 0x63;
+const KEY_EXCHANGE_RSP: u8 = 0x64;
+const FINISH_RSP: u8 = 0x65;
+const END_SESSION_ACK: u8 = 0x6c;
 const ERROR: u8 = 0x7f;
 
 /// The SPDM error code `InvalidRequest`.
@@ -131,6 +156,15 @@ const CHAL_CAP: u32 = 1 << 2;
 /// The value of the `MEAS_CAP` responder capability field for a responder
 /// that signs its measurements.
 const MEAS_CAP_SIGNED: u32 = 2 << 3;
+
+/// The `ENCRYPT_CAP` capability flag of a requester or a responder.
+const ENCRYPT_CAP: u32 = 1 << 6;
+
+/// The `MAC_CAP` capability flag of a requester or a responder.
+const MAC_CAP: u32 = 1 << 7;
+
+/// The `KEY_EX_CAP` capability flag of a requester or a responder.
+const KEY_EX_CAP: u32 = 1 << 9;
 
 /// The `CHUNK_CAP` capability flag of a requester or a responder.
 const CHUNK_CAP: u32 = 1 << 17;
@@ -221,6 +255,41 @@ const ECDSA_P384: u32 = 1 << 7;
 
 /// `BaseHashAlgo` bit for SHA-384.
 const SHA_384: u32 = 1 << 1;
+
+/// The algorithm structures of `NEGOTIATE_ALGORITHMS` and `ALGORITHMS` for a
+/// session: each is [AlgType][AlgCount][AlgSupported x2]. An `AlgCount` of
+/// 0x20 is two bytes of fixed algorithms and no extended ones. The types are
+/// DHE (2) with secp384r1, AEAD (3) with AES-256-GCM and key schedule (5)
+/// with SPDM's.
+const SESSION_ALGORITHMS: [u8; 12] = [
+    2, 0x20, 0x10, 0x00, // DHE
+    3, 0x20, 0x02, 0x00, // AEAD
+    5, 0x20, 0x01, 0x00, // key schedule
+];
+
+/// The length of an ECDH P-384 public key in `ExchangeData`: the two
+/// coordinates of the point.
+const EXCHANGE_DATA_LEN: usize = 96;
+
+/// The private ECDH key of the requester. The test does not need a random
+/// key.
+const ECDH_PRIVATE_KEY: [u8; 48] = [0x17; 48];
+
+/// The `ReqSessionID` of the session that the test starts.
+const REQ_SESSION_ID: u16 = 0x5153;
+
+/// The end of the prefix for `KEY_EXCHANGE_RSP`.
+const KEY_EXCHANGE_RSP_CONTEXT: &[u8] = b"responder-key_exchange_rsp signing";
+
+/// The version string in the labels of the key schedule of SPDM 1.2.
+const KEY_SCHEDULE_VERSION: &[u8; 8] = b"spdm1.2 ";
+
+/// The header of a secured message: [session ID x4][length x2]. The length
+/// counts the ciphertext and the tag.
+const SECURED_HEADER_LEN: usize = 6;
+
+/// The length of an AES-256-GCM tag.
+const TAG_LEN: usize = 16;
 
 /// The MCTP packets of a message: the body (type byte, then payload) cut into
 /// packets of at most `MAX_PACKET` bytes, each with a transport header (version 1,
@@ -388,13 +457,13 @@ struct Requester<M: McuHwModel> {
 }
 
 impl<M: McuHwModel> Requester<M> {
-    /// Send one SPDM request and return the SPDM response. Record both in
-    /// the transcript, unless the response is an error.
-    fn exchange(&mut self, request: &[u8]) -> Vec<u8> {
+    /// Send `payload` as an MCTP request of type `msg_type` and return the
+    /// payload of the response, which must have the same type.
+    fn exchange_message(&mut self, msg_type: u8, payload: &[u8]) -> Vec<u8> {
         let tag = self.tag;
         self.tag = (self.tag + 1) & 0x07;
-        let mut body = vec![SPDM_MSG_TYPE];
-        body.extend_from_slice(request);
+        let mut body = vec![msg_type];
+        body.extend_from_slice(payload);
         let packets = message_packets(&body, tag, true, TARGET_EID, HOST_EID);
         send_packets(
             &mut self.hw,
@@ -411,17 +480,35 @@ impl<M: McuHwModel> Requester<M> {
         );
         assert!(!tag_owner, "reply is a response (tag owner clear)");
         assert_eq!(reply_tag, tag, "reply tag");
-        assert_eq!(reply[0] & 0x7f, SPDM_MSG_TYPE, "message type");
+        assert_eq!(reply[0] & 0x7f, msg_type, "message type");
+        reply[1..].to_vec()
+    }
+
+    /// Send one SPDM request and return the SPDM response. Record both in
+    /// the transcript, unless the response is an error.
+    fn exchange(&mut self, request: &[u8]) -> Vec<u8> {
+        let response = self.exchange_message(SPDM_MSG_TYPE, request);
         println!(
             "spdm host: request {:02x?} -> response {:02x?}",
-            request,
-            &reply[1..]
+            request, response
         );
-        let response = reply[1..].to_vec();
         if response[1] != ERROR {
             self.transcript.extend_from_slice(request);
             self.transcript.extend_from_slice(&response);
         }
+        response
+    }
+
+    /// Send one SPDM request in a secured message with `keys` and return
+    /// the SPDM response, which the responder sends in a secured message.
+    fn exchange_secured(&mut self, keys: &mut SessionKeys, request: &[u8]) -> Vec<u8> {
+        let message = keys.seal(request);
+        let reply = self.exchange_message(SECURED_MSG_TYPE, &message);
+        let response = keys.open(&reply);
+        println!(
+            "spdm host: secured request {:02x?} -> response {:02x?}",
+            request, response
+        );
         response
     }
 
@@ -432,7 +519,8 @@ impl<M: McuHwModel> Requester<M> {
         // [version][code][param1][param2][reserved][CTExponent][reserved x2]
         // [Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
         let mut request = vec![SPDM_12, GET_CAPABILITIES, 0, 0, 0, 0, 0, 0];
-        request.extend_from_slice(&CHUNK_CAP.to_le_bytes());
+        let flags = ENCRYPT_CAP | MAC_CAP | KEY_EX_CAP | CHUNK_CAP;
+        request.extend_from_slice(&flags.to_le_bytes());
         request.extend_from_slice(&data_transfer_size.to_le_bytes());
         request.extend_from_slice(&MAX_LARGE_SPDM_MESSAGE.to_le_bytes());
         let capabilities = self.exchange(&request);
@@ -442,16 +530,18 @@ impl<M: McuHwModel> Requester<M> {
             "CAPABILITIES header"
         );
 
-        // NEGOTIATE_ALGORITHMS of SPDM 1.2 with no algorithm structures:
+        // NEGOTIATE_ALGORITHMS of SPDM 1.2 with the three algorithm
+        // structures of a session:
         // [version][code][param1 = structures][param2][Length x2]
         // [MeasurementSpecification][OtherParamsSupport][BaseAsymAlgo x4]
         // [BaseHashAlgo x4][reserved x12][ExtAsymCount][ExtHashCount]
-        // [reserved x2]
-        let mut request = vec![SPDM_12, NEGOTIATE_ALGORITHMS, 0, 0, 32, 0, 0x01, 0];
+        // [reserved x2][structures]
+        let mut request = vec![SPDM_12, NEGOTIATE_ALGORITHMS, 3, 0, 44, 0, 0x01, 0];
         request.extend_from_slice(&ECDSA_P384.to_le_bytes());
         request.extend_from_slice(&SHA_384.to_le_bytes());
         request.extend_from_slice(&[0; 16]);
-        assert_eq!(request.len(), 32);
+        request.extend_from_slice(&SESSION_ALGORITHMS);
+        assert_eq!(request.len(), 44);
         let algorithms = self.exchange(&request);
         assert_eq!(&algorithms[..2], [SPDM_12, ALGORITHMS], "ALGORITHMS header");
         (capabilities, algorithms)
@@ -619,6 +709,132 @@ fn signed_message(context: &[u8], transcript: &[u8]) -> Vec<u8> {
     message
 }
 
+/// HMAC-SHA-384 of `data` with `key`.
+fn hmac(key: &[u8], data: &[u8]) -> [u8; HASH_LEN] {
+    // The block of SHA-384 is 128 bytes. A longer key is hashed first.
+    let mut block = [0u8; 128];
+    if key.len() > block.len() {
+        block[..HASH_LEN].copy_from_slice(&Sha384::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let inner = Sha384::new()
+        .chain_update(block.map(|byte| byte ^ 0x36))
+        .chain_update(data)
+        .finalize();
+    Sha384::new()
+        .chain_update(block.map(|byte| byte ^ 0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+/// HKDF-Expand with SHA-384 for an output of at most one hash: `len` bytes
+/// from `secret` and `info`.
+fn hkdf_expand(secret: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    assert!(len <= HASH_LEN, "one block of HKDF output");
+    hmac(secret, &[info, &[1]].concat())[..len].to_vec()
+}
+
+/// A secret of the key schedule of SPDM 1.2: HKDF-Expand of `secret` with
+/// the `BinConcat` of the length `len`, the version string, `label` and
+/// `context`.
+fn derive(secret: &[u8], label: &[u8], context: &[u8], len: usize) -> Vec<u8> {
+    let length = (len as u16).to_le_bytes();
+    let info = [&length[..], KEY_SCHEDULE_VERSION, label, context].concat();
+    hkdf_expand(secret, &info, len)
+}
+
+/// The AES-256-GCM cipher and the IV for message number `sequence` of the
+/// major secret `secret`. The sequence number is XORed, little-endian, into
+/// the first bytes of the IV.
+fn cipher_and_iv(secret: &[u8], sequence: u64) -> (Aes256Gcm, [u8; 12]) {
+    let key = derive(secret, b"key", &[], 32);
+    let mut iv: [u8; 12] = derive(secret, b"iv", &[], 12).try_into().unwrap();
+    for (byte, sequence_byte) in iv.iter_mut().zip(sequence.to_le_bytes()) {
+        *byte ^= sequence_byte;
+    }
+    (Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key)), iv)
+}
+
+/// The requester's keys for one phase of a session: the major secret and the
+/// sequence number of each direction.
+struct SessionKeys {
+    /// The session ID as it is sent: `ReqSessionID`, then `RspSessionID`.
+    id: [u8; 4],
+    request_secret: Vec<u8>,
+    response_secret: Vec<u8>,
+    request_sequence: u64,
+    response_sequence: u64,
+}
+
+impl SessionKeys {
+    fn new(id: [u8; 4], request_secret: Vec<u8>, response_secret: Vec<u8>) -> Self {
+        Self {
+            id,
+            request_secret,
+            response_secret,
+            request_sequence: 0,
+            response_sequence: 0,
+        }
+    }
+
+    /// The secured message for the SPDM request `request`:
+    /// [session ID x4][length x2][ciphertext][tag x16]. The plaintext is
+    /// [application data length x2][request]. The additional data is the
+    /// session ID and the length.
+    fn seal(&mut self, request: &[u8]) -> Vec<u8> {
+        let mut plaintext = (request.len() as u16).to_le_bytes().to_vec();
+        plaintext.extend_from_slice(request);
+        let mut message = self.id.to_vec();
+        message.extend_from_slice(&((plaintext.len() + TAG_LEN) as u16).to_le_bytes());
+        let (cipher, iv) = cipher_and_iv(&self.request_secret, self.request_sequence);
+        self.request_sequence += 1;
+        let payload = Payload {
+            msg: &plaintext,
+            aad: &message,
+        };
+        // The ciphertext, then the tag.
+        let ciphertext = cipher
+            .encrypt(Nonce::from_slice(&iv), payload)
+            .expect("request encrypts");
+        message.extend_from_slice(&ciphertext);
+        message
+    }
+
+    /// The SPDM response in the secured message `message`. Panics if the
+    /// message is malformed or is not authentic for the next sequence
+    /// number.
+    fn open(&mut self, message: &[u8]) -> Vec<u8> {
+        assert!(
+            message.len() >= SECURED_HEADER_LEN + TAG_LEN,
+            "secured message too short: {message:02x?}"
+        );
+        let (header, ciphertext) = message.split_at(SECURED_HEADER_LEN);
+        assert_eq!(header[..4], self.id, "session ID");
+        assert_eq!(
+            usize::from(u16_at(header, 4)),
+            ciphertext.len(),
+            "length of the secured message"
+        );
+        let (cipher, iv) = cipher_and_iv(&self.response_secret, self.response_sequence);
+        self.response_sequence += 1;
+        let payload = Payload {
+            msg: ciphertext,
+            aad: header,
+        };
+        let plaintext = cipher
+            .decrypt(Nonce::from_slice(&iv), payload)
+            .expect("secured message is authentic");
+        assert_eq!(
+            usize::from(u16_at(&plaintext, 0)),
+            plaintext.len() - 2,
+            "application data length"
+        );
+        plaintext[2..].to_vec()
+    }
+}
+
 #[test]
 fn spdm_measurements_host_test() {
     // A free port for the model's I3C socket.
@@ -661,7 +877,14 @@ fn spdm_measurements_host_test() {
     assert_eq!(response.len(), 20, "CAPABILITIES length");
     assert_eq!(
         u32_at(&response, 8),
-        CERT_CAP | CHAL_CAP | MEAS_CAP_SIGNED | CHUNK_CAP | ALIAS_CERT_CAP,
+        CERT_CAP
+            | CHAL_CAP
+            | MEAS_CAP_SIGNED
+            | ENCRYPT_CAP
+            | MAC_CAP
+            | KEY_EX_CAP
+            | CHUNK_CAP
+            | ALIAS_CERT_CAP,
         "responder capability flags"
     );
     assert_eq!(u32_at(&response, 12), MAX_SPDM_MESSAGE, "DataTransferSize");
@@ -669,9 +892,10 @@ fn spdm_measurements_host_test() {
 
     let response = algorithms;
     // ALGORITHMS:
-    // [version][code][param1][param2][Length x2][MeasurementSpecificationSel]
-    // [OtherParamsSelection][MeasurementHashAlgo x4][BaseAsymSel x4]
-    // [BaseHashSel x4]...
+    // [version][code][param1 = structures][param2][Length x2]
+    // [MeasurementSpecificationSel][OtherParamsSelection]
+    // [MeasurementHashAlgo x4][BaseAsymSel x4][BaseHashSel x4][reserved x12]
+    // [ExtAsymSelCount][ExtHashSelCount][reserved x2][structures]
     assert_eq!(
         usize::from(u16::from_le_bytes([response[4], response[5]])),
         response.len(),
@@ -688,6 +912,8 @@ fn spdm_measurements_host_test() {
     );
     assert_eq!(u32_at(&response, 12), ECDSA_P384, "BaseAsymSel");
     assert_eq!(u32_at(&response, 16), SHA_384, "BaseHashSel");
+    assert_eq!(response[2], 3, "algorithm structures");
+    assert_eq!(response[36..], SESSION_ALGORITHMS, "session algorithms");
     // The signature of `MEASUREMENTS` covers these three exchanges.
     let vca = requester.transcript.clone();
 
@@ -952,6 +1178,137 @@ fn spdm_measurements_host_test() {
     let response = requester.exchange(&[SPDM_12, CHUNK_GET, 0, 0, 0, 0]);
     assert_eq!(&response[..2], [SPDM_12, ERROR], "ERROR header");
     assert_eq!(response[2], UNEXPECTED_REQUEST, "error code");
+
+    // KEY_EXCHANGE: [version][code][measurement summary hash type][slot]
+    // [ReqSessionID x2][SessionPolicy][reserved][RandomData x32]
+    // [ExchangeData x96][OpaqueDataLength x2]. The exchange data is the
+    // requester's ECDH public key.
+    let private_key =
+        p384::SecretKey::from_slice(&ECDH_PRIVATE_KEY).expect("private key is a P-384 scalar");
+    let public_key = private_key.public_key().to_sec1_point(false);
+    // The uncompressed point: [0x04][x x48][y x48].
+    let public_key = public_key.as_bytes();
+    assert_eq!(public_key.len(), 1 + EXCHANGE_DATA_LEN);
+    let mut request = vec![SPDM_12, KEY_EXCHANGE, 0, 0];
+    request.extend_from_slice(&REQ_SESSION_ID.to_le_bytes());
+    request.extend_from_slice(&[0, 0]);
+    request.extend_from_slice(&nonce);
+    request.extend_from_slice(&public_key[1..]);
+    request.extend_from_slice(&[0, 0]);
+    let response = requester.exchange(&request);
+    // KEY_EXCHANGE_RSP: [version][code][HeartbeatPeriod][reserved]
+    // [RspSessionID x2][MutAuthRequested][SlotIDParam][RandomData x32]
+    // [ExchangeData x96][OpaqueDataLength x2][Signature x96]
+    // [ResponderVerifyData x48]. It has no measurement summary hash,
+    // because the request asked for none.
+    assert_eq!(
+        &response[..2],
+        [SPDM_12, KEY_EXCHANGE_RSP],
+        "KEY_EXCHANGE_RSP header"
+    );
+    let signature_start = 8 + NONCE_LEN + EXCHANGE_DATA_LEN + 2;
+    assert_eq!(
+        response.len(),
+        signature_start + SIGNATURE_LEN + HASH_LEN,
+        "KEY_EXCHANGE_RSP length"
+    );
+    assert_eq!(response[2], 0, "HeartbeatPeriod");
+    assert_eq!(response[6], 0, "MutAuthRequested");
+    let responder_random = &response[8..8 + NONCE_LEN];
+    assert_ne!(responder_random, [0; NONCE_LEN], "responder RandomData");
+    assert_ne!(responder_random, nonce, "responder RandomData");
+    let responder_key = &response[8 + NONCE_LEN..8 + NONCE_LEN + EXCHANGE_DATA_LEN];
+    assert_eq!(
+        u16_at(&response, signature_start - 2),
+        0,
+        "OpaqueDataLength"
+    );
+    let (signature, verify_data) = response[signature_start..].split_at(SIGNATURE_LEN);
+    let session_id: [u8; 4] = [request[4], request[5], response[4], response[5]];
+
+    // The transcript of the session: the three exchanges that negotiate the
+    // connection, the digest of the certificate chain, `KEY_EXCHANGE` and
+    // `KEY_EXCHANGE_RSP`. The responder signs a prefix, then the hash of the
+    // transcript up to the signature.
+    let mut transcript = vca.clone();
+    transcript.extend_from_slice(digest);
+    transcript.extend_from_slice(&request);
+    transcript.extend_from_slice(&response[..signature_start]);
+    assert!(
+        verify(
+            leaf,
+            &signed_message(KEY_EXCHANGE_RSP_CONTEXT, &transcript),
+            &Signature::from_slice(signature)
+                .expect("KEY_EXCHANGE_RSP has an ECDSA P-384 signature")
+        ),
+        "KEY_EXCHANGE_RSP is signed by the key of the leaf certificate"
+    );
+    transcript.extend_from_slice(signature);
+    let th1 = Sha384::digest(&transcript);
+
+    // The shared secret is the x coordinate of the product of the
+    // responder's public key and the requester's private key.
+    let responder_key = p384::PublicKey::from_sec1_bytes(&[&[0x04], responder_key].concat())
+        .expect("responder ExchangeData is a P-384 point");
+    let shared_secret = (responder_key.to_projective() * *private_key.to_nonzero_scalar())
+        .to_affine()
+        .x();
+
+    // The handshake secrets of the key schedule of SPDM. HKDF-Extract is the
+    // HMAC of the input with the salt as the key.
+    let handshake_secret = hmac(&[0; HASH_LEN], &shared_secret);
+    let request_secret = derive(&handshake_secret, b"req hs data", &th1, HASH_LEN);
+    let response_secret = derive(&handshake_secret, b"rsp hs data", &th1, HASH_LEN);
+    let request_finished_key = derive(&request_secret, b"finished", &[], HASH_LEN);
+    let response_finished_key = derive(&response_secret, b"finished", &[], HASH_LEN);
+    assert_eq!(
+        verify_data,
+        hmac(&response_finished_key, &th1),
+        "ResponderVerifyData"
+    );
+    transcript.extend_from_slice(verify_data);
+    let mut handshake_keys = SessionKeys::new(session_id, request_secret, response_secret);
+
+    // FINISH: [version][code][param1 = signature included][param2 = slot]
+    // [RequesterVerifyData x48]. The verify data is the HMAC of the hash of
+    // the transcript up to it. FINISH_RSP: [version][code][param1][param2].
+    // Both are in secured messages with the handshake secrets.
+    let mut request = vec![SPDM_12, FINISH, 0, 0];
+    transcript.extend_from_slice(&request);
+    let requester_verify_data = hmac(&request_finished_key, &Sha384::digest(&transcript));
+    request.extend_from_slice(&requester_verify_data);
+    transcript.extend_from_slice(&requester_verify_data);
+    let response = requester.exchange_secured(&mut handshake_keys, &request);
+    assert_eq!(response, [SPDM_12, FINISH_RSP, 0, 0], "FINISH_RSP");
+    transcript.extend_from_slice(&response);
+    let th2 = Sha384::digest(&transcript);
+
+    // The data secrets, for the messages after FINISH_RSP.
+    let salt = derive(&handshake_secret, b"derived", &[], HASH_LEN);
+    let master_secret = hmac(&salt, &[0; HASH_LEN]);
+    let mut data_keys = SessionKeys::new(
+        session_id,
+        derive(&master_secret, b"req app data", &th2, HASH_LEN),
+        derive(&master_secret, b"rsp app data", &th2, HASH_LEN),
+    );
+
+    // The responder answers a request in the session.
+    let response = requester.exchange_secured(&mut data_keys, &count_request);
+    assert_eq!(
+        &response[..2],
+        [SPDM_12, MEASUREMENTS],
+        "MEASUREMENTS header"
+    );
+    assert_eq!(response[2], 1, "number of measurements");
+
+    // END_SESSION: [version][code][param1 = attributes][param2].
+    // END_SESSION_ACK: [version][code][param1][param2].
+    let response = requester.exchange_secured(&mut data_keys, &[SPDM_12, END_SESSION, 0, 0]);
+    assert_eq!(
+        response,
+        [SPDM_12, END_SESSION_ACK, 0, 0],
+        "END_SESSION_ACK"
+    );
 
     // Slot 1 has no chain.
     let response = requester.exchange(&[SPDM_12, GET_CERTIFICATE, 1, 0, 0, 0, 0xff, 0xff]);

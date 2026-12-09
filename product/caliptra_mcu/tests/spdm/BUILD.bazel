@@ -128,6 +128,7 @@ caliptra_test(
     deps = [
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_i3c_ids",
         "//third_party/caliptra/caliptra-mcu-sw:mcu_testing_common",
+        "@rust_caliptra_crates_host//:aes-gcm",
         "@rust_caliptra_crates_host//:x509-cert",
         "@rust_crates//:p384",
         "@rust_crates//:sha2",
