@@ -1,0 +1,38 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// The firmware of the flash-boot tests: one process that reports PASS and
+// stops. It has no flash channel and no device mapping.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "flash_boot_app",
+      flash_size_bytes: 16384,
+      processes: [
+        {
+          name: "flash_boot",
+          ram_size_bytes: 4096,
+          objects: [
+            {
+              type: "thread",
+              name: "main_thread",
+              kernel_stack_size_bytes: 2048,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
