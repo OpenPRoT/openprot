@@ -59,6 +59,39 @@ rust_test(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+# Builds the flash contents that the flash-boot MCU ROM boots from on the
+# emulator: the v3 flash image, and the primary and secondary flash devices with
+# the partition table and the images written by veer_flash_layout.
+rust_library(
+    name = "flash_boot_images",
+    srcs = ["flash_boot_images.rs"],
+    edition = "2024",
+    tags = ["do_not_build"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu/flash_layout:flash_layout_host",
+        "//util/types",
+        "@rust_caliptra_crates_host//:caliptra-mcu-flash-image",
+        "@rust_caliptra_crates_host//:zerocopy",
+    ],
+)
+
+rust_test(
+    name = "flash_boot_images_test",
+    crate = ":flash_boot_images",
+    edition = "2024",
+    tags = ["do_not_build"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+)
+
 # ── Canonical Emulator Boot Singletons ──
 
 caliptra_boot_artifact(
