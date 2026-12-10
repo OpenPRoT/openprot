@@ -33,8 +33,7 @@ use caliptra_ss_registers::i3c;
 use i3c::bits::{InterruptEnable, InterruptStatus, Status, StbyCrDeviceAddr, TtiResetControl};
 use tock_registers::fields::FieldValue;
 use tock_registers::LocalRegisterCopy;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 // I3C register block base for the selected target type, from upstream
 // caliptra-mcu-sw's memory maps (same selection as product/caliptra_mcu's kernel config).
 #[cfg(feature = "ast1080")]
@@ -100,9 +99,9 @@ pub enum Reg {
     TtiIbiPort,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the I3C block base.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         match self {
             Reg::DeviceAddr => offset_of!(i3c::regs::I3c, stdby_ctrl_mode_stby_cr_device_addr),
             Reg::TtiStatus => offset_of!(i3c::regs::I3c, tti_status),
@@ -116,12 +115,6 @@ impl Reg {
             Reg::TtiTxDataPort => offset_of!(i3c::regs::I3c, tti_tx_data_port),
             Reg::TtiIbiPort => offset_of!(i3c::regs::I3c, tti_tti_ibi_port),
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 

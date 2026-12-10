@@ -26,7 +26,7 @@
 use core::hint::black_box;
 use core::ptr::with_exposed_provenance;
 
-use caliptra_i3c_target::{CaliptraI3cTarget, Reg};
+use caliptra_i3c_target::{CaliptraI3cTarget, Reg, Register};
 use entry::exit;
 use kernel_config::I3C_BASE;
 use openprot_hal_blocking::i3c_hardware::I3cTarget;

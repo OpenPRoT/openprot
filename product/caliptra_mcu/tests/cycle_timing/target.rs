@@ -23,7 +23,7 @@
 use core::hint::black_box;
 use core::ptr::with_exposed_provenance;
 
-use caliptra_i3c_target::Reg;
+use caliptra_i3c_target::{Reg, Register};
 use entry::exit;
 use kernel_config::{I3C_BASE, MTIME_REGISTER};
 use target_common::{declare_target, TargetInterface};

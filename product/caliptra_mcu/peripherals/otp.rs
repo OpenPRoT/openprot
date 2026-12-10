@@ -68,8 +68,7 @@ use core::mem::offset_of;
 use caliptra_ss_registers::{fuses, otp_ctrl};
 use otp_ctrl::bits::{DirectAccessCmd, DirectAccessRegwen, ErrCodeRegT, OtpStatus};
 use tock_registers::LocalRegisterCopy;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Status reads that one DAI command may take.
 const IDLE_POLLS: u32 = 1_000_000;
@@ -101,10 +100,10 @@ pub enum Reg {
     DirectAccessRdata1,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the base of the controller's
     /// registers.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         use otp_ctrl::regs::OtpCtrl;
         match self {
             Reg::Status => offset_of!(OtpCtrl, otp_status),
@@ -117,12 +116,6 @@ impl Reg {
             Reg::DirectAccessRdata0 => offset_of!(OtpCtrl, dai_rdata_rf_direct_access_rdata_0),
             Reg::DirectAccessRdata1 => offset_of!(OtpCtrl, dai_rdata_rf_direct_access_rdata_1),
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 

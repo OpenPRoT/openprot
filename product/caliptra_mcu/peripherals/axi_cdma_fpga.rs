@@ -31,20 +31,14 @@ pub enum WrapperReg {
     CdmaAxiUser,
 }
 
-impl WrapperReg {
+impl Register for WrapperReg {
     /// Byte offset of the register from [`FPGA_WRAPPER_ADDR`].
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         match self {
             WrapperReg::LsuUser => 0x100,
             WrapperReg::Features => 0x300,
             WrapperReg::CdmaAxiUser => 0x30c,
         }
-    }
-}
-
-impl Register for WrapperReg {
-    fn offset(self) -> usize {
-        WrapperReg::offset(self)
     }
 }
 

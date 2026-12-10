@@ -48,8 +48,7 @@ use core::mem::offset_of;
 
 use caliptra_ss_registers::axicdma;
 use veer_mailbox::AxiAddr;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 mod axi_cdma_fpga;
 
@@ -100,9 +99,9 @@ pub enum Reg {
     BytesToTransfer,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the base of the CDMA's registers.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         match self {
             Reg::Control => offset_of!(axicdma::regs::Axicdma, axicdma_control),
             Reg::Status => offset_of!(axicdma::regs::Axicdma, axicdma_status),
@@ -112,12 +111,6 @@ impl Reg {
                 offset_of!(axicdma::regs::Axicdma, axicdma_bytes_to_transfer)
             }
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 
