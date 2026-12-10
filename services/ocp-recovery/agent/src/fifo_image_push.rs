@@ -1354,7 +1354,9 @@ mod tests {
     #[test]
     fn the_chunk_cap_decides_whether_a_chunk_can_fill_the_reserved_entries() {
         // With `FifoChunkCap::UsableCapacity` the chunk is the shorter of the
-        // max transfer size and the FIFO size less the reserved entries.
+        // max transfer size and the FIFO size less the reserved entries. In
+        // the second row the max transfer size exceeds the FIFO size, so a
+        // chunk of the max transfer size would not fit into the FIFO.
         // With `FifoChunkCap::FifoSize` the chunk is the FIFO size, so those
         // rows give a max transfer size of at least the FIFO size and a
         // FIFO size that divides the image. The last `UsableCapacity` row
@@ -1368,6 +1370,12 @@ mod tests {
                 FifoChunkCap::UsableCapacity,
                 MAX_TRANSFER_ENTRIES,
                 MAX_TRANSFER_ENTRIES,
+                MAX_TRANSFER_ENTRIES - reserved,
+            ),
+            (
+                FifoChunkCap::UsableCapacity,
+                MAX_TRANSFER_ENTRIES,
+                MAX_TRANSFER_ENTRIES + reserved,
                 MAX_TRANSFER_ENTRIES - reserved,
             ),
             (
