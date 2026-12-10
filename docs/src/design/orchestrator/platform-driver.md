@@ -208,7 +208,68 @@ outside supervision, and the Firmware Device refuses the offer.
 ## Gaps
 
 The points below are where the code and this design disagree, or where a
-decision is open.
+decision is open. The entries under [Code on main](#code-on-main) compare the
+design with the code on main, and the entries under
+[Code not yet on main](#code-not-yet-on-main) compare the design with
+orchestrator code that has not merged into main. Types such as
+`ComponentWiring`, `ImageLayout` and `IncrementalVerifier`, and the crate
+`services/crypto/client`, exist only in the code not yet on main. The section
+does not yet list every difference between main and the design. Each entry under
+[Open decisions](#open-decisions) names a point that the design has not decided
+and no code implements.
+
+### Code on main
+
+On main the `Verifier` trait leaves the deadline of an image check to the
+`Verifier` implementor, not to the `PlatformDriver`. The `Verifier` implementor
+reports the deadline in `VerifyStatus::Pending`, and may report none. When the
+`PlatformDriver` polls a check that is still pending after the deadline, the
+`Verifier` implementor returns `VerifyStatus::TimedOut`. `PlatformDriver::poll`
+returns the earlier of that deadline and the deadline of a boot walk to the
+event loop, in `DriverPoll::Idle`, as the wake-up time. Whether the design
+changes or the code on main changes is open. The points below are open as well.
+
+- When the deadline starts if the `PlatformDriver` sets the deadline.
+  `Platform::execute` takes no clock, so the earliest time the `PlatformDriver`
+  can read the clock is the first `PlatformDriver::poll` after `VerifyFirmware`.
+- Whether the design allows a check without a deadline. Without a deadline the
+  event loop sets no wake-up for the check, so the check stays pending while
+  the service behind the `Verifier` implementor does not answer.
+- Whether the check that the Firmware Device sends for a candidate gets a
+  deadline of the same length as the deadline of the check that
+  `VerifyFirmware` starts.
+- Who cancels the check after `VerifyStatus::TimedOut`: the `Verifier`
+  implementor, or the `PlatformDriver` through `Verifier::cancel`. On main the
+  `PlatformDriver` clears the record of the check and calls no
+  `Verifier::cancel`.
+- How long the deadline is. The board could supply the length of the deadline
+  as data.
+- Whether a check that ran out of time gets a second try before the restore. A
+  check that ends with `VerifyStatus::TimedOut` makes the `PlatformDriver` hand
+  the event loop `VerificationFailed`, so the state machine restores a
+  component whose image may be intact.
+
+No code checks that the capability types of a board and the process layout in
+`system.json5` agree, so a mismatch shows only at runtime, as an access fault
+or as a request on a channel that no task serves.
+
+On main the `PlatformDriver` compares no SVN with the SVN floor during
+`VerifyFirmware`, so the `PlatformDriver` hands the event loop
+`VerificationPassed` for an image with an SVN below the SVN floor. The
+`PlatformDriver` stores the SVN from `Verdict::Authenticated` and advances the
+SVN floor to that SVN at `CommitSvnFloor`.
+
+No capability carries `SignAttestation`, so the `PlatformDriver` returns
+`EffectError` for the effect, and an attestation challenge ends in `Locked`.
+
+`BoardCapabilities` on main has no associated type for `LockdownLatch`, so the
+`PlatformDriver` returns `EffectError` for `LatchLockdown`. After every lockdown
+the state machine stays in `Locked` without the safe state in force, and the
+`PlatformDriver` sends no `Report` for the failed effect. The Platform
+Architecture page lists the definition of the lockdown latch as a
+[TODO](./orchestrator-platform.md#todo).
+
+### Code not yet on main
 
 `Verifier::verify` and `Recovery::restore` return the result in the same call,
 and `execute` returns the result event as `Ok(Some(event))`. So the whole
@@ -231,11 +292,6 @@ through `Board::update_staging`, and `pump_update` checks the candidate with
 flash, `ReadFirmware` has no work left, and the state machine can drop the
 effect.
 
-The design does not yet name the message that tells the Firmware Device it may
-send the check for the candidate after `AuthenticateStageUpdate`, the request
-that `ActivateUpdate` and `DiscardStaged` send to the Firmware Device, or the
-event that answers the request.
-
 The board supplies a byte reader in `ComponentWiring::image`, so no code
 derives the region to check from `ImageLayout`. `Recovery::restore` returns
 `RestoreOutcome::Restored` without the source, so the `PlatformDriver` cannot
@@ -244,10 +300,15 @@ the golden image from the golden region or copies the golden image into a slot
 is open. The doc comments disagree: the doc comment on `Recovery` says a
 restore rewrites the active image and names a mux flip as a recovery source,
 and the doc comment on `Slot` in `services/orchestrator/config` says the golden
-image can be neither written nor booted.
-[Issue 738](https://github.com/OpenPRoT/openprot/issues/738) lays out the
-scenarios. A `SelfManaged` device picks the slot, and the region the
-`PlatformDriver` sends for such a device is open.
+image can be neither written nor booted. A `SelfManaged` device picks the slot,
+and the region the `PlatformDriver` sends for such a device is open. The points
+below are open as well.
+
+- Whether every board uses the same fallback, or a board may boot the golden
+  image in place for some downstream devices and copy the golden image for
+  others.
+- For a copy, how the eRoT knows at the next boot that the slot holds the
+  golden image, and whether the SVN floor comparison skips that slot.
 
 The crypto client in `services/crypto/client` answers a check request with
 `Reply::Accepted` at once and reports the verdict to a later status query, with
@@ -257,33 +318,35 @@ deadline for a check and cancels no check on a restore. For a restore that
 fails after `execute` returned, whether the `PlatformDriver` hands the event
 loop `RecoveryUnavailable` or `Event::EffectFailed` is open.
 
-A crypto service that answers after the deadline makes the `PlatformDriver`
-hand the event loop `VerificationFailed`, so the state machine restores a
-component whose image may be intact. How long the deadline is, and whether a
-check that ran out of time gets a second try before the restore, is open.
-
-The `PlatformDriver` compares no SVN with the SVN floor during
-`VerifyFirmware`, and the verify status of the crypto service carries no SVN
-and no measurement.
+The verify status of the crypto service carries no SVN and no measurement.
 
 No board passes an `ImageLayout` for the eRoT row, and the self-update path
 does not read the layout. `Board::self_update` is an `Option`, so a board can
 build without a self-update.
 
 With a slot re-sync queued, `CommitSvnFloor` returns `Ok` before the SVN floor
-write, and a failed write sends only a `Report`.
-[Issue 725](https://github.com/OpenPRoT/openprot/issues/725) covers what the
-Firmware Device answers the Update Agent while the re-sync and the SVN floor
-write are pending.
+write, and a failed write sends only a `Report`. A re-sync writes a whole image
+and takes longer than the response time that DSP0240 allows the Firmware Device
+for a request. The points below are open.
 
-No code checks that the capability types of a board and the process layout in
-`system.json5` agree, so a mismatch shows only at runtime, as an access fault
-or as a request on a channel that no task serves.
+- Whether the re-sync with the new image starts at the confirm of the trial or
+  at `UpdateSecurityRevision`.
+- What the Firmware Device answers to `UpdateSecurityRevision` and to
+  `RequestUpdate` while the re-sync runs.
+- How the Update Agent learns that the SVN floor did not advance when a new
+  update ends the re-sync.
+- Whether the eRoT starts a failed re-sync or SVN floor write again, or reports
+  the failure and waits for the next request from the Update Agent.
 
-No capability carries `SignAttestation`, so the `PlatformDriver` returns
-`EffectError` for the effect, and an attestation challenge ends in `Locked`.
+### Open decisions
 
-When `LockdownLatch::latch` fails, the state machine stays in `Locked` without
-the safe state in force, and the `PlatformDriver` sends no `Report` for the
-failure. The Platform Architecture page lists the definition of the lockdown
-latch as a [TODO](./orchestrator-platform.md#todo).
+The design does not yet name the message that tells the Firmware Device it may
+send the check for the candidate after `AuthenticateStageUpdate`, the request
+that `ActivateUpdate` and `DiscardStaged` send to the Firmware Device, or the
+event that answers the request.
+
+The design does not yet say whether the `PlatformDriver` halts or resets after
+`LockdownLatch::latch` fails. `execute` returns `Err(EffectError)`, and in
+`Locked` the state machine discards the `EffectFailed` that follows. The doc
+comment on the `Platform` trait in `services/orchestrator/sm` on main says the
+`PlatformDriver` must treat the failure as terminal, with a halt or a reset.
