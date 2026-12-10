@@ -35,8 +35,7 @@ use mci::bits::{
     Notif0IntrT, ResetRequest,
 };
 use tock_registers::LocalRegisterCopy;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Number of words in `FW_EXTENDED_ERROR_INFO`.
 pub const EXTENDED_ERROR_INFO_WORDS: usize = 8;
@@ -121,9 +120,9 @@ pub enum Reg {
     AggregateNonFatalTrigger,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the MCI block base.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         match self {
             Reg::HwRevId => offset_of!(mci::regs::Mci, mci_reg_hw_rev_id),
             Reg::HwConfig0 => offset_of!(mci::regs::Mci, mci_reg_hw_config0),
@@ -184,12 +183,6 @@ impl Reg {
                 offset_of!(mci::regs::Mci, intr_block_rf_notif1_intr_trig_r)
             }
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 

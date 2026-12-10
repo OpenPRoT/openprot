@@ -37,8 +37,7 @@ use core::mem::offset_of;
 use caliptra_ss_registers::mci;
 use mci::bits::{Error0IntrT, WdtStatus, WdtTimer1Ctrl, WdtTimer1En};
 use tock_registers::LocalRegisterCopy;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// The MCI registers this driver uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,9 +61,9 @@ pub enum Reg {
     Error0Status,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the MCI block base.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         match self {
             Reg::Timer1En => offset_of!(mci::regs::Mci, mci_reg_wdt_timer1_en),
             Reg::Timer1Ctrl => offset_of!(mci::regs::Mci, mci_reg_wdt_timer1_ctrl),
@@ -79,12 +78,6 @@ impl Reg {
             Reg::Status => offset_of!(mci::regs::Mci, mci_reg_wdt_status),
             Reg::Error0Status => offset_of!(mci::regs::Mci, intr_block_rf_error0_internal_intr_r),
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 

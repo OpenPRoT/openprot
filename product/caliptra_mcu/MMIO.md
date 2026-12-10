@@ -29,26 +29,19 @@ one.
 
 ```rust
 // peripherals/wdt.rs  (a driver)
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 pub enum Reg {
     Timer1En,
     Status,
 }
 
-impl Reg {
-    pub const fn offset(self) -> usize {
+impl Register for Reg {
+    fn offset(self) -> usize {
         match self {
             Reg::Timer1En => offset_of!(mci::regs::Mci, mci_reg_wdt_timer1_en),
             Reg::Status => offset_of!(mci::regs::Mci, mci_reg_wdt_status),
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 

@@ -66,8 +66,7 @@ use core::mem::offset_of;
 use caliptra_ss_registers::lc_ctrl;
 use lc_ctrl::bits::Status as StatusReg;
 use tock_registers::LocalRegisterCopy;
-use veer_mmio::Register;
-pub use veer_mmio::{Mmio, MmioBlock};
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Status reads that one transition may take.
 pub const TRANSITION_POLLS: u32 = 1_000_000;
@@ -120,10 +119,10 @@ pub enum Reg {
     LcTransitionCnt,
 }
 
-impl Reg {
+impl Register for Reg {
     /// Byte offset of the register from the base of the controller's
     /// registers.
-    pub const fn offset(self) -> usize {
+    fn offset(self) -> usize {
         use lc_ctrl::regs::LcCtrl;
         match self {
             Reg::Status => offset_of!(LcCtrl, status),
@@ -138,12 +137,6 @@ impl Reg {
             Reg::LcState => offset_of!(LcCtrl, lc_state),
             Reg::LcTransitionCnt => offset_of!(LcCtrl, lc_transition_cnt),
         }
-    }
-}
-
-impl Register for Reg {
-    fn offset(self) -> usize {
-        Reg::offset(self)
     }
 }
 
