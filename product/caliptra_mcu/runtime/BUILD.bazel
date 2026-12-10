@@ -1,6 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
+load("@pigweed//pw_kernel/tooling:multi_process_app.bzl", "multi_process_app")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
@@ -12,11 +13,25 @@ load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_test")
 # and `:runtime_image_fpga` are the image with its signed SoC manifest.
 veer_system_image(
     name = "runtime",
+    apps = [":services"],
     kernel = ":target",
     platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
     visibility = ["//visibility:public"],
+)
+
+# The services of the image, which carry MCTP over I3C. The I3C server, the
+# MCTP server and the MCTP control responder are the processes of
+# //product/caliptra_mcu/tests/mctp_i3c.
+multi_process_app(
+    name = "services",
+    processes = [
+        "//product/caliptra_mcu/tests/mctp_i3c:i3c_server",
+        "//product/caliptra_mcu/tests/mctp_i3c:mctp_server",
+        "//product/caliptra_mcu/tests/mctp_i3c:mctp_control",
+    ],
+    tags = ["kernel"],
 )
 
 target_linker_script(
@@ -55,6 +70,7 @@ rust_binary(
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",
         "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
 )
@@ -63,6 +79,10 @@ caliptra_test(
     name = "runtime_test",
     srcs = ["host_test.rs"],
     mcu_image = ":runtime",
+    deps = [
+        "//product/caliptra_mcu/tests/mctp_i3c:mctp_i3c_ids",
+        "//third_party/caliptra/caliptra-mcu-sw:mcu_testing_common",
+    ],
 )
 
 rust_binary_no_panics_test(
