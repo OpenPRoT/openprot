@@ -153,6 +153,11 @@ impl<S: FifoSink> RecoveryDeviceServer<S> {
         self.iface.set_crc_error();
     }
 
+    /// See [`RecoveryInterface::set_length_write_error`].
+    pub fn set_length_write_error(&mut self) {
+        self.iface.set_length_write_error();
+    }
+
     /// See [`RecoveryInterface::device_state`].
     pub fn device_state(&self) -> DeviceState {
         self.iface.device_state()
@@ -163,7 +168,7 @@ impl<S: FifoSink> RecoveryDeviceServer<S> {
 mod tests {
     use super::*;
     use crate::ram_staging::RamStaging;
-    use openprot_ocp_recovery_api::command::RecoveryCommand;
+    use openprot_ocp_recovery_api::command::{RecoveryCommand, MAX_REGISTER_RESPONSE};
     use openprot_ocp_recovery_api::regs::{
         Capabilities, ComponentMemorySpace, DeviceReset, DeviceStatus, FifoEntryCount, FifoReset,
         FifoSize, Heartbeat, HeartbeatPeriod, HwStatusBits, IndirectFifoCtrl, IndirectFifoStatus,
@@ -171,7 +176,6 @@ mod tests {
         RecoveryImageIndex, RecoveryImageSelection, RecoveryReason, RecoveryReasonCode,
         RecoveryRegister,
     };
-    use openprot_ocp_recovery_api::SMBUS_MAX_DATA_PAYLOAD;
     use zerocopy::FromBytes;
 
     /// The length of the fixed fields of `DEVICE_ID`, with no vendor data:
@@ -242,7 +246,7 @@ mod tests {
     fn read<T: RecoveryRegister>(
         server: &mut RecoveryDeviceServer<RamStaging<STAGING_CAPACITY>>,
     ) -> T {
-        let mut resp = [0u8; SMBUS_MAX_DATA_PAYLOAD];
+        let mut resp = [0u8; MAX_REGISTER_RESPONSE];
         let len = server
             .dispatch_read(T::COMMAND as u8, &mut resp)
             .expect("`CAPABILITIES` cover the register");
@@ -270,7 +274,7 @@ mod tests {
 
         let status: DeviceStatus = read(&mut server);
         assert_eq!(status.heartbeat().get(), Heartbeat::ZERO.next().get());
-        let mut resp = [0u8; SMBUS_MAX_DATA_PAYLOAD];
+        let mut resp = [0u8; MAX_REGISTER_RESPONSE];
         let len = server
             .dispatch_read(RecoveryCommand::HwStatus as u8, &mut resp)
             .expect("`PROT_CAP` advertises `HW_STATUS`");
