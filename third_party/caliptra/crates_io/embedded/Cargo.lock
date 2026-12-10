@@ -197,16 +197,17 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-config"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "bitflags",
+ "caliptra-mcu-hw-revision",
  "caliptra-mcu-registers-generated",
 ]
 
 [[package]]
 name = "caliptra-mcu-config-emulator"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "caliptra-mcu-config",
  "zerocopy",
@@ -215,7 +216,7 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-config-fpga"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "caliptra-mcu-config",
 ]
@@ -223,12 +224,12 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-error"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 
 [[package]]
 name = "caliptra-mcu-flash-image"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "zerocopy",
 ]
@@ -236,12 +237,12 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-hw-revision"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 
 [[package]]
 name = "caliptra-mcu-image-header"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "zerocopy",
 ]
@@ -249,7 +250,7 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-mbox-common"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "caliptra-api",
  "caliptra-image-types",
@@ -262,7 +263,7 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-ocp"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "bitfield",
  "zerocopy",
@@ -271,12 +272,12 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-otp-digest"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 
 [[package]]
 name = "caliptra-mcu-otp-fuse"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "caliptra-mcu-error",
  "caliptra-mcu-registers-generated",
@@ -285,12 +286,12 @@ dependencies = [
 [[package]]
 name = "caliptra-mcu-otp-lifecycle"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 
 [[package]]
 name = "caliptra-mcu-registers-generated"
 version = "0.1.0"
-source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=56adb3ec0edc5228d347ed67ee2deb75273ac0b8#56adb3ec0edc5228d347ed67ee2deb75273ac0b8"
+source = "git+https://github.com/chipsalliance/caliptra-mcu-sw?rev=47d6c1bda2389583ff514eb5990233b3c89b6812#47d6c1bda2389583ff514eb5990233b3c89b6812"
 dependencies = [
  "caliptra-mcu-hw-revision",
  "tock-registers",
