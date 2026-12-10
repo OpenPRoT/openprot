@@ -22,13 +22,14 @@ steps assume that an AI coding agent drafted part of the change.
    [FPGA tests](#veer-tests-on-the-fpga).
 4. [Check the API contract](#check-the-api-contract) of new or changed public
    Rust APIs.
-5. [Edit the prose](#edit-the-prose) in the change.
-6. [Commit](#commit).
-7. [Run presubmit](#run-presubmit).
-8. [Review the diff locally](#review-the-diff-locally) before anything is
+5. [Check for pass-through methods](#check-for-pass-through-methods).
+6. [Edit the prose](#edit-the-prose) in the change.
+7. [Commit](#commit).
+8. [Run presubmit](#run-presubmit).
+9. [Review the diff locally](#review-the-diff-locally) before anything is
    pushed.
-9. [Push and open the pull request](#push-and-open-the-pull-request).
-10. [Respond to review](#respond-to-review).
+10. [Push and open the pull request](#push-and-open-the-pull-request).
+11. [Respond to review](#respond-to-review).
 
 ## Scope the change
 
@@ -115,6 +116,19 @@ asking for review.
   how a caller could misuse the API.
 - Fix blocking and recommended findings in the same change. Report optional
   findings without applying them.
+
+## Check for pass-through methods
+
+Look in the change for a method or trait implementation whose body only calls
+another method with the same arguments. A method like that does no work of its
+own, and a reader has to follow one more call to find the code that does.
+
+- Remove a forwarding method that adds no check and no conversion and has the
+  same contract as the method it calls. Call the inner method directly, or
+  move its body into the method that is kept.
+- Keep a forwarding method that adds one of those. A method that checks a
+  range before the access adds a check. A safe method that wraps an `unsafe`
+  one with a known-good range has a narrower contract.
 
 ## Edit the prose
 
