@@ -1676,6 +1676,17 @@ mod tests {
     }
 
     #[test]
+    fn set_length_write_error_makes_the_next_device_status_read_serve_the_length_write_error_and_clear_it(
+    ) {
+        let mut iface = iface();
+
+        iface.set_length_write_error();
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::LengthWriteError);
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+    }
+
+    #[test]
     fn a_recovery_ctrl_activate_write_is_stored_while_device_status_reads_device_healthy() {
         let (mut iface, mut sink) = (iface(), Staging::new());
         iface.set_device_state(ReportedState::DeviceHealthy);
