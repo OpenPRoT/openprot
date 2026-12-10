@@ -5,6 +5,9 @@
 //! flash service, checks that the devices do not affect each other, and checks
 //! that the server rejects requests outside the flash or not aligned to an
 //! erase block.
+//!
+//! On the emulator, it then runs the partition layer and the boot
+//! configuration of `veer_flash_layout` on both devices. See `partitions.rs`.
 
 #![no_main]
 #![no_std]
@@ -16,6 +19,11 @@ use pw_status::{Error, Result};
 use userspace::{entry, syscall};
 use util_ipc::IpcHandle;
 use veer_flash::{ERASE_SIZE, PAGE_SIZE};
+#[cfg(feature = "partitions")]
+use veer_flash_layout::Device;
+
+#[cfg(feature = "partitions")]
+mod partitions;
 
 // The second erase block.
 const BLOCK: usize = ERASE_SIZE;
@@ -107,9 +115,34 @@ fn run_both() -> core::result::Result<(), &'static str> {
     verify(handle::FLASH_SECONDARY, SECONDARY_SEED)
 }
 
+/// Runs `partitions::run`, then checks through each device's channel that the
+/// data is at the partition's offset on the partition's device, and that the
+/// data the device tests wrote is unchanged.
+#[cfg(feature = "partitions")]
+fn run_partitions() -> core::result::Result<(), &'static str> {
+    partitions::run(connect(handle::FLASH)?, connect(handle::FLASH_SECONDARY)?)?;
+    for (partition, seed) in partitions::ROUTED {
+        let channel = match partition.device() {
+            Device::Primary => handle::FLASH,
+            Device::Secondary => handle::FLASH_SECONDARY,
+        };
+        let mut flash = connect(channel)?;
+        check::<{ partitions::ROUTED_LEN }>(&mut flash, partition.region().offset, pattern(seed))?;
+    }
+    verify(handle::FLASH, PRIMARY_SEED)?;
+    verify(handle::FLASH_SECONDARY, SECONDARY_SEED)
+}
+
+fn run_all() -> core::result::Result<(), &'static str> {
+    run_both()?;
+    #[cfg(feature = "partitions")]
+    run_partitions()?;
+    Ok(())
+}
+
 #[entry]
 fn entry() -> Result<()> {
-    let result = run_both().map_err(|reason| {
+    let result = run_all().map_err(|reason| {
         pw_log::error!("FAIL: {}", reason as &str);
         Error::Internal
     });
