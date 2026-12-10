@@ -1,0 +1,127 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// The partition server owns the primary and secondary flash controllers and
+// serves one window of them on each channel. The flash client has a channel to
+// each window. The server outranks its client, so IPC goes to a higher
+// priority level.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "flash_partition_server",
+      flash_size_bytes: 65536,
+      processes: [
+        {
+          name: "flash_partition_server",
+          ram_size_bytes: 8192,
+          memory_mappings: [
+            {
+              name: "flash_ctrl",
+              type: "device",
+              start_address: @PRIMARY_FLASH_CTRL@,
+              size_bytes: 0x200,
+            },
+            {
+              name: "flash_ctrl_secondary",
+              type: "device",
+              start_address: @SECONDARY_FLASH_CTRL@,
+              size_bytes: 0x200,
+            },
+          ],
+          objects: [
+            {
+              name: "wg",
+              type: "wait_group",
+            },
+            {
+              name: "image_a",
+              type: "channel_handler",
+            },
+            {
+              name: "image_a_read_only",
+              type: "channel_handler",
+            },
+            {
+              name: "image_b",
+              type: "channel_handler",
+            },
+            {
+              name: "staging",
+              type: "channel_handler",
+            },
+            {
+              name: "cert_store",
+              type: "channel_handler",
+            },
+            {
+              type: "thread",
+              name: "flash_partition_server",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level15",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      name: "flash_partition_client",
+      flash_size_bytes: 32768,
+      processes: [
+        {
+          name: "flash_partition_client",
+          ram_size_bytes: 8192,
+          objects: [
+            {
+              name: "image_a",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "image_a",
+            },
+            {
+              name: "image_a_read_only",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "image_a_read_only",
+            },
+            {
+              name: "image_b",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "image_b",
+            },
+            {
+              name: "staging",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "staging",
+            },
+            {
+              name: "cert_store",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "cert_store",
+            },
+            {
+              type: "thread",
+              name: "flash_partition_client",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
