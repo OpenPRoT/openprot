@@ -20,10 +20,17 @@
 //! interval it raises the NMI, and on the VCK190 the test checks that the
 //! image does not run again. The emulator does not take the NMI vector from
 //! the MCI, so the NMI does not reach the ROM there.
+//!
+//! In the last test the test program is the I3C controller. It sends the
+//! MCTP control request Get Endpoint ID to the image and checks the response
+//! of the MCTP control service.
 
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use caliptra_mcu_hw_model::{McuHwModel, McuManager};
+use caliptra_mcu_testing_common::i3c_socket::BufferedStream;
+use mctp_i3c_ids::{HOST_EID, OWN_EID};
 use test_boot_files::BootFiles;
 
 /// Logged by `target.rs` when the kernel has started and the image has set up
@@ -58,6 +65,16 @@ const STOPPED_TIME: Duration = Duration::from_secs(2);
 
 /// Start of a line that the kernel logs when it starts.
 const KERNEL_WELCOME: &str = "Welcome to";
+
+/// Start of the line that the MCTP control service logs when it listens for
+/// requests.
+const MCTP_CONTROL_READY: &str = "mctp control: responder ready";
+
+/// The MCTP message tag of the request in the MCTP test.
+const MCTP_TAG: u8 = 5;
+
+/// The instance ID of the MCTP control request in the MCTP test.
+const MCTP_INSTANCE_ID: u8 = 0x15;
 
 /// Whether the test runs on the VCK190.
 fn on_fpga() -> bool {
@@ -296,5 +313,86 @@ fn stops_after_the_watchdog_nmi() {
     assert!(
         !log.contains(KERNEL_WELCOME),
         "the kernel started again after the NMI"
+    );
+}
+
+#[test]
+fn answers_an_mctp_control_request() {
+    // A free port for the I3C socket of the model.
+    let i3c_port = TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let files = BootFiles::from_env();
+    let mut params = files.init_params();
+    params.i3c_port = Some(i3c_port);
+    let mut hw = caliptra_mcu_hw_model::new(params).expect("hardware model failed to boot");
+    hw.start_i3c_controller();
+    let target_addr = hw.i3c_address().unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], hw.i3c_port().unwrap()));
+    let stream = TcpStream::connect(addr).expect("failed to connect to the I3C socket");
+    let mut stream = BufferedStream::new(stream);
+
+    let log = run_until(&mut hw, |_, log| log.contains(MCTP_CONTROL_READY));
+    assert!(
+        log.contains(MCTP_CONTROL_READY),
+        "the MCTP control service did not start"
+    );
+
+    // One MCTP packet (DSP0236): header version 1, destination, source, then
+    // the flags: start and end of message, packet sequence 0, tag owner and
+    // the tag. The message is the control message type 0, then the request
+    // bit with the instance ID, then the command Get Endpoint ID (2).
+    let request = vec![
+        0x01,
+        OWN_EID,
+        HOST_EID,
+        0xc8 | MCTP_TAG,
+        0x00,
+        0x80 | MCTP_INSTANCE_ID,
+        0x02,
+    ];
+    assert!(
+        stream.send_private_write(target_addr, request),
+        "I3C socket closed before the write"
+    );
+
+    // The image raises an in-band interrupt when it has a packet for the
+    // controller, and the controller then reads the packet.
+    let mut interrupted = false;
+    let mut response = None;
+    run_until(&mut hw, |_, _| {
+        if !interrupted {
+            interrupted = stream.receive_ibi(target_addr);
+        } else if response.is_none() {
+            response = stream.receive_private_read(target_addr);
+        }
+        response.is_some()
+    });
+    assert_eq!(hw.mci_fw_fatal_error(), None, "firmware hit a fatal error");
+    assert!(interrupted, "the image raised no in-band interrupt");
+    let response = response.expect("the controller read no response packet");
+
+    // The packet sequence number of a first packet can have any value.
+    assert_eq!(response.len(), 11, "response packet: {response:02x?}");
+    assert_eq!(
+        (response[0] & 0x0f, response[1], response[2]),
+        (0x01, HOST_EID, OWN_EID),
+        "header version, destination and source"
+    );
+    assert_eq!(
+        response[3] & 0xcf,
+        0xc0 | MCTP_TAG,
+        "start and end of message, no tag owner, the tag of the request"
+    );
+    // The control message type, the instance ID without the request bit, the
+    // command, the completion code for success, the endpoint ID, the
+    // endpoint type (a simple endpoint whose endpoint ID is its static one)
+    // and the byte for the medium.
+    assert_eq!(
+        response[4..],
+        [0x00, MCTP_INSTANCE_ID, 0x02, 0x00, OWN_EID, 0x02, 0x00],
+        "Get Endpoint ID response"
     );
 }

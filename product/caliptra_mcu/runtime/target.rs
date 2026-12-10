@@ -36,7 +36,7 @@ use target_common::{declare_target, TargetInterface};
 use veer_handoff::Handoff;
 use veer_mci::{AggregatedErrors, ErrorEvents, Events, Mci, Milestones, Notifications};
 use veer_wdt::Wdt;
-use {codegen as _, console_backend as _, entry as _};
+use {console_backend as _, entry as _};
 
 /// The PIC interrupt of the MCI. `system.json5.tmpl` has the same number.
 const MCI_IRQ: u32 = 1;
@@ -221,6 +221,8 @@ impl TargetInterface for Target {
             pw_log::warn!("The ROM left the watchdog stopped");
         }
         pw_log::info!("OpenPRoT Caliptra MCU runtime: kernel started");
+        // Starts the services of `system.json5.tmpl`.
+        codegen::start();
         loop {
             wdt.restart();
             let deadline = Arch
