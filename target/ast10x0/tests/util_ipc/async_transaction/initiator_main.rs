@@ -22,6 +22,7 @@
 //! | transport not ready| `poll` before the response          | `Ok(None)`        |
 //! | transport too large| request past the send buffer        | `TooLarge`        |
 //! | transport cancel   | `cancel` then reuse                 | channel freed     |
+//! | late response      | `cancel`, `start`, late `respond`   | stale response    |
 
 #![no_main]
 #![no_std]
@@ -253,6 +254,60 @@ fn test_try_recv_before_response() -> Result<()> {
     Ok(())
 }
 
+/// The kernel channel holds 1 transaction slot and the frames carry no id,
+/// so a response that the handler sends after a cancel lands in the next
+/// transaction the initiator starts. The handler parks on `SEND_GATED`, the
+/// initiator cancels and starts `SEND_BUF2`, and the handler then answers
+/// the cancelled request with 0x41. `try_recv` returns 0x41 in `RECV_BUF2`,
+/// where the response to `SEND_BUF2` would be 0x11.
+///
+/// `channel_respond` also clears READABLE on the handler, so the handler
+/// does not read `SEND_BUF2`, and the channel is idle when the case returns.
+///
+/// The case pins the kernel behaviour at the pigweed commit in MODULE.bazel.
+/// A kernel change that refuses the late response makes the case fail.
+fn test_late_response_lands_in_the_next_transaction() -> Result<()> {
+    let ipc = IpcHandle::new(handle::IPC);
+
+    // USER is clear on entry, as in `test_try_recv_before_response`.
+    if syscall::object_wait(ipc.as_raw(), Signals::USER, SystemClock::now()).is_ok() {
+        pw_log::error!("late response: stale parked signal");
+        return Err(Error::Internal);
+    }
+
+    let mut txn = AsyncTransaction::new(ipc);
+    // Safety: no other AsyncTransaction is live right now.
+    txn.start(unsafe { send_gated() }, 1, unsafe { recv_buf() })
+        .map_err(|e| e.error)?;
+    // The handler raises USER once it has read the gated request.
+    syscall::object_wait(txn.as_raw(), Signals::USER, Instant::MAX)?;
+    txn.cancel()?;
+
+    // Safety: the cancel above returned the first pair, and the second pair
+    // is not borrowed.
+    txn.start(unsafe { send_buf2() }, 1, unsafe { recv_buf2() })
+        .map_err(|e| e.error)?;
+
+    // Release the handler, which answers the gated request.
+    ipc.set_peer_user_signal(true)?;
+    syscall::object_wait(txn.as_raw(), Signals::READABLE, Instant::MAX)?;
+    let Some(completion) = txn.try_recv().map_err(|e| e.error)? else {
+        pw_log::error!("late response: not ready after READABLE");
+        return Err(Error::Internal);
+    };
+    ipc.set_peer_user_signal(false)?;
+
+    if completion.len != 1 || completion.recv[0] != 0x41 {
+        // pw_log prints the byte in decimal, and 0x41 is 65.
+        pw_log::error!(
+            "late response: got {} where the response to the cancelled request is 65",
+            completion.recv[0] as u32
+        );
+        return Err(Error::Internal);
+    }
+    Ok(())
+}
+
 /// A `send_len` longer than the buffer is refused before the syscall, and
 /// the buffers come back so the caller can retry with a correct length.
 fn test_send_len_out_of_range() -> Result<()> {
@@ -428,7 +483,8 @@ fn run_all() -> Result<()> {
             .and_then(|_| test_transport_roundtrip())
             .and_then(|_| test_transport_not_ready_then_ready())
             .and_then(|_| test_transport_request_too_large())
-            .and_then(|_| test_transport_cancel());
+            .and_then(|_| test_transport_cancel())
+            .and_then(|_| test_late_response_lands_in_the_next_transaction());
 
         if ret.is_err() {
             pw_log::error!("failed in round {}", round as u32);
