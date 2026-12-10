@@ -201,6 +201,7 @@ rust_library(
         ":mcu_testing_common",
         ":romtime",
         "//third_party/caliptra:crate_caliptra-mcu-otp-lifecycle",
+        "//third_party/caliptra:crate_caliptra-mcu-registers-generated",
         "//third_party/caliptra:crate_log",
         "//third_party/caliptra:crate_smlang",
         "//third_party/caliptra:crate_tock-registers",

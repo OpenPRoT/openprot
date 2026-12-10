@@ -36,13 +36,6 @@ const VENDOR_PK_HASH: [u32; 12] = [
     0xd3b2_d909,
 ];
 
-/// The error code of a write that has a 0 for a bit that is 1. The emulator
-/// reports the code in another register than the one the driver reads.
-#[cfg(feature = "fpga")]
-const WRITE_BLANK: ErrorCode = ErrorCode::MacroWriteBlank;
-#[cfg(not(feature = "fpga"))]
-const WRITE_BLANK: ErrorCode = ErrorCode::None;
-
 /// Sets `DIRECT_ACCESS_REGWEN`, which is 0 after reset in the emulator's
 /// model. The driver takes the DAI as locked while the register reads 0.
 ///
@@ -107,7 +100,7 @@ fn run(otp: &mut Otp) -> Result<(), &'static str> {
     }
 
     match otp.write(TEST_WORD, &[value & !1]) {
-        Err(Error::Dai(code)) if code == WRITE_BLANK => {}
+        Err(Error::Dai(ErrorCode::MacroWriteBlank)) => {}
         Err(Error::Dai(_)) => return Err("a write of 0 to a set bit had another error code"),
         _ => return Err("a write of 0 to a set bit did not fail"),
     }

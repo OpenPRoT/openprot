@@ -37,18 +37,18 @@ caliptra-dpe = { git = "https://github.com/chipsalliance/caliptra-dpe", rev = "f
 caliptra-dpe-response-buffer = { git = "https://github.com/chipsalliance/caliptra-dpe", rev = "f2b7121b69aa2bd05e69cee57f7a6993a07e5fef", default-features = false }
 
 # MCU embedded crates
-caliptra-mcu-error = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-registers-generated = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-config-emulator = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-config-fpga = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-image-header = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-flash-image = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-mbox-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-otp-digest = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-otp-fuse = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-otp-lifecycle = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
-caliptra-mcu-ocp = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", default-features = false }
+caliptra-mcu-error = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-registers-generated = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-config = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-config-emulator = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-config-fpga = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-image-header = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-flash-image = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-mbox-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-otp-digest = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-otp-fuse = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-otp-lifecycle = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
+caliptra-mcu-ocp = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", default-features = false }
 
 # Caliptra-only utility crates
 arrayvec = { version = "0.7.6", default-features = false }
