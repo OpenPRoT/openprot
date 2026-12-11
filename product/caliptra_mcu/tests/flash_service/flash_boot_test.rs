@@ -210,3 +210,33 @@ fn the_rom_rejects_a_table_with_a_bad_checksum() {
     // The ROM stops before it picks a partition.
     assert!(report.booted_from.is_empty());
 }
+
+#[test]
+fn a_boot_from_the_flash_a_boot_left_behind_boots_again() {
+    let first = boot(
+        table(
+            PartitionId::A,
+            PartitionStatus::Valid,
+            PartitionStatus::Invalid,
+            RollbackEnable::Disabled,
+        ),
+        &[Partition::ImageA],
+        |_| {},
+    );
+    assert_eq!(first.outcome, Outcome::Passed);
+    assert!(!first.primary_flash.is_empty());
+
+    let boot_files = BootFiles::from_env();
+    let second = FlashBoot {
+        emulator: &runfile("MCU_EMULATOR"),
+        rom: &runfile("MCU_FLASH_BOOT_ROM"),
+        boot: &boot_files,
+        primary_flash: &first.primary_flash,
+        secondary_flash: &first.secondary_flash,
+        time_limit: Duration::from_secs(120),
+    }
+    .run()
+    .unwrap();
+    assert_eq!(second.outcome, Outcome::Passed, "{:?}", second.log.last());
+    assert_eq!(second.booted_from.first(), Some(&'A'));
+}

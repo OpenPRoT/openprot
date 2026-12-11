@@ -64,6 +64,15 @@ pub struct Report {
     /// order, and the ROM's and the firmware's lines all come on standard
     /// error.
     pub log: Vec<String>,
+    /// The contents of the primary flash device when the program stopped,
+    /// from address 0, without its trailing 0xFF bytes. Pass it as
+    /// [`FlashBoot::primary_flash`] to boot again from what the firmware
+    /// wrote. Empty if the program stopped before it created the device's
+    /// file, for example after a bad argument.
+    pub primary_flash: Vec<u8>,
+    /// The contents of the secondary flash device when the program stopped,
+    /// as [`Report::primary_flash`].
+    pub secondary_flash: Vec<u8>,
 }
 
 /// A boot of the emulator from flash.
@@ -93,8 +102,9 @@ impl FlashBoot<'_> {
     /// starts, plus the time to stop the program. The program is stopped
     /// whatever the outcome.
     ///
-    /// Fails if a file cannot be written or the program cannot be started.
-    /// Everything after that, including a timeout, is an [`Outcome`].
+    /// Fails if a file cannot be written, the program cannot be started, or a
+    /// flash device file that exists cannot be read after it stops.
+    /// Everything else, including a timeout, is an [`Outcome`].
     pub fn run(&self) -> Result<Report, String> {
         let dir = work_dir()?;
         let write = |name: &str, data: &[u8]| -> Result<PathBuf, String> {
@@ -161,6 +171,8 @@ impl FlashBoot<'_> {
             outcome: Outcome::TimedOut,
             booted_from: Vec::new(),
             log: Vec::new(),
+            primary_flash: Vec::new(),
+            secondary_flash: Vec::new(),
         };
         let deadline = Instant::now() + self.time_limit;
         loop {
@@ -198,8 +210,27 @@ impl FlashBoot<'_> {
         }
         let _ = child.kill();
         let _ = child.wait();
+        // The program keeps each flash device in a file of its working
+        // directory and writes each page to it as the firmware programs it.
+        report.primary_flash = read_flash(&dir, "primary_flash")?;
+        report.secondary_flash = read_flash(&dir, "secondary_flash")?;
         Ok(report)
     }
+}
+
+/// The contents of the flash device file `name` in `dir`, without its
+/// trailing 0xFF bytes, the erased value that the program fills a device with.
+/// Empty if there is no such file.
+fn read_flash(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let path = dir.join(name);
+    let mut data = match std::fs::read(&path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    let end = data.iter().rposition(|&b| b != 0xff).map_or(0, |i| i + 1);
+    data.truncate(end);
+    Ok(data)
 }
 
 /// The memory map of the emulator platform, as caliptra-mcu-sw's tests pass
@@ -347,5 +378,21 @@ mod tests {
         ] {
             assert_eq!(classify(line), Event::Other, "{line}");
         }
+    }
+
+    #[test]
+    fn a_flash_device_file_is_read_without_its_trailing_erased_bytes() {
+        let dir = work_dir().unwrap();
+        let mut stored = vec![0x12, 0xff, 0x34];
+        stored.resize(4096, 0xff);
+        std::fs::write(dir.join("primary_flash"), &stored).unwrap();
+        std::fs::write(dir.join("secondary_flash"), [0xff; 4096]).unwrap();
+
+        assert_eq!(
+            read_flash(&dir, "primary_flash").unwrap(),
+            [0x12, 0xff, 0x34]
+        );
+        assert!(read_flash(&dir, "secondary_flash").unwrap().is_empty());
+        assert!(read_flash(&dir, "missing").unwrap().is_empty());
     }
 }
