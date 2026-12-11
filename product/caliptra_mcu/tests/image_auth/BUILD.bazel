@@ -26,6 +26,7 @@ rust_app(
         "//product/caliptra_mcu:config",
         "//product/caliptra_mcu/peripherals:image_auth",
         "//product/caliptra_mcu/peripherals:mailbox",
+        "//product/caliptra_mcu/peripherals:pcr_quote",
         "//product/caliptra_mcu/peripherals:sha",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
