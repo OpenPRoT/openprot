@@ -1,7 +1,11 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! `util_transport::AsyncTransport` over a kernel channel.
+//! `util_transport::Transport` and `util_transport::AsyncTransport` over a
+//! kernel channel.
+//!
+//! [`ChannelTransport`] blocks in the kernel until the server answers, so it
+//! needs no buffers of its own.
 //!
 //! `AsyncTransaction` lends the kernel `'static` buffers for the duration of
 //! a transaction, which a caller holding an ordinary `&[u8]` request cannot
@@ -9,14 +13,41 @@
 //! each response out, and hands callers the plain-slice seam every service
 //! shares.
 //!
-//! Buffer sizes are the wiring's choice: a request longer than the send
-//! buffer, or a response longer than the caller's, is `TooLarge` rather than
-//! a truncated frame.
+//! For [`AsyncChannelTransport`], buffer sizes are the wiring's choice: a
+//! request longer than the send buffer, or a response longer than the
+//! caller's, is `TooLarge` rather than a truncated frame.
 
-use util_transport::{AsyncTransport, TransportError};
+use util_transport::{AsyncTransport, Transport, TransportError};
 
 use super::async_transaction::{AsyncTransaction, Buffers};
-use super::IpcInitiator;
+use super::{Instant, IpcInitiator};
+
+/// A blocking round-trip on one channel: [`Transport::transact`] waits, with
+/// no deadline, until the server answers.
+///
+/// Any failure of the kernel call is [`TransportError::Failed`]. The kernel
+/// does not tell the caller when the server's response does not fit `resp`:
+/// the server's respond fails, and the call keeps waiting until the server
+/// answers with a response that fits. Size `resp` for the largest response
+/// of the protocol.
+pub struct ChannelTransport<H: IpcInitiator> {
+    handle: H,
+}
+
+impl<H: IpcInitiator> ChannelTransport<H> {
+    /// Wraps the initiator end of a channel.
+    pub const fn new(handle: H) -> Self {
+        Self { handle }
+    }
+}
+
+impl<H: IpcInitiator> Transport for ChannelTransport<H> {
+    fn transact(&mut self, req: &[u8], resp: &mut [u8]) -> Result<usize, TransportError> {
+        self.handle
+            .transact(req, resp, Instant::MAX)
+            .map_err(|_| TransportError::Failed)
+    }
+}
 
 /// One channel's worth of async round-trip, with the buffers it lends the
 /// kernel.
