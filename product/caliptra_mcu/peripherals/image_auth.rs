@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Image metadata of the Caliptra core.
+//! Authorization of SoC images by the Caliptra core.
 //!
 //! Caliptra keeps the image metadata of its SoC manifest. It has the SoC
 //! manifest of the boot when the MCU runtime starts, and
@@ -10,28 +10,38 @@
 //! address and staging address on Caliptra's AXI bus, and the bit of
 //! Caliptra's `SS_GENERIC_FW_EXEC_CTRL` register that lets the image run.
 //!
-//! This driver sends the `GET_IMAGE_INFO` mailbox command, which returns the
-//! metadata entry of an image. The command is defined in the caliptra-sw
-//! `caliptra-api` crate (`api/src/mailbox.rs`).
+//! This driver sends these mailbox commands, which are defined in the
+//! caliptra-sw `caliptra-api` crate (`api/src/mailbox.rs`):
 //!
-//! The driver implements [`GetImageInfo`] with the command. It uses the
-//! metadata of the SoC manifest only, and not the metadata of an owner
-//! manifest (`SET_OWNER_AUTH_MANIFEST`).
+//! - `GET_IMAGE_INFO` returns the metadata entry of an image.
+//! - `AUTHORIZE_AND_STASH` compares an image with its metadata entry.
+//!   Caliptra takes the digest of the image from the request, or computes it
+//!   from the memory at the load address or the staging address. The driver
+//!   sets the `SKIP_STASH` flag of the command, so Caliptra adds no
+//!   measurement of the image to its DPE.
+//!
+//! The driver implements the traits of [`openprot_hal_blocking::image_auth`]
+//! with these commands. It uses the metadata of the SoC manifest only, and
+//! not the metadata of an owner manifest (`SET_OWNER_AUTH_MANIFEST`).
 //!
 //! # Time
 //!
-//! The driver waits for the response of the command, up to the poll limit
-//! of the mailbox driver, and then returns `MailboxError::Timeout`.
+//! The driver waits for the response of each command, up to the poll limit
+//! of the mailbox driver, and then returns `MailboxError::Timeout`. With
+//! [`Evidence::AtLoadAddress`] and [`Evidence::AtStagingAddress`] Caliptra
+//! hashes the image before it responds, so the time of the command grows
+//! with the size of the image.
 
 #![no_std]
 
 use caliptra_api::mailbox::{
-    ActivateFirmwareReq, CommandId, GetImageInfoReq, GetImageInfoResp, MailboxReqHeader,
+    ActivateFirmwareReq, AuthAndStashFlags, AuthorizeAndStashReq, AuthorizeAndStashResp, CommandId,
+    GetImageInfoReq, GetImageInfoResp, ImageHashSource, MailboxReqHeader,
 };
 use caliptra_error::CaliptraError;
 use openprot_hal_blocking::digest::{Digest, Sha2_384};
 use openprot_hal_blocking::image_auth::{
-    Error, ErrorKind, ErrorType, GetImageInfo, ImageId, ImageInfo,
+    AuthorizeImage, Error, ErrorKind, ErrorType, Evidence, GetImageInfo, ImageId, ImageInfo,
 };
 use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
@@ -41,8 +51,15 @@ pub const MCU_IMAGE: ImageId = ImageId(ActivateFirmwareReq::MCU_IMAGE_ID);
 /// Size in words of a SHA-384 digest.
 const DIGEST_WORDS: usize = 12;
 
+/// Size in words of the `context` field of an `AUTHORIZE_AND_STASH`
+/// request, which Caliptra does not use.
+const CONTEXT_WORDS: usize = 12;
+
 /// Size in words of the response of `GET_IMAGE_INFO`.
 const IMAGE_INFO_WORDS: usize = size_of::<GetImageInfoResp>() / 4;
+
+/// Size in words of the response of `AUTHORIZE_AND_STASH`.
+const AUTHORIZE_WORDS: usize = size_of::<AuthorizeAndStashResp>() / 4;
 
 // The response of `GET_IMAGE_INFO` is its header (2 words), the component
 // identifier, the flags, the two addresses (2 words each) and the digest.
@@ -50,6 +67,29 @@ const _: () = assert!(size_of::<GetImageInfoResp>() == (8 + DIGEST_WORDS) * 4);
 
 // The body of a `GET_IMAGE_INFO` request is the identifier and the flags.
 const _: () = assert!(size_of::<GetImageInfoReq>() == size_of::<MailboxReqHeader>() + 8);
+
+// The body of an `AUTHORIZE_AND_STASH` request is the identifier, the
+// digest, the context, the SVN, the flags, the source and the image size.
+const _: () = assert!(
+    size_of::<AuthorizeAndStashReq>()
+        == size_of::<MailboxReqHeader>() + (5 + DIGEST_WORDS + CONTEXT_WORDS) * 4
+);
+
+// The response of `AUTHORIZE_AND_STASH` is its header (2 words) and the
+// result.
+const _: () = assert!(AUTHORIZE_WORDS == 3);
+
+/// Results of `AUTHORIZE_AND_STASH`, from caliptra-sw
+/// `runtime/src/authorize_and_stash.rs`.
+mod result {
+    /// The digest matches the metadata entry, or the entry has the
+    /// `ignore_auth_check` flag.
+    pub const IMAGE_AUTHORIZED: u32 = 0xDEAD_C0DE;
+    /// The metadata has no entry for the image.
+    pub const IMAGE_NOT_AUTHORIZED: u32 = 0x2152_3F21;
+    /// The digest differs from the metadata entry.
+    pub const IMAGE_HASH_MISMATCH: u32 = 0x8BFB_95CB;
+}
 
 /// Caliptra's error for a request that it rejects before it executes it.
 const INVALID_PARAMS: u32 = CaliptraError::RUNTIME_MAILBOX_INVALID_PARAMS.0.get();
@@ -64,7 +104,10 @@ pub enum CaliptraImageAuthError {
     Mailbox(MailboxError),
     /// Caliptra's image metadata has no entry for the image.
     UnknownImage,
-    /// The response has the wrong size.
+    /// The digest of the image differs from its metadata entry.
+    DigestMismatch,
+    /// The response has the wrong size, or its result is not one of the
+    /// results of the command.
     InvalidResponse,
 }
 
@@ -78,6 +121,7 @@ impl Error for CaliptraImageAuthError {
     fn kind(&self) -> ErrorKind {
         match *self {
             Self::UnknownImage => ErrorKind::UnknownImage,
+            Self::DigestMismatch => ErrorKind::DigestMismatch,
             Self::InvalidResponse => ErrorKind::InvalidResponse,
             Self::Mailbox(MailboxError::Busy) => ErrorKind::Busy,
             Self::Mailbox(MailboxError::Timeout) => ErrorKind::Timeout,
@@ -97,7 +141,8 @@ impl Error for CaliptraImageAuthError {
     }
 }
 
-/// Client of the Caliptra core for its image metadata, through the mailbox.
+/// Client of the Caliptra core for the authorization of SoC images, through
+/// the mailbox.
 pub struct CaliptraImageAuth<'m> {
     mailbox: &'m Mailbox,
 }
@@ -143,5 +188,58 @@ impl GetImageInfo<Sha2_384> for CaliptraImageAuth<'_> {
             staging_address: (staging_hi as u64) << 32 | staging_lo as u64,
             digest: Digest::new(digest),
         })
+    }
+}
+
+impl AuthorizeImage<Sha2_384> for CaliptraImageAuth<'_> {
+    /// Sends `AUTHORIZE_AND_STASH` with the `SKIP_STASH` flag.
+    ///
+    /// For an image whose metadata entry has the `ignore_auth_check` flag,
+    /// Caliptra accepts any evidence.
+    fn authorize(
+        &mut self,
+        image: ImageId,
+        evidence: Evidence<'_, Digest<DIGEST_WORDS>>,
+    ) -> Result<(), Self::Error> {
+        let (digest, source, size) = match evidence {
+            Evidence::Digest(digest) => (
+                RequestPart::Words(&digest.value),
+                ImageHashSource::InRequest,
+                0,
+            ),
+            Evidence::AtLoadAddress { size } => (
+                RequestPart::Zeros(DIGEST_WORDS),
+                ImageHashSource::LoadAddress,
+                size,
+            ),
+            Evidence::AtStagingAddress { size } => (
+                RequestPart::Zeros(DIGEST_WORDS),
+                ImageHashSource::StagingAddress,
+                size,
+            ),
+        };
+        let flags = AuthAndStashFlags::SKIP_STASH.bits();
+        let mut response = [0u32; AUTHORIZE_WORDS];
+        let len = self.mailbox.execute(
+            CommandId::AUTHORIZE_AND_STASH.0,
+            &[
+                RequestPart::Words(&[image.0]),
+                digest,
+                RequestPart::Zeros(CONTEXT_WORDS),
+                // The SVN, the flags, the source and the image size.
+                RequestPart::Words(&[0, flags, source as u32, size]),
+            ],
+            &mut [ResponsePart::Words(&mut response)],
+        )?;
+        if len != size_of::<AuthorizeAndStashResp>() {
+            return Err(CaliptraImageAuthError::InvalidResponse);
+        }
+        let [_checksum, _fips_status, result] = response;
+        match result {
+            result::IMAGE_AUTHORIZED => Ok(()),
+            result::IMAGE_NOT_AUTHORIZED => Err(CaliptraImageAuthError::UnknownImage),
+            result::IMAGE_HASH_MISMATCH => Err(CaliptraImageAuthError::DigestMismatch),
+            _ => Err(CaliptraImageAuthError::InvalidResponse),
+        }
     }
 }
