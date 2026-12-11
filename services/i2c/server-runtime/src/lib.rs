@@ -288,6 +288,11 @@ where
         };
         if let Err(_) = syscall::channel_respond(channel, &response_buf[..resp_len]) {
             pw_log::error!("channel_respond failed");
+            // The kernel keeps the transaction open until a respond succeeds,
+            // so the request would be read and run again. An empty reply fits
+            // any receive buffer and ends it.
+            let empty: &[u8] = &[];
+            let _ = syscall::channel_respond(channel, empty);
         }
     }
 }
