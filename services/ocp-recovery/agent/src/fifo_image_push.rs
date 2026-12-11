@@ -484,6 +484,12 @@ impl<'a> FifoImagePush<'a> {
         self.pushed_entry_count
     }
 
+    /// Whether an earlier step returned an error that ends the push, so every
+    /// later step returns [`FifoPushError::PushFailed`] without an access.
+    pub(crate) fn has_failed(&self) -> bool {
+        matches!(self.phase, Phase::Failed)
+    }
+
     /// Makes the next register access of the push.
     ///
     /// `scratch` holds a chunk between the image read and the FIFO write. With

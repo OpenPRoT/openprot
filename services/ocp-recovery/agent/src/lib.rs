@@ -13,12 +13,15 @@
 //! sequence around the push (the capability check, the status waits, the
 //! `RECOVERY_CTRL` writes and the activation) and reports the end state.
 //! With an [`ImageSource`], the sequence pushes the image of each image index
-//! the Device requests, up to a [`MaxImages`] limit.
+//! the Device requests, up to a [`MaxImages`] limit. [`SequenceRunner`]
+//! starts, steps and stops 1 sequence at a time and keeps the status of the
+//! sequence, and the caller decides when each call runs.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod board_parameters;
 mod error;
 mod fifo_image_push;
 mod image_source;
@@ -27,7 +30,9 @@ mod register_access;
 mod register_reads;
 #[cfg(test)]
 mod script;
+mod sequence_runner;
 
+pub use board_parameters::BoardParameters;
 pub use error::AgentError;
 pub use fifo_image_push::{
     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
@@ -40,3 +45,4 @@ pub use recovery_sequence::{
 };
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
+pub use sequence_runner::{RunnerStep, SequenceRunner, SequenceStatus};

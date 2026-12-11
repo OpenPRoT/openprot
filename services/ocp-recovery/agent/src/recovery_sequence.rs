@@ -448,6 +448,30 @@ impl<'a> RecoverySequence<'a> {
         self.max_response_time
     }
 
+    /// Whether the sequence has ended, with a [`SequenceOutcome`] or with an
+    /// error from the end list in the [`RecoverySequence`] doc. After the end,
+    /// [`RecoverySequence::step`] makes no access.
+    ///
+    /// `has_ended` returns `true` right after the step that ends the
+    /// sequence, also after a [`SequenceError::Push`] whose error ends the
+    /// push, so a caller reads `has_ended` after a failed step and need not
+    /// wait for [`SequenceError::SequenceEnded`] from the next step.
+    pub fn has_ended(&self) -> bool {
+        match &self.phase {
+            Phase::Done(_) | Phase::EndedWithError => true,
+            Phase::PushImage(push) => push.has_failed(),
+            Phase::ReadProtCap
+            | Phase::ReadDeviceStatus
+            | Phase::ReadProtCapForPush
+            | Phase::WriteRecoveryCtrl(_)
+            | Phase::ConfirmRecoveryCtrl(_)
+            | Phase::WaitForRecoveryStatus
+            | Phase::WaitForRecoveryPending
+            | Phase::ActivateReadRecoveryStatus
+            | Phase::ActivateReadDeviceStatus => false,
+        }
+    }
+
     // ========================================================================
     // Step
     // ========================================================================
@@ -1228,8 +1252,13 @@ mod tests {
     }
 
     /// Runs each step of `steps` on `sequence`, checks the result of each
-    /// step, fails the test on an access `steps` does not list, and returns
-    /// the sequence.
+    /// step and [`RecoverySequence::has_ended`] after the step, fails the
+    /// test on an access `steps` does not list, and returns the sequence.
+    ///
+    /// After a step that returns an error, `run_sequence` expects `has_ended`
+    /// to return `true` if the next listed step returns `SequenceEnded`, and
+    /// `false` otherwise. The check skips an error in the last listed step,
+    /// because no later step says whether the error ended the sequence.
     fn run_sequence<'a>(
         mut sequence: RecoverySequence<'a>,
         steps: impl IntoIterator<Item = ScriptedStep>,
@@ -1237,12 +1266,20 @@ mod tests {
         let (accesses, results): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
         let mut device = ScriptedDevice::new(accesses.into_iter().flatten());
         let mut scratch = [0u8; SCRATCH_BYTES];
-        for (step, expected) in results.into_iter().enumerate() {
+        for (step, expected) in results.iter().enumerate() {
             assert_eq!(
                 sequence.step(&mut device, &mut scratch),
-                expected,
+                *expected,
                 "step {step}"
             );
+            let ended = match expected {
+                Ok(SequenceProgress::Done(_)) | Err(SequenceError::SequenceEnded) => Some(true),
+                Ok(_) => Some(false),
+                Err(_) => results.get(step + 1).map(|next| *next == ended()),
+            };
+            if let Some(ended) = ended {
+                assert_eq!(sequence.has_ended(), ended, "has_ended after step {step}");
+            }
         }
         device.assert_done();
         sequence
