@@ -139,6 +139,21 @@ impl<'w, F: Flash<Error = ErrorCode>, const D: usize> PartitionServer<'w, F, D> 
         Ok(Self { devices, windows })
     }
 
+    /// Returns the devices, in the order given to [`new`](Self::new).
+    ///
+    /// This is for the process that owns the server and runs requests of its
+    /// own on the devices, such as requests on the partition table. A request
+    /// made through the devices is not checked against any window. A client
+    /// must never receive a device: its channel's window is all the access it
+    /// gets.
+    ///
+    /// Use the devices in place. [`new`](Self::new) checked each window
+    /// against its device, so replacing a device, or swapping two, would
+    /// send the windows' requests to a device they were not checked against.
+    pub fn devices_mut(&mut self) -> &mut [F; D] {
+        &mut self.devices
+    }
+
     /// Handles the request frame in `buf[..len]` that came on channel
     /// `channel`, writes the reply frame to the front of `buf`, and returns
     /// its length. `buf` must hold the larger of the request and the reply, as
