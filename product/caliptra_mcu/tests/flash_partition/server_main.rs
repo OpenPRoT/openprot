@@ -18,9 +18,7 @@ use util_service::Channel;
 use veer_boot_config_ipc::Permission;
 use veer_flash::EmulatorFlashCtrl as FlashCtrl;
 use veer_flash::{NoWait, SoftFlash};
-use veer_flash_layout::{
-    Device, Partition, PartitionId, PartitionStatus, PartitionTable, RollbackEnable,
-};
+use veer_flash_layout::{Device, Partition};
 use veer_flash_partition::{Access, Window};
 use veer_partition_service::{PartitionService, PRIMARY, SECONDARY};
 
@@ -89,6 +87,9 @@ fn serve() -> Result<()> {
                 Error::Internal
             },
         )?;
+    // In the flash-boot image the host writes the table, and the ROM has
+    // already read it.
+    #[cfg(not(feature = "flash-boot"))]
     provision_table(&mut service)?;
     let mut channels = CHANNELS.map(Channel::new);
     let mut buf = [0; BUF_SIZE];
@@ -102,9 +103,12 @@ fn serve() -> Result<()> {
 /// the device creates or repairs one. The emulator runner cannot preload the
 /// table for this test, so the test's server writes it before it serves a
 /// request.
+#[cfg(not(feature = "flash-boot"))]
 fn provision_table<F: hal_flash::Flash<Error = util_error::ErrorCode>>(
     service: &mut PartitionService<'_, F>,
 ) -> Result<()> {
+    use veer_flash_layout::{PartitionId, PartitionStatus, PartitionTable, RollbackEnable};
+
     let mut table = PartitionTable::new(
         PartitionId::A,
         0,

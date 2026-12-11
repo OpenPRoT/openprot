@@ -10,6 +10,13 @@ load("//product:app_no_panics_test.bzl", "app_no_panics_test")
 load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
+# The flash-boot image in ./flash_boot builds the same server with a feature.
+exports_files([
+    "server_main.rs",
+    "system.json5.tmpl",
+    "target.rs",
+])
+
 # The partition layout is defined only for the emulator, so the apps and the
 # image build only for it.
 EMULATOR_ONLY = TARGET_COMPATIBLE_WITH + select({

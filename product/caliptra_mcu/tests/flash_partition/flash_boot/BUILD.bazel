@@ -1,0 +1,152 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//product:app_no_panics_test.bzl", "app_no_panics_test")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_test")
+
+# The partition table exists only in the emulator's layout.
+EMULATOR_ONLY = TARGET_COMPATIBLE_WITH + select({
+    "//product/caliptra_mcu:ast1080": ["@platforms//:incompatible"],
+    "//product/caliptra_mcu:fpga": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+PARENT = "//product/caliptra_mcu/tests/flash_partition"
+
+# The partition service image of tests/flash_partition, built to boot from
+# flash: the server does not write a first table, and the client only changes
+# the table, so the flash images in A and B stay as the host wrote them.
+veer_system_image(
+    name = "flash_partition",
+    apps = [
+        ":flash_partition_server",
+        ":flash_partition_client",
+    ],
+    kernel = ":target",
+    platform = "//product/caliptra_mcu:veer",
+    system_config = ":system_config",
+    tags = ["kernel"],
+)
+
+rust_app(
+    name = "flash_partition_server",
+    srcs = [PARENT + ":server_main.rs"],
+    codegen_crate_name = "app_flash_partition_server",
+    crate_features = ["flash-boot"],
+    crate_root = PARENT + ":server_main.rs",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu/boot_config_ipc",
+        "//product/caliptra_mcu/flash_layout",
+        "//product/caliptra_mcu/flash_partition",
+        "//product/caliptra_mcu/partition_service",
+        "//product/caliptra_mcu/partition_service:runtime",
+        "//product/caliptra_mcu/peripherals:flash",
+        "//util/error",
+        "//util/service",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+rust_app(
+    name = "flash_partition_client",
+    srcs = ["client_main.rs"],
+    codegen_crate_name = "app_flash_partition_client",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        "//product/caliptra_mcu/boot_config_ipc",
+        "//product/caliptra_mcu/flash_layout",
+        "//util/ipc",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+target_linker_script(
+    name = "linker_script",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    template = "//product/caliptra_mcu:linker_script_template",
+)
+
+veer_system_config(
+    name = "system_config",
+    src = PARENT + ":system.json5.tmpl",
+)
+
+target_codegen(
+    name = "codegen",
+    arch = "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+    system_config = ":system_config",
+)
+
+rust_binary(
+    name = "target",
+    srcs = [PARENT + ":target.rs"],
+    crate_root = PARENT + ":target.rs",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        ":codegen",
+        ":linker_script",
+        "//product/caliptra_mcu:entry",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/subsys/console:console_backend",
+        "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+    ],
+)
+
+# Boots the image twice with the caliptra-mcu-sw flash-boot MCU ROM: once from
+# a table that the host wrote, then from the flash that the first boot left
+# behind, after the firmware switched the table to B.
+caliptra_test(
+    name = "flash_boot_test",
+    srcs = ["flash_boot_test.rs"],
+    data = [
+        "//product/caliptra_mcu/tooling:mcu_rom_flash_boot_emulator",
+        "//third_party/caliptra/caliptra-mcu-sw:emulator",
+    ],
+    env = {
+        "MCU_EMULATOR": "$(rlocationpath //third_party/caliptra/caliptra-mcu-sw:emulator)",
+        "MCU_FLASH_BOOT_ROM": "$(rlocationpath //product/caliptra_mcu/tooling:mcu_rom_flash_boot_emulator)",
+    },
+    interfaces = ["emulator"],
+    mcu_image = ":flash_partition",
+    deps = [
+        "//product/caliptra_mcu/flash_layout:flash_layout_host",
+        "//product/caliptra_mcu/tooling:flash_boot_images",
+        "//product/caliptra_mcu/tooling:flash_boot_runner",
+        "@rules_rust//rust/runfiles",
+        "@rust_caliptra_crates_host//:zerocopy",
+    ],
+)
+
+rust_binary_no_panics_test(
+    name = "no_panics_test",
+    binary = ":flash_partition",
+    tags = ["kernel"],
+)
+
+app_no_panics_test(
+    name = "app_no_panics_test",
+    image = ":flash_partition",
+    tags = ["kernel"],
+)
