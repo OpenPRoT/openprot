@@ -246,6 +246,24 @@ rust_library(
     ],
 )
 
+# The caliptra-mcu-sw emulator program, from its emulator/app/src/main.rs.
+# Tests that need both flash devices preloaded, or the firmware's exit code,
+# run it as a separate program, as caliptra-mcu-sw's own tests do.
+rust_binary(
+    name = "emulator",
+    srcs = ["@caliptra_mcu_sw//:emulator_srcs"],
+    crate_root = "@caliptra_mcu_sw//:emulator/app/src/main.rs",
+    edition = "2021",
+    rustc_flags = CALIPTRA_HW_REV_RUSTC_FLAGS,
+    deps = [
+        ":emulator_lib",
+        ":mcu_testing_common",
+        "//third_party/caliptra/caliptra-sw:caliptra_emu_cpu",
+        "@rust_caliptra_crates_host//:clap",
+        "@rust_caliptra_crates_host//:ctrlc",
+    ],
+)
+
 # Upstream hw/model (crate caliptra-mcu-hw-model) for host-side test binaries.
 # On aarch64, enables `fpga_realtime` so `DefaultHwModel` is `ModelFpgaRealtime`;
 # on x86_64 host, `DefaultHwModel` is `ModelEmulated`. The `builder` feature is
@@ -467,6 +485,28 @@ _MCU_ROM_RUSTC_FLAGS = [
     "link-arg=-Wl,--icf=all",
 ] + CALIPTRA_HW_REV_RUSTC_FLAGS
 
+# Dependencies of both emulator MCU ROMs, `mcu_rom` and `mcu_rom_flash_boot`.
+_MCU_ROM_EMULATOR_DEPS = [
+    ":mcu_rom_common",
+    ":romtime",
+    "//third_party/caliptra:crate_bitfield",
+    "//third_party/caliptra:crate_caliptra-mcu-registers-generated",
+    "//third_party/caliptra:crate_smlang",
+    "//third_party/caliptra:crate_tock-registers",
+    "//third_party/caliptra:crate_zerocopy",
+    "//third_party/caliptra:crate_zeroize",
+    "//third_party/caliptra/caliptra-sw:caliptra_drivers",
+    "@rust_caliptra_crates//:caliptra-api",
+    "@rust_caliptra_crates//:caliptra-api-types",
+    "@rust_caliptra_crates//:caliptra-mcu-config",
+    "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
+    "@rust_caliptra_crates//:caliptra-mcu-error",
+    "@rust_caliptra_crates//:caliptra-mcu-image-header",
+    "@rust_caliptra_crates//:caliptra-ureg",
+    "@rust_caliptra_crates//:panic-halt",
+    "@rust_caliptra_crates//:rv32i",
+]
+
 # NOTE: This target requires the caliptra RISC-V platform transition to build.
 # Build via //product/caliptra_mcu/tooling:mcu_rom_{emulator,fpga} instead of directly.
 rust_binary(
@@ -480,26 +520,30 @@ rust_binary(
         "link-arg=-T$(location :emulator-rom-layout.ld)",
     ],
     tags = ["manual"],
-    deps = [
-        ":mcu_rom_common",
-        ":romtime",
-        "//third_party/caliptra:crate_bitfield",
-        "//third_party/caliptra:crate_caliptra-mcu-registers-generated",
-        "//third_party/caliptra:crate_smlang",
-        "//third_party/caliptra:crate_tock-registers",
-        "//third_party/caliptra:crate_zerocopy",
-        "//third_party/caliptra:crate_zeroize",
-        "//third_party/caliptra/caliptra-sw:caliptra_drivers",
-        "@rust_caliptra_crates//:caliptra-api",
-        "@rust_caliptra_crates//:caliptra-api-types",
-        "@rust_caliptra_crates//:caliptra-mcu-config",
-        "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
-        "@rust_caliptra_crates//:caliptra-mcu-error",
-        "@rust_caliptra_crates//:caliptra-mcu-image-header",
-        "@rust_caliptra_crates//:caliptra-ureg",
-        "@rust_caliptra_crates//:panic-halt",
-        "@rust_caliptra_crates//:rv32i",
+    deps = _MCU_ROM_EMULATOR_DEPS,
+)
+
+# The emulator MCU ROM that boots from flash through the A/B partition table.
+# These are the features of the ROM that caliptra-mcu-sw's flash-based boot
+# tests build: `test-flash-based-boot`, with the default features off. Same
+# transition requirement as :mcu_rom.
+# Build via //product/caliptra_mcu/tooling:mcu_rom_flash_boot_emulator.
+rust_binary(
+    name = "mcu_rom_flash_boot",
+    srcs = ["@caliptra_mcu_sw//:all_files"],
+    compile_data = [":emulator-rom-layout.ld"],
+    crate_features = [
+        "flash-boot",
+        "use-flash-partition-table",
     ],
+    crate_root = "@caliptra_mcu_sw//:platforms/emulator/rom/src/main.rs",
+    edition = "2021",
+    rustc_flags = _MCU_ROM_RUSTC_FLAGS + [
+        "-C",
+        "link-arg=-T$(location :emulator-rom-layout.ld)",
+    ],
+    tags = ["manual"],
+    deps = _MCU_ROM_EMULATOR_DEPS,
 )
 
 # FPGA MCU ROM (upstream platforms/fpga/rom), linked against FPGA_MEMORY_MAP.
@@ -546,6 +590,18 @@ caliptra_objcopy(
         "//third_party/caliptra:platform_fpga": "131072",
         "//conditions:default": "65536",
     }),
+    tags = [
+        "manual",
+        "no-sandbox",
+    ],
+)
+
+caliptra_objcopy(
+    name = "mcu_rom_flash_boot_bin",
+    src = ":mcu_rom_flash_boot",
+    out = "mcu_rom_flash_boot.bin",
+    # Must match `EMULATOR_MEMORY_MAP.rom_size`.
+    rom_size = "65536",
     tags = [
         "manual",
         "no-sandbox",
