@@ -21,6 +21,9 @@
 //! - Authorization with a digest that Caliptra computes at the load address
 //!   and at the staging address, before and after the test writes the image
 //!   there, and with a wrong size.
+//! - That authorization leaves Caliptra's PCR 31 as it is, and that
+//!   authorization with a measurement changes it only when the image is
+//!   authorized.
 //!
 //! The test is a userspace app because the stack of the kernel's bootstrap
 //! thread is too small for it.
@@ -40,6 +43,7 @@ use pw_status::Error;
 use userspace::{entry, syscall};
 use veer_image_auth::{CaliptraImageAuth, CaliptraImageAuthError, MCU_IMAGE};
 use veer_mailbox::{Mailbox, MailboxError};
+use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_sha::CaliptraSha;
 
 /// Offset in the staging memory of the part that the test uses. On the
@@ -63,6 +67,9 @@ const STAGING: usize = 0x8000_0000 + TEST_OFFSET;
 
 /// The largest SoC image of the test.
 const MAX_IMAGE_SIZE: usize = 512;
+
+/// The PCR that Caliptra extends with a stashed measurement.
+const STASH_PCR: usize = 31;
 
 /// A SoC image of the SoC manifest.
 struct SocImage {
@@ -130,6 +137,15 @@ fn image_digest(mailbox: &Mailbox, image: &SocImage) -> Result<Digest<12>, &'sta
     let op = op.update(bytes).map_err(|_| "SHA update failed")?;
     let (digest, _) = op.finalize().map_err(|_| "SHA final failed")?;
     Ok(digest)
+}
+
+/// Returns Caliptra's PCR 31.
+fn stash_pcr(mailbox: &Mailbox) -> Result<[u8; 48], &'static str> {
+    let mut quote = PcrQuoteEcdsaP384::new();
+    CaliptraPcrQuote::new(mailbox)
+        .quote_ecdsa_p384(&[0; NONCE_SIZE], &mut quote)
+        .map_err(|_| "PCR quote failed")?;
+    quote.pcrs.get(STASH_PCR).copied().ok_or("no PCR 31")
 }
 
 /// Checks that `result` is an error of kind `kind`.
@@ -271,6 +287,56 @@ fn check_authorize_address(
     )
 }
 
+fn check_stash(
+    auth: &mut CaliptraImageAuth<'_>,
+    mailbox: &Mailbox,
+    first: &Digest<12>,
+    second: &Digest<12>,
+) -> Result<(), &'static str> {
+    // The authorizations so far added no measurement.
+    let size = FIRST.size as u32;
+    let before = stash_pcr(mailbox)?;
+    expect_ok(
+        auth.authorize(FIRST.id, Evidence::AtLoadAddress { size }),
+        "not authorized before the measurement",
+    )?;
+    if stash_pcr(mailbox)? != before {
+        return Err("authorization changed PCR 31");
+    }
+
+    expect_kind(
+        auth.authorize_and_stash(FIRST.id, Evidence::Digest(second), 1),
+        ErrorKind::DigestMismatch,
+        "measurement of a wrong digest",
+    )?;
+    expect_kind(
+        auth.authorize_and_stash(UNKNOWN, Evidence::Digest(first), 1),
+        ErrorKind::UnknownImage,
+        "measurement of an unknown image",
+    )?;
+    if stash_pcr(mailbox)? != before {
+        return Err("rejected image changed PCR 31");
+    }
+
+    expect_ok(
+        auth.authorize_and_stash(FIRST.id, Evidence::AtLoadAddress { size }, 1),
+        "no measurement of the image at its load address",
+    )?;
+    let after_first = stash_pcr(mailbox)?;
+    if after_first == before {
+        return Err("measurement did not change PCR 31");
+    }
+    expect_ok(
+        auth.authorize_and_stash(SECOND.id, Evidence::Digest(second), 1),
+        "no measurement of the image by its digest",
+    )?;
+    if stash_pcr(mailbox)? == after_first {
+        return Err("second measurement did not change PCR 31");
+    }
+    pw_log::info!("authorization with a measurement: ok");
+    Ok(())
+}
+
 fn run(mailbox: &Mailbox) -> Result<(), &'static str> {
     let mut auth = CaliptraImageAuth::new(mailbox);
     let (first, second) = check_image_info(&mut auth, mailbox)?;
@@ -283,7 +349,7 @@ fn run(mailbox: &Mailbox) -> Result<(), &'static str> {
         Evidence::AtStagingAddress { size }
     })?;
     pw_log::info!("authorization at the staging address: ok");
-    Ok(())
+    check_stash(&mut auth, mailbox, &first, &second)
 }
 
 #[entry]
