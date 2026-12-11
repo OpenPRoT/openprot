@@ -68,11 +68,12 @@ processor core, and the crates for it are named `veer_…`.
   `Server`, and a process that runs it and serves each flash device on its own
   channel.
 - **Partition service.** The process that owns both flash controllers and serves
-  the window channels and the table channels. Its core is `PartitionServer`, from
-  `veer_flash_partition`, which holds the devices and the windows.
+  the window channels and the table channels. Its core is `PartitionService`,
+  from `veer_partition_service`, which owns the devices and sends each request to
+  its window or to the partition table proxy.
 - **Partition table proxy.** The part of the partition service that runs the
   `BootConfig` operations on the partition table for the clients of table
-  channels.
+  channels: `BootConfigServer`, in `veer_boot_config_ipc`.
 - **Permission.** For one table channel, the list of changes to the partition
   table that its client may make.
 
@@ -85,7 +86,7 @@ Tock kernel.
 | In caliptra-mcu-sw | In the OpenPRoT runtime image |
 |---|---|
 | Flash controller driver | `SoftFlash` in `product/caliptra_mcu/peripherals/flash.rs`, which presents the emulator's or the FPGA's flash controller as NOR flash |
-| Flash virtualizer, which serializes the operations of the partitions | The partition service's request loop, which runs one request to completion before it takes the next |
+| Flash virtualizer, which serializes the operations of the partitions | The partition service's request loop, `veer_partition_service_runtime::run`, which runs one request to completion before it takes the next |
 | Flash partition capsule: a partition is an offset and a size | Windows, in `veer_flash_partition` (`product/caliptra_mcu/flash_partition`) |
 | Flash userland API, with a driver number for each partition | The flash client, `FlashIpcClient`, on a window channel |
 | The capsules run in the Tock kernel | The partition service, a userspace process. It runs in the test image `product/caliptra_mcu/tests/flash_partition`. |
@@ -146,7 +147,9 @@ window that is empty, does not fit its device, does not start at a multiple of t
 device's largest erase size, or is not a multiple of its smallest. It also rejects
 two windows on one device that overlap without covering the same range. Two
 windows on the same range are allowed, with the same or different access, which is
-how one process can read a partition that another writes.
+how one process can read a partition that another writes. `PartitionService::new`
+also rejects a window that overlaps the partition table, so the table's bytes are
+reached only through the table channels.
 
 For each request, `PartitionServer` checks the address and length against the
 window before the request reaches the device. An erase or program on a read-only
@@ -157,8 +160,26 @@ channel, and the image's `system.json5` gives each channel to a client process.
 
 ## The partition service process
 
-The process maps both flash controllers and serves one window on each window
-channel. The test image `tests/flash_partition` has five windows: the A image, a
+The partition service is one process, isolated by the MPU like every
+`pw_kernel` process. It is the only process with the flash controllers'
+registers mapped, and it runs one thread with four parts:
+
+- The runtime loop, `veer_partition_service_runtime::run`, reads one request,
+  passes it to `PartitionService`, sends the reply, and only then reads the next
+  request. It also logs why a table request was refused.
+- `PartitionService`, in `veer_partition_service`, owns the primary and secondary
+  devices and picks the server for each request from its channel: the window
+  channels first, then the table channels.
+- `PartitionServer` checks a window request against its window and runs it
+  through the flash server's request handler.
+- `BootConfigServer`, the partition table proxy, checks a table request against
+  the channel's permission and runs the `BootConfig` operation on the table,
+  through a `PartitionFlash` over the devices that `PartitionService` lends it.
+
+Only the runtime loop uses the kernel, so the routing, the window checks and the
+permission checks are tested on the host.
+
+The test image `tests/flash_partition` has five windows: the A image, a
 second, read-only window on the A image, the B image, the staging partition and the
 certificate store.
 
@@ -172,6 +193,12 @@ request at a time, so a long erase for one client delays the others.
 Clients call the `BootConfig` operations on the partition table over IPC, and the
 partition service runs them on the two devices it owns. The bytes on flash, and
 what the caliptra-mcu-sw ROM reads, do not change.
+
+`veer_boot_config_ipc` has both sides, and neither uses the kernel.
+`BootConfigServer` is a `util_transport::Dispatch` that the partition service
+runs for each table request. `BootConfigClient` implements `BootConfig` over a
+`util_transport::Transport`, such as `util_ipc::ChannelTransport` on a kernel
+channel.
 
 ### Operations and who calls them
 
@@ -207,8 +234,8 @@ the flash.
 - No channel may increment a boot count or change the rollback flag. A permission
   grows when a client needs more.
 
-The service code gives every table channel a permission. If a channel had none,
-its requests would get an empty reply, which the client reports as `Unknown`.
+Every table channel has a permission: the runtime loop does not start if the
+channels do not match the windows and the permissions.
 
 ### Wire protocol
 
@@ -234,8 +261,8 @@ and get back the same words, but each operation has its own opcode.
 | `is_rollback_enabled` | none | 0 or 1 |
 | `set_rollback_enable` | 0 or 1 | none |
 
-The service checks a request in this order: that it knows the opcode, that the
-length is the operation's, that each word is a value of its type, and then the
+The service checks a request in this order: that it holds an opcode the service
+knows, that its length is the operation's, that each word is a value of its type, and then the
 channel's permission. Only then does it run the operation, so a request that fails
 a check changes nothing.
 
@@ -251,6 +278,10 @@ is not permitted, a malformed request, or a failure of the transport.
 belongs to caliptra-mcu-sw. The service logs the reason when a request fails a
 check or is not permitted.
 
+A reply that does not fit the client's receive buffer cannot be delivered, so the
+service answers with an empty reply instead, which the client reports as
+`Unknown`.
+
 `Unknown` does not say whether the operation ran. A request that was not permitted
 or could not be decoded changed nothing. A failure of the transport, or a reply
 the client cannot use, can come after the service ran a change, so after `Unknown`
@@ -264,9 +295,10 @@ before the next request starts, so changes cannot overlap, which `BootConfig`
 requires. A change erases the table's 4 KiB block and programs the 24-byte table,
 and requests on the other channels wait while it runs.
 
-The service's `PartitionServer` owns the two devices. For a table request, the
-service borrows them with `PartitionServer::devices_mut` and runs the operation
-through a `PartitionFlash` over them. A client never receives a device.
+`PartitionService` owns the two devices, in its `PartitionServer`. For a table
+request, it borrows them with `PartitionServer::devices_mut`, builds a
+`PartitionFlash` over them, and runs `BootConfigServer` on it. A client never
+receives a device.
 
 ## Behavior that follows caliptra-mcu-sw
 

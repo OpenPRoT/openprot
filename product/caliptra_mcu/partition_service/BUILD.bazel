@@ -1,0 +1,83 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH")
+
+package(default_visibility = ["//visibility:public"])
+
+# The partition table exists only in the emulator's layout.
+EMULATOR_ONLY = TARGET_COMPATIBLE_WITH + select({
+    "//product/caliptra_mcu:ast1080": ["@platforms//:incompatible"],
+    "//product/caliptra_mcu:fpga": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+# The partition service: the flash windows and the partition table's boot
+# configuration operations on one set of channels. It has no kernel code.
+rust_library(
+    name = "partition_service",
+    srcs = [
+        "lib.rs",
+        "tests.rs",
+    ],
+    crate_name = "veer_partition_service",
+    crate_root = "lib.rs",
+    edition = "2024",
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu/boot_config_ipc",
+        "//product/caliptra_mcu/flash_layout",
+        "//product/caliptra_mcu/flash_partition",
+        "//util/error",
+        "//util/transport",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+# Serves the partition service on kernel channels.
+rust_library(
+    name = "runtime",
+    srcs = ["runtime.rs"],
+    crate_name = "veer_partition_service_runtime",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = EMULATOR_ONLY,
+    deps = [
+        ":partition_service",
+        "//hal/blocking/flash",
+        "//util/error",
+        "//util/service",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+rust_test(
+    name = "partition_service_test",
+    srcs = [
+        "lib.rs",
+        "tests.rs",
+    ],
+    crate_name = "veer_partition_service",
+    crate_root = "lib.rs",
+    edition = "2024",
+    tags = ["do_not_build"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu/boot_config_ipc:boot_config_ipc_host",
+        "//product/caliptra_mcu/flash_layout:flash_layout_host",
+        "//product/caliptra_mcu/flash_partition",
+        "//services/flash/client:flash_client",
+        "//util/error",
+        "//util/transport",
+        "//util/types",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)

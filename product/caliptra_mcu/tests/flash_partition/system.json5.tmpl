@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The partition server owns the primary and secondary flash controllers and
-// serves one window of them on each channel. The flash client has a channel to
-// each window. The server outranks its client, so IPC goes to a higher
-// priority level.
+// serves one window of them on each channel, and the partition table's boot
+// configuration operations on two more, one for the firmware update and one for
+// the image loader. The flash client has a channel to each. The server outranks
+// its client, so IPC goes to a higher priority level.
 {
   arch: {
     type: "riscv",
@@ -66,6 +67,14 @@
               type: "channel_handler",
             },
             {
+              name: "boot_config_update",
+              type: "channel_handler",
+            },
+            {
+              name: "boot_config_loader",
+              type: "channel_handler",
+            },
+            {
               type: "thread",
               name: "flash_partition_server",
               kernel_stack_size_bytes: 2048,
@@ -112,6 +121,18 @@
               type: "channel_initiator",
               handler_process: "flash_partition_server",
               handler_object_name: "cert_store",
+            },
+            {
+              name: "boot_config_update",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "boot_config_update",
+            },
+            {
+              name: "boot_config_loader",
+              type: "channel_initiator",
+              handler_process: "flash_partition_server",
+              handler_object_name: "boot_config_loader",
             },
             {
               type: "thread",
