@@ -1,8 +1,8 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Checks the driver for the authorization of SoC images by the Caliptra
-//! core.
+//! Checks the driver for the authorization and activation of SoC images by
+//! the Caliptra core.
 //!
 //! The SoC manifest of the test lists two SoC images after the MCU image.
 //! `BUILD.bazel` gives their bytes, identifiers and addresses, and [`FIRST`]
@@ -24,6 +24,9 @@
 //! - That authorization leaves Caliptra's PCR 31 as it is, and that
 //!   authorization with a measurement changes it only when the image is
 //!   authorized.
+//! - Activation: the lists that the driver rejects, an image that the
+//!   manifest does not list, one image and two images. The test reads the
+//!   bits of the images in `SS_GENERIC_FW_EXEC_CTRL`.
 //!
 //! The test is a userspace app because the stack of the kernel's bootstrap
 //! thread is too small for it.
@@ -31,18 +34,21 @@
 #![no_std]
 #![no_main]
 
+use core::mem::offset_of;
 use core::ptr::with_exposed_provenance_mut;
 
+use caliptra_ss_registers::soc;
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use openprot_hal_blocking::digest::owned::{DigestInit, DigestOp};
 use openprot_hal_blocking::digest::{Digest, Sha2_384};
 use openprot_hal_blocking::image_auth::{
-    AuthorizeImage, Error as _, ErrorKind, Evidence, GetImageInfo, ImageId,
+    ActivateImages, AuthorizeImage, Error as _, ErrorKind, Evidence, GetImageInfo, ImageId,
 };
 use pw_status::Error;
 use userspace::{entry, syscall};
-use veer_image_auth::{CaliptraImageAuth, CaliptraImageAuthError, MCU_IMAGE};
+use veer_image_auth::{CaliptraImageAuth, CaliptraImageAuthError, MAX_ACTIVATE_IMAGES, MCU_IMAGE};
 use veer_mailbox::{Mailbox, MailboxError};
+use veer_mmio::{Mmio, MmioBlock, Register};
 use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_sha::CaliptraSha;
 
@@ -75,6 +81,8 @@ const STASH_PCR: usize = 31;
 struct SocImage {
     id: ImageId,
     component_id: u32,
+    /// Bit of the image in `SS_GENERIC_FW_EXEC_CTRL`.
+    exec_bit: u32,
     /// Load address on Caliptra's AXI bus.
     load_address: u64,
     /// Staging address on Caliptra's AXI bus.
@@ -88,6 +96,7 @@ struct SocImage {
 const FIRST: SocImage = SocImage {
     id: ImageId(3),
     component_id: 7,
+    exec_bit: 5,
     load_address: 0xb00e_0000,
     staging_address: 0xb00e_1000,
     fill: 0x55,
@@ -97,6 +106,7 @@ const FIRST: SocImage = SocImage {
 const SECOND: SocImage = SocImage {
     id: ImageId(4),
     component_id: 8,
+    exec_bit: 6,
     load_address: 0xb00e_2000,
     staging_address: 0xb00e_3000,
     fill: 0xaa,
@@ -105,6 +115,17 @@ const SECOND: SocImage = SocImage {
 
 /// An image that the SoC manifest does not list.
 const UNKNOWN: ImageId = ImageId(9);
+
+/// The first word of `SS_GENERIC_FW_EXEC_CTRL`, which has the bits of both
+/// SoC images.
+#[derive(Copy, Clone)]
+struct FwExecCtrl0;
+
+impl Register for FwExecCtrl0 {
+    fn offset(self) -> usize {
+        offset_of!(soc::regs::Soc, ss_generic_fw_exec_ctrl)
+    }
+}
 
 /// Writes `len` bytes of `fill` to the memory at `address` on Caliptra's
 /// AXI bus.
@@ -337,7 +358,52 @@ fn check_stash(
     Ok(())
 }
 
-fn run(mailbox: &Mailbox) -> Result<(), &'static str> {
+fn check_activate(
+    auth: &mut CaliptraImageAuth<'_>,
+    exec_ctrl: &MmioBlock<FwExecCtrl0>,
+) -> Result<(), &'static str> {
+    let first_bit = 1u32 << FIRST.exec_bit;
+    let second_bit = 1u32 << SECOND.exec_bit;
+    let image_bits = || exec_ctrl.read(FwExecCtrl0) & (first_bit | second_bit);
+    if image_bits() != 0 {
+        return Err("SoC image active before its activation");
+    }
+
+    let too_many = [FIRST.id; MAX_ACTIVATE_IMAGES + 1];
+    let rejected: [&[ImageId]; 4] = [&[], &[MCU_IMAGE], &[FIRST.id, MCU_IMAGE], &too_many];
+    for images in rejected {
+        if !matches!(
+            auth.activate(images),
+            Err(CaliptraImageAuthError::InvalidImages)
+        ) {
+            return Err("driver accepted an invalid list of images");
+        }
+    }
+    expect_kind(
+        auth.activate(&[FIRST.id, UNKNOWN]),
+        ErrorKind::InvalidArgument,
+        "unknown image activated",
+    )?;
+    if image_bits() != 0 {
+        return Err("rejected activation set a bit");
+    }
+
+    expect_ok(auth.activate(&[FIRST.id]), "first image not activated")?;
+    if image_bits() != first_bit {
+        return Err("wrong bits after the activation of the first image");
+    }
+    expect_ok(
+        auth.activate(&[SECOND.id, FIRST.id]),
+        "both images not activated",
+    )?;
+    if image_bits() != first_bit | second_bit {
+        return Err("wrong bits after the activation of both images");
+    }
+    pw_log::info!("activation: ok");
+    Ok(())
+}
+
+fn run(mailbox: &Mailbox, exec_ctrl: &MmioBlock<FwExecCtrl0>) -> Result<(), &'static str> {
     let mut auth = CaliptraImageAuth::new(mailbox);
     let (first, second) = check_image_info(&mut auth, mailbox)?;
     check_authorize_digest(&mut auth, &first, &second)?;
@@ -349,7 +415,8 @@ fn run(mailbox: &Mailbox) -> Result<(), &'static str> {
         Evidence::AtStagingAddress { size }
     })?;
     pw_log::info!("authorization at the staging address: ok");
-    check_stash(&mut auth, mailbox, &first, &second)
+    check_stash(&mut auth, mailbox, &first, &second)?;
+    check_activate(&mut auth, exec_ctrl)
 }
 
 #[entry]
@@ -357,7 +424,11 @@ fn entry() -> pw_status::Result<()> {
     // SAFETY: the system config maps the registers for this process, and
     // this image has no other user of the mailbox.
     let mailbox = unsafe { Mailbox::new(MBOX_BASE, SOC_IFC_BASE) };
-    let result = run(&mailbox).map_err(|reason| {
+    // SAFETY: the system config maps the SoC interface registers for this
+    // process. The test only reads the register, and reading it has no side
+    // effect, so the mailbox driver's use of the block does not matter.
+    let exec_ctrl = unsafe { MmioBlock::<FwExecCtrl0>::new(SOC_IFC_BASE) };
+    let result = run(&mailbox, &exec_ctrl).map_err(|reason| {
         pw_log::error!("image authorization test failed: {}", reason as &str);
         Error::Internal
     });

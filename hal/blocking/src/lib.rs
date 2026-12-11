@@ -31,7 +31,7 @@ pub mod i2c_device;
 pub mod i2c_hardware;
 /// I3C target (device) mode hardware abstraction traits
 pub mod i3c_hardware;
-/// Image authorization traits
+/// Image authorization and activation traits
 pub mod image_auth;
 /// Message Authentication Code (MAC) traits and implementations
 pub mod mac;

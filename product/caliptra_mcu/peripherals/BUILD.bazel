@@ -159,6 +159,7 @@ rust_library(
         "//hal/blocking",
         "@rust_caliptra_crates//:caliptra-api",
         "@rust_caliptra_crates//:caliptra-error",
+        "@rust_crates//:zerocopy",
     ],
 )
 

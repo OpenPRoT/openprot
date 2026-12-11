@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Authorization of SoC images by the Caliptra core.
+//! Authorization and activation of SoC images by the Caliptra core.
 //!
 //! Caliptra keeps the image metadata of its SoC manifest. It has the SoC
 //! manifest of the boot when the MCU runtime starts, and
@@ -18,10 +18,23 @@
 //!   Caliptra takes the digest of the image from the request, or computes it
 //!   from the memory at the load address or the staging address. On request
 //!   it also adds the digest to its DPE as a measurement.
+//! - `ACTIVATE_FIRMWARE` sets the `SS_GENERIC_FW_EXEC_CTRL` bits of images.
 //!
 //! The driver implements the traits of [`openprot_hal_blocking::image_auth`]
 //! with these commands. It uses the metadata of the SoC manifest only, and
 //! not the metadata of an owner manifest (`SET_OWNER_AUTH_MANIFEST`).
+//!
+//! # Activation
+//!
+//! Caliptra does not check that an image is authorized when it activates
+//! the image. For each image of the request it clears the
+//! `SS_GENERIC_FW_EXEC_CTRL` bit and then sets it. The SoC decides what the
+//! bit does. Activating an image whose bit is already set clears the bit
+//! for a moment, which can restart the component that runs the image.
+//!
+//! The driver does not activate the MCU image ([`MCU_IMAGE`]): Caliptra
+//! resets the MCU to do that and completes the command after the reset. Use
+//! [`veer_mailbox::Mailbox::start_mcu_activation`] for it.
 //!
 //! # Time
 //!
@@ -33,25 +46,33 @@
 //!
 //! # Privilege
 //!
-//! Caliptra accepts `AUTHORIZE_AND_STASH` with a measurement only from a
-//! caller of its privilege level 0 (PL0). For another caller it fails the
-//! command, and the kind of the error is `NotPermitted`.
+//! Caliptra accepts `ACTIVATE_FIRMWARE`, and `AUTHORIZE_AND_STASH` with a
+//! measurement, only from a caller of its privilege level 0 (PL0). For
+//! another caller it fails the command, and the kind of the error is
+//! `NotPermitted`.
 
 #![no_std]
 
 use caliptra_api::mailbox::{
-    ActivateFirmwareReq, AuthAndStashFlags, AuthorizeAndStashReq, AuthorizeAndStashResp, CommandId,
-    GetImageInfoReq, GetImageInfoResp, ImageHashSource, MailboxReqHeader,
+    ActivateFirmwareReq, ActivateFirmwareResp, AuthAndStashFlags, AuthorizeAndStashReq,
+    AuthorizeAndStashResp, CommandId, GetImageInfoReq, GetImageInfoResp, ImageHashSource,
+    MailboxReqHeader,
 };
 use caliptra_error::CaliptraError;
 use openprot_hal_blocking::digest::{Digest, Sha2_384};
 use openprot_hal_blocking::image_auth::{
-    AuthorizeImage, Error, ErrorKind, ErrorType, Evidence, GetImageInfo, ImageId, ImageInfo,
+    ActivateImages, AuthorizeImage, Error, ErrorKind, ErrorType, Evidence, GetImageInfo, ImageId,
+    ImageInfo,
 };
 use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use zerocopy::IntoBytes;
 
 /// The MCU runtime image.
 pub const MCU_IMAGE: ImageId = ImageId(ActivateFirmwareReq::MCU_IMAGE_ID);
+
+/// The largest number of images that one [`ActivateImages::activate`]
+/// activates.
+pub const MAX_ACTIVATE_IMAGES: usize = ActivateFirmwareReq::MAX_FW_ID_COUNT;
 
 /// Size in words of a SHA-384 digest.
 const DIGEST_WORDS: usize = 12;
@@ -83,6 +104,17 @@ const _: () = assert!(
 // The response of `AUTHORIZE_AND_STASH` is its header (2 words) and the
 // result.
 const _: () = assert!(AUTHORIZE_WORDS == 3);
+
+// The body of an `ACTIVATE_FIRMWARE` request is the number of identifiers,
+// the identifiers, the size of the MCU image and the flags.
+const _: () = assert!(
+    size_of::<ActivateFirmwareReq>()
+        == size_of::<MailboxReqHeader>() + (3 + MAX_ACTIVATE_IMAGES) * 4
+);
+
+// `ActivateImages::activate` sends the identifiers as their bytes, and
+// `RequestPart::Bytes` puts the first byte in the low bits of a word.
+const _: () = assert!(cfg!(target_endian = "little"));
 
 /// Results of `AUTHORIZE_AND_STASH`. Caliptra uses the values of
 /// `FirmwareVerifyResult` for the first two.
@@ -120,6 +152,9 @@ pub enum CaliptraImageAuthError {
     UnknownImage,
     /// The digest of the image differs from its metadata entry.
     DigestMismatch,
+    /// The list of images to activate is empty, has more than
+    /// [`MAX_ACTIVATE_IMAGES`] images, or has [`MCU_IMAGE`] in it.
+    InvalidImages,
     /// The response has the wrong size, or its result is not one of the
     /// results of the command.
     InvalidResponse,
@@ -136,6 +171,7 @@ impl Error for CaliptraImageAuthError {
         match *self {
             Self::UnknownImage => ErrorKind::UnknownImage,
             Self::DigestMismatch => ErrorKind::DigestMismatch,
+            Self::InvalidImages => ErrorKind::InvalidArgument,
             Self::InvalidResponse => ErrorKind::InvalidResponse,
             Self::Mailbox(MailboxError::Busy) => ErrorKind::Busy,
             Self::Mailbox(MailboxError::Timeout) => ErrorKind::Timeout,
@@ -158,8 +194,8 @@ impl Error for CaliptraImageAuthError {
     }
 }
 
-/// Client of the Caliptra core for the authorization of SoC images, through
-/// the mailbox.
+/// Client of the Caliptra core for the authorization and activation of SoC
+/// images, through the mailbox.
 pub struct CaliptraImageAuth<'m> {
     mailbox: &'m Mailbox,
 }
@@ -303,5 +339,42 @@ impl AuthorizeImage<Sha2_384> for CaliptraImageAuth<'_> {
         evidence: Evidence<'_, Digest<DIGEST_WORDS>>,
     ) -> Result<(), Self::Error> {
         self.authorize_request(image, evidence, 0, AuthAndStashFlags::SKIP_STASH)
+    }
+}
+
+impl ActivateImages for CaliptraImageAuth<'_> {
+    /// Sends `ACTIVATE_FIRMWARE` for `images`.
+    ///
+    /// # Errors
+    ///
+    /// [`CaliptraImageAuthError::InvalidImages`] if `images` is empty, has
+    /// more than [`MAX_ACTIVATE_IMAGES`] images, or has [`MCU_IMAGE`] in it.
+    /// The driver then sends no command.
+    ///
+    /// Caliptra fails the command, with an error of kind
+    /// [`ErrorKind::InvalidArgument`], for an image that has no metadata
+    /// entry.
+    fn activate(&mut self, images: &[ImageId]) -> Result<(), Self::Error> {
+        if images.is_empty() || images.len() > MAX_ACTIVATE_IMAGES || images.contains(&MCU_IMAGE) {
+            return Err(CaliptraImageAuthError::InvalidImages);
+        }
+        // The response is its header.
+        let mut response = [0u32; 2];
+        let len = self.mailbox.execute(
+            CommandId::ACTIVATE_FIRMWARE.0,
+            &[
+                RequestPart::Words(&[images.len() as u32]),
+                // The identifiers, then zeros for the rest of the list.
+                RequestPart::Bytes(images.as_bytes()),
+                RequestPart::Zeros(MAX_ACTIVATE_IMAGES.saturating_sub(images.len())),
+                // The size of the MCU image and the flags.
+                RequestPart::Words(&[0, 0]),
+            ],
+            &mut [ResponsePart::Words(&mut response)],
+        )?;
+        if len != size_of::<ActivateFirmwareResp>() {
+            return Err(CaliptraImageAuthError::InvalidResponse);
+        }
+        Ok(())
     }
 }

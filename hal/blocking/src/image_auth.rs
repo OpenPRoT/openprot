@@ -7,7 +7,8 @@
 //! a client of an image authority. An image authority holds a signed manifest
 //! of the firmware images of a system. For each image the manifest gives an
 //! identifier, a digest, and the addresses at which the image is staged and
-//! loaded. The authority compares an image with the manifest.
+//! loaded. The authority compares an image with the manifest, and it controls
+//! whether the component that runs the image can start.
 //!
 //! ## Key Components
 //!
@@ -16,12 +17,16 @@
 //! - `Evidence` - What the authority compares with the manifest
 //! - `GetImageInfo` - Trait for reading the manifest entry of an image
 //! - `AuthorizeImage` - Trait for comparing an image with the manifest
+//! - `ActivateImages` - Trait for letting images run
 //!
 //! ## Scope
 //!
-//! The traits do not give the authority its manifest, they do not copy an
-//! image to its load address, and they do not start the component that runs
-//! an image. The caller does these by other means.
+//! The traits do not give the authority its manifest, and they do not copy an
+//! image to its load address. The caller does both by other means.
+//!
+//! An authority can activate an image that it has not authorized. The caller
+//! authorizes an image, and activates it only if
+//! `AuthorizeImage::authorize` returned `Ok`.
 //!
 //! The digest algorithm of the manifest is a type parameter of the traits. A
 //! driver implements a trait once for each algorithm that its authority
@@ -31,28 +36,31 @@
 //!
 //! ```rust
 //! use openprot_hal_blocking::digest::Sha2_384;
-//! use openprot_hal_blocking::image_auth::{AuthorizeImage, Evidence, GetImageInfo, ImageId};
+//! use openprot_hal_blocking::image_auth::{
+//!     ActivateImages, AuthorizeImage, Evidence, GetImageInfo, ImageId,
+//! };
 //!
-//! /// Loads and authorizes `image`, which has `size` bytes. `load` copies
-//! /// the image to an address of the authority.
-//! fn load_image<D>(
+//! /// Loads, authorizes and activates `image`, which has `size` bytes.
+//! /// `load` copies the image to an address of the authority.
+//! fn start_image<D>(
 //!     authority: &mut D,
 //!     image: ImageId,
 //!     size: u32,
 //!     load: impl FnOnce(u64),
 //! ) -> Result<(), D::Error>
 //! where
-//!     D: GetImageInfo<Sha2_384> + AuthorizeImage<Sha2_384>,
+//!     D: GetImageInfo<Sha2_384> + AuthorizeImage<Sha2_384> + ActivateImages,
 //! {
 //!     let info = authority.image_info(image)?;
 //!     load(info.load_address);
 //!     // An image that the manifest does not list, or whose digest differs,
-//!     // is an error.
-//!     authority.authorize(image, Evidence::AtLoadAddress { size })
+//!     // is an error, so the image is activated only if it is authorized.
+//!     authority.authorize(image, Evidence::AtLoadAddress { size })?;
+//!     authority.activate(&[image])
 //! }
 //! # use openprot_hal_blocking::digest::Digest;
 //! # use openprot_hal_blocking::image_auth::{ErrorType, ImageInfo};
-//! # struct Fake;
+//! # struct Fake(bool);
 //! # impl ErrorType for Fake { type Error = core::convert::Infallible; }
 //! # impl GetImageInfo<Sha2_384> for Fake {
 //! #     fn image_info(&mut self, _image: ImageId) -> Result<ImageInfo<Digest<12>>, Self::Error> {
@@ -73,12 +81,22 @@
 //! #         Ok(())
 //! #     }
 //! # }
+//! # impl ActivateImages for Fake {
+//! #     fn activate(&mut self, _images: &[ImageId]) -> Result<(), Self::Error> {
+//! #         self.0 = true;
+//! #         Ok(())
+//! #     }
+//! # }
+//! # let mut fake = Fake(false);
 //! # let mut loaded_at = 0;
-//! # assert!(load_image(&mut Fake, ImageId(3), 512, |address| loaded_at = address).is_ok());
+//! # assert!(start_image(&mut fake, ImageId(3), 512, |address| loaded_at = address).is_ok());
 //! # assert_eq!(loaded_at, 0x1000);
+//! # assert!(fake.0);
 //! ```
 
 use core::fmt;
+
+use zerocopy::{Immutable, IntoBytes};
 
 use crate::digest::DigestAlgorithm;
 
@@ -170,7 +188,11 @@ impl<T: ErrorType + ?Sized> ErrorType for &mut T {
 }
 
 /// Names an image of the manifest of an image authority.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+///
+/// It has the layout of a `u32`, so the bytes of a slice of identifiers are
+/// the bytes of their values, in order.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, IntoBytes, Immutable)]
+#[repr(transparent)]
 pub struct ImageId(pub u32);
 
 /// What the manifest of an image authority says about an image. `D` is the
@@ -252,6 +274,8 @@ pub trait AuthorizeImage<A: DigestAlgorithm>: ErrorType {
     /// result. The authority can hash `size` bytes without comparing `size`
     /// with the manifest.
     ///
+    /// Authorization does not activate the image.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::UnknownImage`] if the manifest has no entry for `image`,
@@ -272,5 +296,39 @@ impl<A: DigestAlgorithm, T: AuthorizeImage<A> + ?Sized> AuthorizeImage<A> for &m
         evidence: Evidence<'_, A::Digest>,
     ) -> Result<(), Self::Error> {
         T::authorize(self, image, evidence)
+    }
+}
+
+/// Lets images run.
+pub trait ActivateImages: ErrorType {
+    /// Activates `images`: the authority lets the component that runs each
+    /// image start.
+    ///
+    /// The authority can activate an image that it has not authorized, so
+    /// the caller authorizes each image first.
+    ///
+    /// Activating an image that is already active can restart the component
+    /// that runs it.
+    ///
+    /// An implementation can limit the number of images of one call.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidArgument`] for a list of images that the
+    /// implementation or the authority does not accept.
+    ///
+    /// After [`ErrorKind::Timeout`], [`ErrorKind::ResponseLost`],
+    /// [`ErrorKind::InvalidResponse`] or [`ErrorKind::Internal`], the
+    /// authority may have activated some or all of the images. A caller that
+    /// sends the command again can restart the ones that it activated.
+    ///
+    /// After any other error, the authority has activated none of them. An
+    /// implementation returns another kind only when it knows this.
+    fn activate(&mut self, images: &[ImageId]) -> Result<(), Self::Error>;
+}
+
+impl<T: ActivateImages + ?Sized> ActivateImages for &mut T {
+    fn activate(&mut self, images: &[ImageId]) -> Result<(), Self::Error> {
+        T::activate(self, images)
     }
 }
