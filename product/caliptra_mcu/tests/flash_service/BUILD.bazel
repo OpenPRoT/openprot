@@ -56,6 +56,7 @@ rust_app(
     deps = [
         "//hal/blocking/flash",
         "//product/caliptra_mcu/peripherals:flash",
+        "//services/flash/api:flash_api",
         "//services/flash/client-ipc:flash_client_ipc",
         "//util/ipc",
         "@pigweed//pw_kernel/userspace",
