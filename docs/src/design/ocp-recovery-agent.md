@@ -75,6 +75,12 @@ device booted:
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
 | a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
 | an image that the image source cannot serve yet (`ImageLookup::NotReady`) | `Booting` |
+| no sequence after the `Start` response, the repeat limit after failed reads from the image source or a scratch buffer too short for a chunk | `FailedRetriable` |
+
+The repeat limit (`MaxRepeats`) bounds the steps in a row that fail
+without a register access: a failed read from the image source, or a
+scratch buffer too short for a chunk. The state of the downstream device
+cannot end these repeats, because the failed step reads no register.
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -384,8 +390,19 @@ spec:
 ## Gaps
 
 - The orchestrator runs as an app and talks to other apps over IPC only
-  on the `ocp-global-demo-wip` branch. `main` holds neither the Recovery
-  Agent app nor the IPC channel to the orchestrator.
+  on the `ocp-global-demo-wip` branch. On `main`, no app runs
+  `AgentServer` or `RecoveryAgentClient`.
+- This page describes `Held`, `Released` and `Stop` posts and a report
+  with a boot cycle number. `RecoveryAgentClient` sends `Start`, `Stop`
+  and `QueryStatus` requests, and `RecoveryAgentLink` drops a `Start`
+  response while `RecoveryAgentClient` has a newer control request to
+  send.
+- Where OCP Recovery loads only the first firmware stage and the
+  downstream device loads the later stages over PLDM firmware update, this
+  page gives the downstream device a second checkpoint after the push.
+  The checkpoint walk passes the second checkpoint on the same `Booted`
+  status from `RecoveryAgentStatusReader` that passed the first, so the
+  second checkpoint reads no evidence of the PLDM stage.
 - The eRoT does not write `DEVICE_RESET` to the downstream device yet,
   so the orchestrator resets the downstream device only through the
   reset line.
