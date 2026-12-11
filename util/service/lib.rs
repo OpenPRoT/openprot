@@ -179,9 +179,16 @@ impl<'a> ServiceLoop<'a> {
     }
 
     /// Answer the request on `channel` now.
+    ///
+    /// If the kernel cannot deliver `response`, for example because it is
+    /// larger than the client's receive buffer, the request is answered with
+    /// an empty reply instead, and the error is returned. An empty reply fits
+    /// any buffer, so the transaction ends and [`next`](Self::next) does not
+    /// return the same request again. The client gets a reply too short to
+    /// hold a status.
     pub fn reply(&mut self, channel: ChannelId, response: &[u8]) -> Result<()> {
         let ch = self.channels.get(channel.0).ok_or(Error::InvalidArgument)?;
-        syscall::channel_respond(ch.handle(), response)
+        respond(ch.handle(), response)
     }
 
     /// Leave the request on `channel` unanswered for now, to be answered by
@@ -209,21 +216,39 @@ impl<'a> ServiceLoop<'a> {
 
     /// Answer the reply deferred under `key` and serve its channel again.
     ///
-    /// Fails with `NotFound` if nothing is deferred under `key`. `complete`
-    /// puts the channel back in the WaitGroup even if `channel_respond`
-    /// fails. The kernel refuses `channel_respond` when the initiator reset
-    /// or cancelled the deferred request, and `next` then reads the request
-    /// that the initiator started after the cancel. `complete` returns the
-    /// `channel_respond` error, if any, after it puts the channel back.
+    /// Fails with `NotFound` if nothing is deferred under `key`. A `response`
+    /// that the kernel cannot deliver is replaced by an empty reply, as in
+    /// [`reply`](Self::reply). `complete` puts the channel back in the
+    /// WaitGroup even if `channel_respond` fails. The kernel refuses
+    /// `channel_respond` when the initiator reset or cancelled the deferred
+    /// request, and `next` then reads the request that the initiator started
+    /// after the cancel. `complete` returns the `channel_respond` error, if
+    /// any, after it puts the channel back.
     pub fn complete(&mut self, key: u32, response: &[u8]) -> Result<()> {
         let ch = channels::position_parked(self.channels, key)
             .and_then(|i| self.channels.get_mut(i))
             .ok_or(Error::NotFound)?;
         ch.unpark();
-        let responded = syscall::channel_respond(ch.handle(), response);
+        let responded = respond(ch.handle(), response);
         arm(self.wg, ch)?;
         responded
     }
+}
+
+/// Answer the transaction on `handle` with `response`, or with an empty reply
+/// if the kernel cannot deliver `response`, and return the first error.
+///
+/// The kernel keeps a transaction open, and its handler `READABLE`, until a
+/// respond succeeds. A reply larger than the client's receive buffer fails
+/// with `OutOfRange` and would leave the request to be read and run again on
+/// every pass of the loop. An empty reply fits any buffer.
+fn respond(handle: u32, response: &[u8]) -> Result<()> {
+    let result = syscall::channel_respond(handle, response);
+    if result.is_err() && !response.is_empty() {
+        let empty: &[u8] = &[];
+        let _ = syscall::channel_respond(handle, empty);
+    }
+    result
 }
 
 /// Put `ch` in `wg`. The handle doubles as `user_data`, which is how
