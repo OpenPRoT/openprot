@@ -8,7 +8,7 @@ load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl"
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//product:app_no_panics_test.bzl", "app_no_panics_test")
 load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
-load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test", "caliptra_test")
 
 # A flash server that serves the primary flash with the VeeR flash driver, and
 # a client that tests it over IPC.
@@ -56,6 +56,7 @@ rust_app(
     deps = [
         "//hal/blocking/flash",
         "//product/caliptra_mcu/peripherals:flash",
+        "//services/flash/api:flash_api",
         "//services/flash/client-ipc:flash_client_ipc",
         "//util/ipc",
         "@pigweed//pw_kernel/userspace",
@@ -116,4 +117,27 @@ app_no_panics_test(
     name = "app_no_panics_test",
     image = ":flash_service",
     tags = ["kernel"],
+)
+
+# Boots this image from flash with the caliptra-mcu-sw flash-boot MCU ROM,
+# from a partition table and flash images that OpenPRoT wrote.
+caliptra_test(
+    name = "flash_boot_test",
+    srcs = ["flash_boot_test.rs"],
+    data = [
+        "//product/caliptra_mcu/tooling:mcu_rom_flash_boot_emulator",
+        "//third_party/caliptra/caliptra-mcu-sw:emulator",
+    ],
+    env = {
+        "MCU_EMULATOR": "$(rlocationpath //third_party/caliptra/caliptra-mcu-sw:emulator)",
+        "MCU_FLASH_BOOT_ROM": "$(rlocationpath //product/caliptra_mcu/tooling:mcu_rom_flash_boot_emulator)",
+    },
+    interfaces = ["emulator"],
+    mcu_image = ":flash_service",
+    deps = [
+        "//product/caliptra_mcu/flash_layout:flash_layout_host",
+        "//product/caliptra_mcu/tooling:flash_boot_images",
+        "//product/caliptra_mcu/tooling:flash_boot_runner",
+        "@rules_rust//rust/runfiles",
+    ],
 )

@@ -4,7 +4,8 @@
 //! Owns the primary and secondary flash controllers of the emulator and serves
 //! a window of them on each channel: the A and B images, the staging
 //! partition and the certificate store, and a second, read-only window on the A
-//! image. The partition table has no window.
+//! image. The partition table has no window. Two more channels run the table's
+//! boot configuration operations, each with the permission of its client.
 
 #![no_main]
 #![no_std]
@@ -12,13 +13,14 @@
 use app_flash_partition_server::handle;
 use hal_flash::BlockingFlash;
 use pw_status::{Error, Result};
-use userspace::time::Instant;
 use userspace::{entry, syscall};
-use util_service::{Channel, Event, ServiceLoop};
+use util_service::Channel;
+use veer_boot_config_ipc::Permission;
 use veer_flash::EmulatorFlashCtrl as FlashCtrl;
 use veer_flash::{NoWait, SoftFlash};
 use veer_flash_layout::{Device, Partition};
-use veer_flash_partition::{Access, PartitionServer, Window};
+use veer_flash_partition::{Access, Window};
+use veer_partition_service::{PartitionService, PRIMARY, SECONDARY};
 
 /// Holds one request or reply, including its 4-byte opcode or status.
 const BUF_SIZE: usize = 1024;
@@ -28,8 +30,8 @@ const fn window(partition: Partition, access: Access) -> Window {
     let region = partition.region();
     Window {
         device: match partition.device() {
-            Device::Primary => 0,
-            Device::Secondary => 1,
+            Device::Primary => PRIMARY,
+            Device::Secondary => SECONDARY,
         },
         offset: region.offset,
         size: region.size,
@@ -46,12 +48,18 @@ const WINDOWS: [Window; 5] = [
     window(Partition::CertStore, Access::ReadWrite),
 ];
 
-const CHANNELS: [u32; WINDOWS.len()] = [
+/// `PERMISSIONS[i]` is the permission of the boot configuration channel
+/// `CHANNELS[WINDOWS.len() + i]`.
+const PERMISSIONS: [Permission; 2] = [Permission::FIRMWARE_UPDATE, Permission::IMAGE_LOADER];
+
+const CHANNELS: [u32; WINDOWS.len() + PERMISSIONS.len()] = [
     handle::IMAGE_A,
     handle::IMAGE_A_READ_ONLY,
     handle::IMAGE_B,
     handle::STAGING,
     handle::CERT_STORE,
+    handle::BOOT_CONFIG_UPDATE,
+    handle::BOOT_CONFIG_LOADER,
 ];
 
 #[entry]
@@ -62,8 +70,8 @@ fn entry() -> Result<()> {
     result
 }
 
-/// Returns only if the windows are rejected or setting up or waiting on the
-/// wait group fails.
+/// Returns only if the windows are rejected, the first table cannot be
+/// written, or setting up or waiting on the wait group fails.
 fn serve() -> Result<()> {
     // SAFETY: the system config maps the controllers' registers into this
     // process, and no other process or the kernel accesses them.
@@ -72,25 +80,50 @@ fn serve() -> Result<()> {
         driver: SoftFlash::new(controller),
         blocking: NoWait,
     };
-    let mut server =
-        PartitionServer::new([flash(primary), flash(secondary)], &WINDOWS).map_err(|_| {
-            pw_log::error!("Flash partition server: a window was rejected");
-            Error::Internal
-        })?;
+    let mut service =
+        PartitionService::new(flash(primary), flash(secondary), &WINDOWS, &PERMISSIONS).map_err(
+            |_| {
+                pw_log::error!("Flash partition server: a window was rejected");
+                Error::Internal
+            },
+        )?;
+    // In the flash-boot image the host writes the table, and the ROM has
+    // already read it.
+    #[cfg(not(feature = "flash-boot"))]
+    provision_table(&mut service)?;
     let mut channels = CHANNELS.map(Channel::new);
-    let mut service = ServiceLoop::new(handle::WG, &mut channels)?;
     let mut buf = [0; BUF_SIZE];
-    loop {
-        if let Event::Request { channel, len } = service.next(Instant::MAX, &mut buf)? {
-            let reply_len = server.handle_frame(channel.index(), &mut buf, len);
-            if service
-                .reply(channel, buf.get(..reply_len).unwrap_or(&[]))
-                .is_err()
-            {
-                pw_log::error!("Flash partition server: reply failed");
-            }
-        }
-    }
+    veer_partition_service_runtime::run(handle::WG, &mut channels, &mut service, &mut buf)
+}
+
+/// Writes the first partition table: partition A active and valid, partition B
+/// invalid, and rollback enabled.
+///
+/// In caliptra-mcu-sw the build tooling writes the first table, and nothing on
+/// the device creates or repairs one. The emulator runner cannot preload the
+/// table for this test, so the test's server writes it before it serves a
+/// request.
+#[cfg(not(feature = "flash-boot"))]
+fn provision_table<F: hal_flash::Flash<Error = util_error::ErrorCode>>(
+    service: &mut PartitionService<'_, F>,
+) -> Result<()> {
+    use veer_flash_layout::{PartitionId, PartitionStatus, PartitionTable, RollbackEnable};
+
+    let mut table = PartitionTable::new(
+        PartitionId::A,
+        0,
+        PartitionStatus::Valid,
+        0,
+        PartitionStatus::Invalid,
+        RollbackEnable::Enabled,
+    );
+    service
+        .table()
+        .write_partition_table(&mut table)
+        .map_err(|_| {
+            pw_log::error!("Flash partition server: could not write the partition table");
+            Error::Internal
+        })
 }
 
 #[panic_handler]

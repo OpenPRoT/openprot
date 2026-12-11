@@ -9,6 +9,7 @@ exports_files(
 exports_files(
     [
         "emulator/app/src/lib.rs",
+        "emulator/app/src/main.rs",
         "emulator/app/mcu-mbox/src/lib.rs",
         "emulator/bmc/src/lib.rs",
         "emulator/caliptra/src/lib.rs",

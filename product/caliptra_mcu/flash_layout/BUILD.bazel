@@ -33,6 +33,36 @@ rust_library(
     ],
 )
 
+# veer_flash_layout built for the host, against the host copies of the
+# caliptra-mcu-sw crates, as its host test is. Host tools and tests use it to
+# read and write the partition table with the code that runs on the device.
+rust_library(
+    name = "flash_layout_host",
+    srcs = [
+        "boot_config.rs",
+        "lib.rs",
+        "partition.rs",
+        "table.rs",
+    ],
+    crate_name = "veer_flash_layout",
+    crate_root = "lib.rs",
+    edition = "2024",
+    tags = ["do_not_build"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//hal/blocking/flash",
+        "//util/types",
+        "@rust_caliptra_crates_host//:caliptra-mcu-config",
+        "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
+        "@rust_caliptra_crates_host//:caliptra-mcu-flash-image",
+        "@rust_caliptra_crates_host//:zerocopy",
+    ],
+)
+
 rust_test(
     name = "flash_layout_host_test",
     srcs = [
