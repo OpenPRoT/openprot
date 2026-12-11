@@ -1,5 +1,9 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
+//
+// The "staging" mapping is the first 256 KiB of the staging memory, which
+// Caliptra has at 0xb00c0000 on its AXI bus. The SoC manifest of the test
+// gives addresses in it for the SoC images.
 {
   arch: {
     type: "riscv",
@@ -40,6 +44,12 @@
               type: "device",
               start_address: @SOC_IFC_BASE@,
               size_bytes: 0x1000,
+            },
+            {
+              name: "staging",
+              type: "device",
+              start_address: @STAGING_BASE@,
+              size_bytes: 0x40000,
             },
           ],
         },

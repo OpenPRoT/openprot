@@ -14,6 +14,10 @@ rust_app(
     name = "test_image_auth",
     srcs = ["test_image_auth.rs"],
     codegen_crate_name = "test_image_auth_codegen",
+    crate_features = select({
+        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//conditions:default": [],
+    }),
     edition = "2024",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -22,10 +26,36 @@ rust_app(
         "//product/caliptra_mcu:config",
         "//product/caliptra_mcu/peripherals:image_auth",
         "//product/caliptra_mcu/peripherals:mailbox",
+        "//product/caliptra_mcu/peripherals:sha",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
     ],
+)
+
+# The SoC images of the test. `test_image_auth.rs` has the same sizes, bytes,
+# identifiers and addresses.
+#
+# Each image is <load_addr>,<staging_addr>,<image_id>,<exec_bit>,<component_id>.
+# The addresses are in the staging memory, which Caliptra has at 0xb00c0000 on
+# the emulator and on the FPGA.
+SOC_IMAGES = {
+    ":soc_image_first": "0xb00e0000,0xb00e1000,3,5,7",
+    ":soc_image_second": "0xb00e2000,0xb00e3000,4,6,8",
+}
+
+genrule(
+    name = "soc_image_first",
+    outs = ["soc_image_first.bin"],
+    # 512 bytes of 0x55.
+    cmd = "head -c 512 /dev/zero | LC_ALL=C tr '\\000' '\\125' > $@",
+)
+
+genrule(
+    name = "soc_image_second",
+    outs = ["soc_image_second.bin"],
+    # 256 bytes of 0xaa.
+    cmd = "head -c 256 /dev/zero | LC_ALL=C tr '\\000' '\\252' > $@",
 )
 
 veer_system_image(
@@ -33,6 +63,10 @@ veer_system_image(
     apps = [":test_image_auth"],
     kernel = ":target",
     platform = "//product/caliptra_mcu:veer",
+    soc_images = {
+        "emulator": SOC_IMAGES,
+        "fpga": SOC_IMAGES,
+    },
     system_config = ":system_config",
     tags = ["kernel"],
 )

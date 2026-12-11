@@ -31,6 +31,10 @@ const FPGA_MCU_MBOX_SRAM_SIZES: [u32; 2] = [16 * 1024; 2];
 /// staging SRAM that `runtime/src/board.rs` maps.
 const AST1080_MCU_MBOX_SRAM_SIZES: [u32; 2] = [MAX_SRAM_SIZE as u32, 1024 * 1024];
 
+/// The MCU's address of the emulator's external test SRAM, which is the
+/// staging memory of the emulator.
+const EMULATOR_STAGING_BASE: u32 = 0x8000_0000;
+
 /// Offset of the kernel's RAM within MCU SRAM. This is OpenPRoT's own layout
 /// choice (code first, data after), not part of the upstream memory map.
 const KERNEL_RAM_OFFSET: u32 = 0x4_0000;
@@ -111,7 +115,14 @@ fn main() {
     //   @I3C_BASE@            Register block of the active Caliptra-SS I3C core.
     //   @I3C_IRQ@             PIC interrupt number of that core.
     //   @HANDOFF_BASE@        Handoff table that the MCU ROM leaves in DCCM.
+    //   @STAGING_BASE@        The MCU's address of the staging memory, which
+    //                         Caliptra has at `staging_sram_offset` on its
+    //                         AXI bus.
     let (i3c_base, i3c_irq) = active_i3c(map, straps);
+    let staging_base = match platform.as_str() {
+        "emulator" => EMULATOR_STAGING_BASE,
+        _ => map.staging_sram_offset,
+    };
     let substitutions = [
         // Start of MCU SRAM. MCU ROM will jump here.
         ("@KERNEL_FLASH_START@", map.sram_offset),
@@ -142,6 +153,7 @@ fn main() {
         ("@I3C_IRQ@", i3c_irq),
         // Handoff table from the MCU ROM
         ("@HANDOFF_BASE@", map.handoff_offset),
+        ("@STAGING_BASE@", staging_base),
     ];
 
     let mut rendered =

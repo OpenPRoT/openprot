@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use caliptra_auth_man_gen::{
     AuthManifestGenerator, AuthManifestGeneratorConfig, AuthManifestGeneratorKeyConfig,
 };
@@ -46,6 +46,12 @@ enum AuthManifestCommands {
         /// <path>,<load_addr>,<staging_addr>,<image_id>,<exec_bit>[,<component_id>]
         #[arg(long = "mcu_image")]
         mcu_image: String,
+
+        /// SoC image, as
+        /// <path>,<load_addr>,<staging_addr>,<image_id>,<exec_bit>[,<component_id>].
+        /// Can be given more than once.
+        #[arg(long = "soc_image")]
+        soc_images: Vec<String>,
 
         /// Platform ("emulator" or "fpga") used to derive default MCU image
         /// load/staging addresses when --mcu_image only specifies a path.
@@ -161,6 +167,15 @@ fn parse_addr(s: &str) -> Result<u64> {
     }
 }
 
+/// Value of the image source flag of the MCU image's metadata: Caliptra
+/// takes the digest of the image from the request.
+const IMAGE_SOURCE_IN_REQUEST: u32 = 1;
+
+/// Value of the image source flag of a SoC image's metadata, as in upstream
+/// `CaliptraBuilder::get_soc_manifest_metadata`: Caliptra hashes the image
+/// at its load address.
+const IMAGE_SOURCE_LOAD_ADDRESS: u32 = 2;
+
 fn create_image_metadata(
     image_path: &PathBuf,
     load_addr: u64,
@@ -168,13 +183,12 @@ fn create_image_metadata(
     image_id: u32,
     exec_bit: u32,
     component_id: u32,
+    image_source: u32,
 ) -> Result<AuthManifestImageMetadata> {
-    const IMAGE_SOURCE_IN_REQUEST: u32 = 1;
-
     let data = std::fs::read(image_path)?;
     let mut flags = ImageMetadataFlags(0);
     flags.set_ignore_auth_check(false);
-    flags.set_image_source(IMAGE_SOURCE_IN_REQUEST);
+    flags.set_image_source(image_source);
     flags.set_exec_bit(exec_bit);
 
     let crypto = Crypto::default();
@@ -274,6 +288,7 @@ fn main() -> Result<()> {
         Commands::AuthManifest { subcommand } => match subcommand {
             AuthManifestCommands::Create {
                 mcu_image,
+                soc_images,
                 platform,
                 output,
                 ..
@@ -288,9 +303,27 @@ fn main() -> Result<()> {
                     image_id,
                     exec_bit,
                     component_id,
+                    IMAGE_SOURCE_IN_REQUEST,
                 )?;
 
-                let manifest_bytes = create_auth_manifest(vec![metadata])?;
+                let mut metadata_list = vec![metadata];
+                for soc_image in &soc_images {
+                    // Without a platform, the image needs all of its fields.
+                    let (path, load_addr, staging_addr, image_id, exec_bit, component_id) =
+                        parse_image_cfg(soc_image, None)
+                            .with_context(|| format!("--soc_image {soc_image:?}"))?;
+                    metadata_list.push(create_image_metadata(
+                        &path,
+                        load_addr,
+                        staging_addr,
+                        image_id,
+                        exec_bit,
+                        component_id,
+                        IMAGE_SOURCE_LOAD_ADDRESS,
+                    )?);
+                }
+
+                let manifest_bytes = create_auth_manifest(metadata_list)?;
                 std::fs::write(&output, &manifest_bytes)?;
                 Ok(())
             }

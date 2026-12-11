@@ -113,13 +113,22 @@ def _caliptra_mcu_image_impl(ctx):
     bin_file = system_image_info.bin
     platform = "fpga" if ctx.attr.interface == "fpga" else "emulator"
 
+    soc_image_files = []
+    soc_image_args = []
+    for target, config in ctx.attr.soc_images.items():
+        files = target.files.to_list()
+        if len(files) != 1:
+            fail("SoC image {} must be a single file".format(target.label))
+        soc_image_files.append(files[0])
+        soc_image_args.append("--soc_image={},{}".format(files[0].path, config))
+
     manifest = ctx.actions.declare_file("{}.manifest".format(ctx.attr.name))
     ctx.actions.run(
         inputs = [
             bin_file,
             ctx.file.caliptra_rom,
             ctx.file.caliptra_firmware,
-        ],
+        ] + soc_image_files,
         outputs = [manifest],
         executable = ctx.executable._signer,
         env = {"RUST_BACKTRACE": "1"},
@@ -132,7 +141,7 @@ def _caliptra_mcu_image_impl(ctx):
             "--caliptra_firmware={}".format(ctx.file.caliptra_firmware.path),
             "--vendor_pk_hash={}".format(ctx.attr.vendor_pk_hash),
             "--output={}".format(manifest.path),
-        ],
+        ] + soc_image_args,
     )
 
     # JSON map of boot inputs, read by //product/caliptra_mcu/tooling:test_boot_files.
@@ -188,6 +197,13 @@ _caliptra_mcu_image = rule(
         "mcu_rom": attr.label(
             allow_single_file = True,
             mandatory = True,
+        ),
+        "soc_images": attr.label_keyed_string_dict(
+            allow_files = True,
+            doc = "SoC images that the SoC manifest lists after the MCU image. " +
+                  "The value of an image is " +
+                  "`<load_addr>,<staging_addr>,<image_id>,<exec_bit>[,<component_id>]`, " +
+                  "with addresses on Caliptra's AXI bus.",
         ),
         "vendor_pk_hash": attr.string(
             default = DEFAULT_VENDOR_PK_HASH,
