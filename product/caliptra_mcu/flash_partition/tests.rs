@@ -486,3 +486,23 @@ fn new_rejects_windows_that_partly_overlap() {
         overlap,
     );
 }
+
+#[test]
+fn the_devices_are_the_ones_the_windows_use() {
+    let server = server();
+    let last = WINDOWS.len() - 1;
+    let window = WINDOWS[last];
+    assert_eq!((window.device, window.offset), (1, LARGE));
+
+    // Data put on the device at the window's offset is the window's address 0.
+    server.borrow_mut().devices_mut()[window.device].data[window.offset..window.offset + 4]
+        .copy_from_slice(&[1, 2, 3, 4]);
+    let mut buf = [0; 4];
+    client(&server, last).read(addr(0), &mut buf).ok().unwrap();
+    assert_eq!(buf, [1, 2, 3, 4]);
+
+    // The other device is not the one at that offset.
+    let mut other = [0; 4];
+    client(&server, 0).read(addr(0), &mut other).ok().unwrap();
+    assert_ne!(other, buf);
+}

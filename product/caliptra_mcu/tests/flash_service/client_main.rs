@@ -4,17 +4,20 @@
 //! Erases, programs and reads back each of the two flash devices through the
 //! flash service, checks that the devices do not affect each other, and checks
 //! that the server rejects requests outside the flash or not aligned to an
-//! erase block.
+//! erase block. It also checks that a reply too large for the client's receive
+//! buffer comes back empty.
 
 #![no_main]
 #![no_std]
 
 use app_flash_client::handle;
 use hal_flash::{Flash, FlashAddress};
+use openprot_flash_api::IPC_OP_FLASH_GET_INFO;
 use openprot_flash_client_ipc::{ChannelTransport, FlashIpcClient};
 use pw_status::{Error, Result};
+use userspace::time::Instant;
 use userspace::{entry, syscall};
-use util_ipc::IpcHandle;
+use util_ipc::{IpcHandle, IpcInitiator};
 use veer_flash::{ERASE_SIZE, PAGE_SIZE};
 
 // The second erase block.
@@ -100,7 +103,22 @@ fn verify(channel: u32, seed: u8) -> core::result::Result<(), &'static str> {
 
 // The devices are independent: erasing and programming the second one must not
 // change the first.
+/// A reply larger than the client's receive buffer cannot be delivered. The
+/// server answers with an empty reply instead, so the call returns and the
+/// server does not run the request again.
+fn reply_that_does_not_fit() -> core::result::Result<(), &'static str> {
+    let opcode = u32::from(IPC_OP_FLASH_GET_INFO).to_le_bytes();
+    // The geometry reply is a status and three words, 16 bytes.
+    let mut recv = [0u8; 4];
+    match IpcHandle::new(handle::FLASH).transact(&opcode[..], &mut recv[..], Instant::MAX) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err("a reply that does not fit was not replaced by an empty one"),
+        Err(_) => Err("the request with a small receive buffer failed"),
+    }
+}
+
 fn run_both() -> core::result::Result<(), &'static str> {
+    reply_that_does_not_fit()?;
     run(handle::FLASH, PRIMARY_SEED)?;
     run(handle::FLASH_SECONDARY, SECONDARY_SEED)?;
     verify(handle::FLASH, PRIMARY_SEED)?;
