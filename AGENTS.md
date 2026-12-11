@@ -24,7 +24,7 @@ Wildcard builds need the tag filters: `//...` includes hardware-only and verilat
 - Repository layout, placement rules, targets, images, emulator configs, and Pigweed and crate pinning: `docs/src/architecture.md` and the per-directory `README.md` files.
 - Coding style (Rust, Python, Starlark, C/C++): `docs/src/coding-style.md`.
 - Review rules and forbidden patterns: `.github/copilot-instructions.md`.
-- Reviewing public Rust APIs by their contract (preconditions, failure and error semantics, concurrency, invariants): `docs/src/api-contract-review.md`.
+- Reviewing public Rust APIs by their contract (input requirements, failure and error semantics, blocking behavior, ownership and invariants): `docs/src/api-contract-review.md`.
 - Contribution process, RFCs, and CLA: `docs/src/contributing.md` and `docs/src/development-process.md`.
 - Steps from branch to merged pull request (tests to run, prose editing, commit and PR description format, pushing, review updates): `docs/src/pr-workflow.md`.
 - Pigweed integration: `docs/src/design/pigweed-overview.md`.
