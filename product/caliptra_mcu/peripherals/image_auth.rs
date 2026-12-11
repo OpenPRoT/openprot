@@ -16,9 +16,8 @@
 //! - `GET_IMAGE_INFO` returns the metadata entry of an image.
 //! - `AUTHORIZE_AND_STASH` compares an image with its metadata entry.
 //!   Caliptra takes the digest of the image from the request, or computes it
-//!   from the memory at the load address or the staging address. The driver
-//!   sets the `SKIP_STASH` flag of the command, so Caliptra adds no
-//!   measurement of the image to its DPE.
+//!   from the memory at the load address or the staging address. On request
+//!   it also adds the digest to its DPE as a measurement.
 //!
 //! The driver implements the traits of [`openprot_hal_blocking::image_auth`]
 //! with these commands. It uses the metadata of the SoC manifest only, and
@@ -31,6 +30,12 @@
 //! [`Evidence::AtLoadAddress`] and [`Evidence::AtStagingAddress`] Caliptra
 //! hashes the image before it responds, so the time of the command grows
 //! with the size of the image.
+//!
+//! # Privilege
+//!
+//! Caliptra accepts `AUTHORIZE_AND_STASH` with a measurement only from a
+//! caller of its privilege level 0 (PL0). For another caller it fails the
+//! command, and the kind of the error is `NotPermitted`.
 
 #![no_std]
 
@@ -94,6 +99,11 @@ mod result {
 /// Caliptra's error for a request that it rejects before it executes it.
 const INVALID_PARAMS: u32 = CaliptraError::RUNTIME_MAILBOX_INVALID_PARAMS.0.get();
 
+/// Caliptra's error for a caller that is not of privilege level 0.
+const INCORRECT_PRIVILEGE_LEVEL: u32 = CaliptraError::RUNTIME_INCORRECT_PAUSER_PRIVILEGE_LEVEL
+    .0
+    .get();
+
 /// Caliptra's error for `GET_IMAGE_INFO` of an image without metadata.
 const IMAGE_METADATA_NOT_FOUND: u32 = CaliptraError::RUNTIME_IMAGE_METADATA_NOT_FOUND.0.get();
 
@@ -131,6 +141,9 @@ impl Error for CaliptraImageAuthError {
             Self::Mailbox(MailboxError::CommandFailed(INVALID_PARAMS)) => {
                 ErrorKind::InvalidArgument
             }
+            Self::Mailbox(MailboxError::CommandFailed(INCORRECT_PRIVILEGE_LEVEL)) => {
+                ErrorKind::NotPermitted
+            }
             Self::Mailbox(MailboxError::CommandFailed(_)) => ErrorKind::Internal,
             Self::Mailbox(
                 MailboxError::NoResponse
@@ -150,6 +163,90 @@ pub struct CaliptraImageAuth<'m> {
 impl<'m> CaliptraImageAuth<'m> {
     pub fn new(mailbox: &'m Mailbox) -> Self {
         Self { mailbox }
+    }
+
+    /// Checks that `evidence` matches the metadata entry of `image`, and if
+    /// it does, adds the digest of the image to Caliptra's DPE as a
+    /// measurement with the security version number `svn`.
+    ///
+    /// Returns `Ok` only if the image is authorized and the measurement was
+    /// added. [`AuthorizeImage::authorize`] is the same check without the
+    /// measurement.
+    ///
+    /// Caliptra derives a new default DPE context for the caller from the
+    /// measurement and extends its PCR 31 with it. The keys of the default
+    /// context change with each measurement, so sending the command again
+    /// for the same image changes them again.
+    ///
+    /// For an image whose metadata entry has the `ignore_auth_check` flag,
+    /// Caliptra accepts any evidence. With [`Evidence::Digest`] the
+    /// measurement is then the digest of the caller, which Caliptra has not
+    /// checked.
+    ///
+    /// # Errors
+    ///
+    /// After [`CaliptraImageAuthError::UnknownImage`],
+    /// [`CaliptraImageAuthError::DigestMismatch`], and an error of kind
+    /// [`ErrorKind::Busy`], [`ErrorKind::NotDelivered`],
+    /// [`ErrorKind::InvalidArgument`] or [`ErrorKind::NotPermitted`],
+    /// Caliptra has added no measurement. After any other error it may have
+    /// added one.
+    pub fn authorize_and_stash(
+        &mut self,
+        image: ImageId,
+        evidence: Evidence<'_, Digest<DIGEST_WORDS>>,
+        svn: u32,
+    ) -> Result<(), CaliptraImageAuthError> {
+        self.authorize_request(image, evidence, svn, 0)
+    }
+
+    /// Sends `AUTHORIZE_AND_STASH` with `flags` and returns `Ok` only if
+    /// Caliptra authorized the image.
+    fn authorize_request(
+        &self,
+        image: ImageId,
+        evidence: Evidence<'_, Digest<DIGEST_WORDS>>,
+        svn: u32,
+        flags: u32,
+    ) -> Result<(), CaliptraImageAuthError> {
+        let (digest, source, size) = match evidence {
+            Evidence::Digest(digest) => (
+                RequestPart::Words(&digest.value),
+                ImageHashSource::InRequest,
+                0,
+            ),
+            Evidence::AtLoadAddress { size } => (
+                RequestPart::Zeros(DIGEST_WORDS),
+                ImageHashSource::LoadAddress,
+                size,
+            ),
+            Evidence::AtStagingAddress { size } => (
+                RequestPart::Zeros(DIGEST_WORDS),
+                ImageHashSource::StagingAddress,
+                size,
+            ),
+        };
+        let mut response = [0u32; AUTHORIZE_WORDS];
+        let len = self.mailbox.execute(
+            CommandId::AUTHORIZE_AND_STASH.0,
+            &[
+                RequestPart::Words(&[image.0]),
+                digest,
+                RequestPart::Zeros(CONTEXT_WORDS),
+                RequestPart::Words(&[svn, flags, source as u32, size]),
+            ],
+            &mut [ResponsePart::Words(&mut response)],
+        )?;
+        if len != size_of::<AuthorizeAndStashResp>() {
+            return Err(CaliptraImageAuthError::InvalidResponse);
+        }
+        let [_checksum, _fips_status, result] = response;
+        match result {
+            result::IMAGE_AUTHORIZED => Ok(()),
+            result::IMAGE_NOT_AUTHORIZED => Err(CaliptraImageAuthError::UnknownImage),
+            result::IMAGE_HASH_MISMATCH => Err(CaliptraImageAuthError::DigestMismatch),
+            _ => Err(CaliptraImageAuthError::InvalidResponse),
+        }
     }
 }
 
@@ -201,45 +298,6 @@ impl AuthorizeImage<Sha2_384> for CaliptraImageAuth<'_> {
         image: ImageId,
         evidence: Evidence<'_, Digest<DIGEST_WORDS>>,
     ) -> Result<(), Self::Error> {
-        let (digest, source, size) = match evidence {
-            Evidence::Digest(digest) => (
-                RequestPart::Words(&digest.value),
-                ImageHashSource::InRequest,
-                0,
-            ),
-            Evidence::AtLoadAddress { size } => (
-                RequestPart::Zeros(DIGEST_WORDS),
-                ImageHashSource::LoadAddress,
-                size,
-            ),
-            Evidence::AtStagingAddress { size } => (
-                RequestPart::Zeros(DIGEST_WORDS),
-                ImageHashSource::StagingAddress,
-                size,
-            ),
-        };
-        let flags = AuthAndStashFlags::SKIP_STASH.bits();
-        let mut response = [0u32; AUTHORIZE_WORDS];
-        let len = self.mailbox.execute(
-            CommandId::AUTHORIZE_AND_STASH.0,
-            &[
-                RequestPart::Words(&[image.0]),
-                digest,
-                RequestPart::Zeros(CONTEXT_WORDS),
-                // The SVN, the flags, the source and the image size.
-                RequestPart::Words(&[0, flags, source as u32, size]),
-            ],
-            &mut [ResponsePart::Words(&mut response)],
-        )?;
-        if len != size_of::<AuthorizeAndStashResp>() {
-            return Err(CaliptraImageAuthError::InvalidResponse);
-        }
-        let [_checksum, _fips_status, result] = response;
-        match result {
-            result::IMAGE_AUTHORIZED => Ok(()),
-            result::IMAGE_NOT_AUTHORIZED => Err(CaliptraImageAuthError::UnknownImage),
-            result::IMAGE_HASH_MISMATCH => Err(CaliptraImageAuthError::DigestMismatch),
-            _ => Err(CaliptraImageAuthError::InvalidResponse),
-        }
+        self.authorize_request(image, evidence, 0, AuthAndStashFlags::SKIP_STASH.bits())
     }
 }
