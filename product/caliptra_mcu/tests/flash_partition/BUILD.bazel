@@ -41,9 +41,13 @@ rust_app(
     target_compatible_with = EMULATOR_ONLY,
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/boot_config_ipc",
         "//product/caliptra_mcu/flash_layout",
         "//product/caliptra_mcu/flash_partition",
+        "//product/caliptra_mcu/partition_service",
+        "//product/caliptra_mcu/partition_service:runtime",
         "//product/caliptra_mcu/peripherals:flash",
+        "//util/error",
         "//util/service",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
@@ -60,6 +64,7 @@ rust_app(
     target_compatible_with = EMULATOR_ONLY,
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/boot_config_ipc",
         "//product/caliptra_mcu/flash_layout",
         "//product/caliptra_mcu/peripherals:flash",
         "//services/flash/client-ipc:flash_client_ipc",
