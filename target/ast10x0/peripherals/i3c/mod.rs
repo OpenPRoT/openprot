@@ -68,8 +68,9 @@ pub use types::{
 
 // Hardware interface
 pub use hardware::{
-    dispatch_i3c_irq, register_i3c_irq_handler, Ast1060I3c, HardwareClock, HardwareCore,
-    HardwareFifo, HardwareInterface, HardwareRecovery, HardwareTarget, HardwareTransfer, IsrCtx,
+    dispatch_i3c_irq, register_i3c_irq_handler, take_target_read_done, Ast1060I3c, HardwareClock,
+    HardwareCore, HardwareFifo, HardwareInterface, HardwareRecovery, HardwareTarget,
+    HardwareTransfer, IsrCtx,
 };
 
 // Confined-unsafe MMIO façade (runtime bus selection)
@@ -87,7 +88,7 @@ pub use ccc::{
 pub use ibi::{
     i3c_ibi_work_enqueue_hotjoin, i3c_ibi_work_enqueue_target_da_assignment,
     i3c_ibi_work_enqueue_target_irq, i3c_ibi_work_enqueue_target_master_write,
-    i3c_ibi_workq_consumer, IbiConsumer, IbiWork,
+    i3c_ibi_workq_consumer, IbiConsumer, IbiWork, IBI_MWR_DATA_MAX,
 };
 
 // Constants (wildcard export for convenience)

@@ -17,6 +17,8 @@
 //!   server's ring, `interrupt_ack`s, and raises `USER` on the client channel so
 //!   a parked client wakes. On `ResponseRead` the staged transmit was consumed
 //!   by the controller, so the runtime lets the next `Send` through.
+//!   A target that holds more events in its own queue says so
+//!   (`has_pending_events`), and the loop asks it again before it waits.
 //! - **IPC** — the loop returns a request, already read; the runtime dispatches
 //!   it and replies. A `Recv` that consumes a frame also updates `USER`: it stays
 //!   asserted while frames remain and clears when the ring is empty; the IRQ path
@@ -164,6 +166,82 @@ fn discard_if_expired<T: I3cTarget, const RING: usize>(
     }
 }
 
+/// Ask the target for its next event and handle it.
+///
+/// One call to `on_interrupt` reports one event. A target that holds more says
+/// so (`has_pending_events`), and `run` comes back for the next one before it
+/// waits, so an event never waits for an interrupt that nothing will raise, and
+/// this runtime sets no limit on how a target reports its events.
+fn service_event<T: I3cTarget, const RING: usize>(
+    srv: &mut Server<T, RING>,
+    trace: &mut Trace,
+    staged_deadline: &mut Option<Instant>,
+) {
+    match srv.target.on_interrupt() {
+        Ok(TargetEvent::InboundReady) => {
+            trace.record(kind::INBOUND_READY, 0);
+            // Drain every frame the IRQ covers into the ring; a single
+            // RX-descriptor interrupt can stand for more than one
+            // hardware frame. Stop on Empty.
+            let mut dropped = false;
+            loop {
+                match srv.latch_inbound() {
+                    Ok(Inbound::Latched) => {
+                        trace.record(kind::LATCHED, srv.newest_frame_len());
+                        if let Some(desc) = srv.target.take_rx_error() {
+                            trace.dump(desc);
+                        }
+                        continue;
+                    }
+                    Ok(Inbound::DroppedFull) => {
+                        trace.record(kind::DROPPED, 0);
+                        dropped = true;
+                        continue;
+                    }
+                    Ok(Inbound::Empty) => break,
+                    Err(_) => {
+                        pw_log::error!("i3c read_frame failed");
+                        break;
+                    }
+                }
+            }
+            if dropped {
+                pw_log::error!("i3c inbound ring full; frame(s) dropped");
+            }
+        }
+        Ok(TargetEvent::ResponseRead) => {
+            trace.record(kind::RESPONSE_READ, 0);
+            // The controller read the staged response: the next
+            // `Send` can be staged.
+            srv.notify_response_read();
+            *staged_deadline = None;
+        }
+        // A response framed for the old address would fail the
+        // controller's PEC check, so drop it. The next `Send` is
+        // told (`Discarded`).
+        Ok(TargetEvent::AddressAssigned(_) | TargetEvent::AddressLost) => {
+            match srv.address_changed() {
+                Ok(true) => {
+                    pw_log::error!("i3c address changed; staged response discarded");
+                    *staged_deadline = None;
+                }
+                Ok(false) => {}
+                Err(_) => pw_log::error!("i3c cancel_response failed"),
+            }
+        }
+        Ok(_) => trace.record(kind::OTHER_EVENT, 0),
+        Err(_) => pw_log::error!("i3c on_interrupt failed"),
+    }
+}
+
+/// Raise `USER` on the client channel while a frame waits. This ORs `USER` onto
+/// the channel without disturbing `READABLE`.
+fn wake_client_if_frame<T: I3cTarget, const RING: usize>(srv: &Server<T, RING>) {
+    if srv.has_frame() && syscall::object_set_peer_user_signal(srv.channel, true).is_err() {
+        pw_log::error!("object_set_peer_user_signal failed");
+    }
+}
+
 /// Run the I3C server loop until a fatal error.
 ///
 /// Serves the one IPC channel `srv.channel` and wakes on `irq_signals` of
@@ -206,83 +284,39 @@ pub fn run<T: I3cTarget, const RING: usize>(
         // never discarded.
         discard_if_expired(srv, &mut staged_deadline);
 
-        match service.next(staged_deadline.unwrap_or(Instant::MAX), &mut request_buf)? {
+        // A target that holds events in software gets its next turn without
+        // waiting: nothing will raise an interrupt for them. A wait that ends at
+        // once still returns a request or an interrupt that is already ready, so
+        // the target cannot starve a client.
+        let wait_until = if srv.target.has_pending_events() {
+            SystemClock::now()
+        } else {
+            staged_deadline.unwrap_or(Instant::MAX)
+        };
+
+        match service.next(wait_until, &mut request_buf)? {
             // The staged response was not read in time: give up on it so the
             // next `Send` is not refused for good.
             Event::Deadline => {
                 trace.record(kind::DEADLINE, 0);
                 discard_if_expired(srv, &mut staged_deadline);
+                // Or the target has another event to report.
+                if srv.target.has_pending_events() {
+                    service_event(srv, &mut trace, &mut staged_deadline);
+                    wake_client_if_frame(srv);
+                }
             }
 
             // ---- I3C hardware IRQ: decode, latch an inbound frame, wake client ----
             Event::Source(_) => {
                 trace.record(kind::IRQ, 0);
-                match srv.target.on_interrupt() {
-                    Ok(TargetEvent::InboundReady) => {
-                        trace.record(kind::INBOUND_READY, 0);
-                        // Drain every frame the IRQ covers into the ring; a single
-                        // RX-descriptor interrupt can stand for more than one
-                        // hardware frame. Stop on Empty.
-                        let mut dropped = false;
-                        loop {
-                            match srv.latch_inbound() {
-                                Ok(Inbound::Latched) => {
-                                    trace.record(kind::LATCHED, srv.newest_frame_len());
-                                    if let Some(desc) = srv.target.take_rx_error() {
-                                        trace.dump(desc);
-                                    }
-                                    continue;
-                                }
-                                Ok(Inbound::DroppedFull) => {
-                                    trace.record(kind::DROPPED, 0);
-                                    dropped = true;
-                                    continue;
-                                }
-                                Ok(Inbound::Empty) => break,
-                                Err(_) => {
-                                    pw_log::error!("i3c read_frame failed");
-                                    break;
-                                }
-                            }
-                        }
-                        if dropped {
-                            pw_log::error!("i3c inbound ring full; frame(s) dropped");
-                        }
-                    }
-                    Ok(TargetEvent::ResponseRead) => {
-                        trace.record(kind::RESPONSE_READ, 0);
-                        // The controller read the staged response: the next
-                        // `Send` can be staged.
-                        srv.notify_response_read();
-                        staged_deadline = None;
-                    }
-                    // A response framed for the old address would fail the
-                    // controller's PEC check, so drop it. The next `Send` is
-                    // told (`Discarded`).
-                    Ok(TargetEvent::AddressAssigned(_) | TargetEvent::AddressLost) => {
-                        match srv.address_changed() {
-                            Ok(true) => {
-                                pw_log::error!("i3c address changed; staged response discarded");
-                                staged_deadline = None;
-                            }
-                            Ok(false) => {}
-                            Err(_) => pw_log::error!("i3c cancel_response failed"),
-                        }
-                    }
-                    Ok(_) => trace.record(kind::OTHER_EVENT, 0),
-                    Err(_) => pw_log::error!("i3c on_interrupt failed"),
-                }
+                service_event(srv, &mut trace, &mut staged_deadline);
                 // The loop does not acknowledge a source, and the IRQ is level
                 // triggered, so ack it or `next` returns it again at once.
                 if syscall::interrupt_ack(srv.irq, irq_signals).is_err() {
                     pw_log::error!("interrupt_ack failed");
                 }
-                if srv.has_frame() {
-                    // ORs USER onto the client channel without disturbing READABLE.
-                    if syscall::object_set_peer_user_signal(srv.channel, true).is_err() {
-                        pw_log::error!("object_set_peer_user_signal failed");
-                    }
-                }
+                wake_client_if_frame(srv);
             }
 
             // ---- client IPC request ----
