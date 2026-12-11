@@ -72,7 +72,7 @@ processor core, and the crates for it are named `veer_…`.
   `veer_flash_partition`, which holds the devices and the windows.
 - **Partition table proxy.** The part of the partition service that runs the
   `BootConfig` operations on the partition table for the clients of table
-  channels.
+  channels: `BootConfigServer`, in `veer_boot_config_ipc`.
 - **Permission.** For one table channel, the list of changes to the partition
   table that its client may make.
 
@@ -172,6 +172,12 @@ request at a time, so a long erase for one client delays the others.
 Clients call the `BootConfig` operations on the partition table over IPC, and the
 partition service runs them on the two devices it owns. The bytes on flash, and
 what the caliptra-mcu-sw ROM reads, do not change.
+
+`veer_boot_config_ipc` has both sides, and neither uses the kernel.
+`BootConfigServer` is a `util_transport::Dispatch` that the partition service
+runs for each table request. `BootConfigClient` implements `BootConfig` over a
+`util_transport::Transport`, such as `util_ipc::ChannelTransport` on a kernel
+channel.
 
 ### Operations and who calls them
 

@@ -33,10 +33,9 @@ rust_library(
     ],
 )
 
-# veer_flash_layout for host tools, built against the host copies of the
-# caliptra-mcu-sw crates. The tooling writes the partition table that the
-# emulator's MCU ROM reads with it, the same code that writes the table on the
-# device.
+# veer_flash_layout built for the host, against the host copies of the
+# caliptra-mcu-sw crates, as its host test is. Host tools and tests use it to
+# read and write the partition table with the code that runs on the device.
 rust_library(
     name = "flash_layout_host",
     srcs = [
