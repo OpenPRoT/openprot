@@ -79,15 +79,19 @@ const _: () = assert!(
 // result.
 const _: () = assert!(AUTHORIZE_WORDS == 3);
 
-/// Results of `AUTHORIZE_AND_STASH`, from caliptra-sw
-/// `runtime/src/authorize_and_stash.rs`.
+/// Results of `AUTHORIZE_AND_STASH`. Caliptra uses the values of
+/// `FirmwareVerifyResult` for the first two.
 mod result {
+    use caliptra_api::mailbox::FirmwareVerifyResult;
+
     /// The digest matches the metadata entry, or the entry has the
     /// `ignore_auth_check` flag.
-    pub const IMAGE_AUTHORIZED: u32 = 0xDEAD_C0DE;
+    pub const IMAGE_AUTHORIZED: u32 = FirmwareVerifyResult::Success as u32;
     /// The metadata has no entry for the image.
-    pub const IMAGE_NOT_AUTHORIZED: u32 = 0x2152_3F21;
-    /// The digest differs from the metadata entry.
+    pub const IMAGE_NOT_AUTHORIZED: u32 = FirmwareVerifyResult::Failure as u32;
+    /// The digest differs from the metadata entry. The value is from
+    /// caliptra-sw `runtime/src/authorize_and_stash.rs`; `caliptra-api`
+    /// does not define it.
     pub const IMAGE_HASH_MISMATCH: u32 = 0x8BFB_95CB;
 }
 
