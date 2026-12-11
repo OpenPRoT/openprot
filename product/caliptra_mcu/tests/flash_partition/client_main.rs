@@ -6,7 +6,11 @@
 //! window is not visible through the windows of other partitions, a window on
 //! the same range as another sees the same data, a request outside a window
 //! fails, and a read-only window fails an erase and a program without changing
-//! the data.
+//! the data. It also runs the partition table's boot configuration operations
+//! on the channel of the firmware update and on the channel of the image
+//! loader, checks that each may make only its own changes, and that the changes
+//! reach the other channel and leave the windows' data alone. A table reply too
+//! large for the client's receive buffer comes back empty.
 
 #![no_main]
 #![no_std]
@@ -15,10 +19,14 @@ use app_flash_partition_client::handle;
 use hal_flash::{Flash, FlashAddress};
 use openprot_flash_client_ipc::{ChannelTransport, FlashIpcClient};
 use pw_status::{Error, Result};
+use userspace::time::Instant;
 use userspace::{entry, syscall};
-use util_ipc::IpcHandle;
+use util_ipc::ChannelTransport as TableTransport;
+use util_ipc::{IpcHandle, IpcInitiator};
+use veer_boot_config_ipc::wire::IPC_OP_GET_ACTIVE_PARTITION;
+use veer_boot_config_ipc::BootConfigClient;
 use veer_flash::ERASE_SIZE;
-use veer_flash_layout::Partition;
+use veer_flash_layout::{BootConfig, BootConfigError, Partition, PartitionId, PartitionStatus};
 
 const DATA_LEN: usize = 48;
 
@@ -116,6 +124,187 @@ fn read_only_window(seed: u8) -> core::result::Result<(), &'static str> {
     check::<DATA_LEN>(&mut flash, pattern(seed))
 }
 
+fn boot_config(channel: u32) -> BootConfigClient<TableTransport<IpcHandle>> {
+    BootConfigClient::new(TableTransport::new(IpcHandle::new(channel)))
+}
+
+/// Fails with `what` unless `got` is `Ok(want)`.
+fn is<T: PartialEq>(
+    got: core::result::Result<T, BootConfigError>,
+    want: T,
+    what: &'static str,
+) -> core::result::Result<(), &'static str> {
+    match got {
+        Ok(value) if value == want => Ok(()),
+        _ => Err(what),
+    }
+}
+
+/// Fails with `what` unless the service refused the request. A request that is
+/// not permitted is `BootConfigError::Unknown`.
+fn refused<T>(
+    got: core::result::Result<T, BootConfigError>,
+    what: &'static str,
+) -> core::result::Result<(), &'static str> {
+    match got {
+        Err(BootConfigError::Unknown) => Ok(()),
+        _ => Err(what),
+    }
+}
+
+/// The partition table that the server wrote has A active and valid, B invalid
+/// and rollback enabled. The firmware update's channel may mark a partition
+/// invalid or valid, and the image loader's channel may mark one boot successful
+/// and make A or B active. A change on one channel is visible on the other, and
+/// a change that is not permitted changes nothing.
+/// A table reply larger than the client's receive buffer cannot be delivered.
+/// The service answers with an empty reply instead, so the call returns, and
+/// the service goes on to serve the next request.
+fn reply_that_does_not_fit() -> core::result::Result<(), &'static str> {
+    let opcode = u32::from(IPC_OP_GET_ACTIVE_PARTITION).to_le_bytes();
+    // The reply is a status and the partition, 8 bytes.
+    let mut recv = [0u8; 4];
+    match IpcHandle::new(handle::BOOT_CONFIG_LOADER).transact(
+        &opcode[..],
+        &mut recv[..],
+        Instant::MAX,
+    ) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err("a table reply that does not fit was not replaced by an empty one"),
+        Err(_) => Err("the table request with a small receive buffer failed"),
+    }
+}
+
+fn partition_table() -> core::result::Result<(), &'static str> {
+    reply_that_does_not_fit()?;
+    use PartitionId::{A, B};
+    use PartitionStatus::{BootSuccessful, Invalid, Valid};
+    let mut update = boot_config(handle::BOOT_CONFIG_UPDATE);
+    let mut loader = boot_config(handle::BOOT_CONFIG_LOADER);
+
+    is(
+        loader.get_active_partition(),
+        A,
+        "the first table does not have A active",
+    )?;
+    is(
+        loader.get_partition_status(A),
+        Valid,
+        "the first table does not have A valid",
+    )?;
+    is(
+        loader.get_partition_status(B),
+        Invalid,
+        "the first table does not have B invalid",
+    )?;
+    is(
+        update.is_rollback_enabled(),
+        true,
+        "the first table does not enable rollback",
+    )?;
+    is(
+        loader.get_boot_count(A),
+        0,
+        "the first table has a boot count",
+    )?;
+
+    // The firmware update marks the inactive partition invalid, then valid.
+    is(
+        update.get_inactive_partition(),
+        B,
+        "the inactive partition is not B",
+    )?;
+    is(
+        update.set_partition_status(B, Invalid),
+        (),
+        "update: invalid failed",
+    )?;
+    is(
+        update.set_partition_status(B, Valid),
+        (),
+        "update: valid failed",
+    )?;
+    is(
+        loader.get_pending_partition(),
+        B,
+        "the update is not pending",
+    )?;
+
+    refused(
+        update.set_partition_status(B, BootSuccessful),
+        "update marked boot successful",
+    )?;
+    refused(update.set_active_partition(B), "update made B active")?;
+    refused(
+        update.increment_boot_count(A),
+        "update incremented a boot count",
+    )?;
+    refused(
+        update.set_rollback_enable(false),
+        "update disabled rollback",
+    )?;
+    is(
+        loader.get_active_partition(),
+        A,
+        "a refused request changed the active partition",
+    )?;
+    is(
+        loader.get_boot_count(A),
+        0,
+        "a refused request changed a boot count",
+    )?;
+    is(
+        loader.is_rollback_enabled(),
+        true,
+        "a refused request changed rollback",
+    )?;
+
+    // The image loader marks B boot successful and makes it active.
+    is(
+        loader.set_partition_status(B, BootSuccessful),
+        (),
+        "loader: boot successful failed",
+    )?;
+    is(
+        loader.set_active_partition(B),
+        (),
+        "loader: set active failed",
+    )?;
+    is(
+        update.get_active_partition(),
+        B,
+        "update does not see B active",
+    )?;
+    is(
+        update.get_inactive_partition(),
+        A,
+        "update does not see A inactive",
+    )?;
+    is(
+        update.get_partition_status(B),
+        BootSuccessful,
+        "update does not see B boot successful",
+    )?;
+
+    refused(
+        loader.set_partition_status(B, Valid),
+        "loader marked B valid",
+    )?;
+    refused(
+        loader.set_active_partition(PartitionId::None),
+        "loader cleared the active partition",
+    )?;
+    refused(
+        loader.set_rollback_enable(false),
+        "loader disabled rollback",
+    )?;
+    is(
+        update.get_active_partition(),
+        B,
+        "a refused request changed the active partition",
+    )
+}
+
 const IMAGE_A_SEED: u8 = 0x11;
 const IMAGE_B_SEED: u8 = 0x22;
 const STAGING_SEED: u8 = 0x44;
@@ -127,7 +316,9 @@ fn run() -> core::result::Result<(), &'static str> {
     write_window(handle::IMAGE_B, Partition::ImageB, IMAGE_B_SEED)?;
     write_window(handle::STAGING, Partition::Staging, STAGING_SEED)?;
     write_window(handle::CERT_STORE, Partition::CertStore, CERT_STORE_SEED)?;
-    // The windows do not affect each other: each still holds its own data.
+    // The table's changes erase and program only the table's partition, so
+    // each window still holds its own data.
+    partition_table()?;
     verify(handle::IMAGE_A, IMAGE_A_SEED)?;
     verify(handle::IMAGE_B, IMAGE_B_SEED)?;
     verify(handle::STAGING, STAGING_SEED)?;
