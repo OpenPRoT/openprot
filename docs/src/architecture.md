@@ -166,8 +166,8 @@ test/runner tooling.
 - `product/caliptra_mcu/` — Caliptra VeeR-EL2. Built on `pw_kernel`. Tests under
   `product/caliptra_mcu/tests/` run on the Caliptra emulator with
   `bazel test //product/caliptra_mcu/...` and on a VCK190 FPGA with
-  `bazel test --config=fpga //product/caliptra_mcu/...`; see
-  [`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md).
+  `bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/...`; see
+  [`product/caliptra_mcu/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md).
 
 When adding a new target, prefer the `defs.bzl` helpers in its directory over
 hand-rolled `rust_binary` rules, and always set `target_compatible_with =

@@ -33,20 +33,14 @@ use caliptra_ss_registers::i3c;
 use i3c::bits::{InterruptEnable, InterruptStatus, Status, StbyCrDeviceAddr, TtiResetControl};
 use tock_registers::fields::FieldValue;
 use tock_registers::LocalRegisterCopy;
-pub use veer_mmio::{Mmio, MmioBlock, Register};
-// I3C register block base for the selected target type, from upstream
-// caliptra-mcu-sw's memory maps (same selection as product/caliptra_mcu's kernel config).
-#[cfg(feature = "ast1080")]
-use ast1080_memory_map::{AST1080_MCU_STRAPS as MCU_STRAPS, AST1080_MEMORY_MAP as MCU_MEMORY_MAP};
-#[cfg(not(any(feature = "fpga", feature = "ast1080")))]
-use caliptra_mcu_config_emulator::{
-    EMULATOR_MCU_STRAPS as MCU_STRAPS, EMULATOR_MEMORY_MAP as MCU_MEMORY_MAP,
-};
-#[cfg(feature = "fpga")]
-use caliptra_mcu_config_fpga::{FPGA_MCU_STRAPS as MCU_STRAPS, FPGA_MEMORY_MAP as MCU_MEMORY_MAP};
+// The memory map and straps of the product, which give the base of the I3C
+// register block.
+#[cfg(target_os = "none")]
+use caliptra_mcu_product::{MCU_MEMORY_MAP, MCU_STRAPS};
 use openprot_hal_blocking::i3c_hardware::{
     DynamicAddress, I3cTarget, I3cTargetConfig, TargetEvent,
 };
+pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Largest private read or write the TTI carries: its TX and RX data FIFOs are
 /// 64 DWORDs. Matches caliptra-mcu-sw's `MAX_READ_WRITE_SIZE`.
@@ -174,10 +168,12 @@ pub struct CaliptraI3cTarget<M: Mmio<Reg> = MmioBlock<Reg>> {
 /// The register block base of the I3C core the straps select: `i3c1` when
 /// `active_i3c` is 1, otherwise `i3c0`. This is how the MCU ROM reads the strap,
 /// so an out-of-range value is core 0.
+#[cfg(any(target_os = "none", test))]
 const fn core_base(i3c0: u32, i3c1: u32, active_i3c: u8) -> usize {
     (if active_i3c == 1 { i3c1 } else { i3c0 }) as usize
 }
 
+#[cfg(target_os = "none")]
 impl CaliptraI3cTarget<MmioBlock<Reg>> {
     /// Construct the driver over the Caliptra-SS I3C core that the platform
     /// straps select for MCTP (`active_i3c`): core 0, or core 1.

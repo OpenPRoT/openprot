@@ -25,7 +25,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 rust_binary(
@@ -37,9 +37,9 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/caliptra_mcu:config",
-        "//product/caliptra_mcu:entry",
-        "//product/caliptra_mcu/peripherals:wdt",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip:entry",
+        "//product/caliptra_mcu/chip/peripherals:wdt",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",
@@ -84,10 +84,10 @@ rust_process(
     deps = [
         ":pldm_update_ids",
         "//hal/blocking",
-        "//product/caliptra_mcu:config",
-        "//product/caliptra_mcu/peripherals:mailbox",
-        "//product/caliptra_mcu/peripherals:mci",
-        "//product/caliptra_mcu/peripherals:sha",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//product/caliptra_mcu/chip/peripherals:mci",
+        "//product/caliptra_mcu/chip/peripherals:sha",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_i3c_ids",
         "//services/mctp/client-ipc:mctp_client_ipc",
         "//services/pldm:pldm_service",
@@ -105,7 +105,6 @@ veer_system_image(
     name = "pldm_image",
     apps = [":pldm"],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )

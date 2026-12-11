@@ -87,10 +87,10 @@ bazel test //product/caliptra_mcu/tests/flash:flash_test_emulator
 ```
 
 ```bash
-bazel test --config=fpga --test_output=streamed //product/caliptra_mcu/tests/flash:flash_test_fpga
+bazel test --config=caliptra_mcu_fpga --test_output=streamed //product/caliptra_mcu/tests/flash:flash_test_fpga
 ```
 
-[`product/caliptra_mcu/tooling/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/fpga/README.md)
+[`product/caliptra_mcu/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md)
 describes the board setup and how to write these tests.
 
 A pass on the emulator does not show that a service's memory mappings are

@@ -9,7 +9,7 @@ exceptions and the legacy code are, and how the checks run.
 ## Boundary
 
 The boundary is the crate `veer_mmio`
-([`peripherals/mmio.rs`](peripherals/mmio.rs)). It has three items:
+([`chip/peripherals/mmio.rs`](chip/peripherals/mmio.rs)). It has three items:
 
 - `Register`: a 32-bit register, as its byte offset from the base of its block.
 - `Mmio<R>`: `read` and `write` of the registers `R`.
@@ -28,7 +28,7 @@ generated register struct only for `offset_of!` and never makes a reference to
 one.
 
 ```rust
-// peripherals/wdt.rs  (a driver)
+// chip/peripherals/wdt.rs  (a driver)
 pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 pub enum Reg {
@@ -101,10 +101,11 @@ only the registers it uses:
 
 ## Exceptions
 
-- `entry.rs` (`exit`) and `console.rs` write to the emulator UART, the FPGA
-  debug FIFO and the AST1080 UART at fixed addresses. They are part of the
-  kernel image and have no driver. Each `unsafe` block there has a `SAFETY`
-  comment.
+- The crate of each product (`emulator/product.rs`, `fpga/product.rs` and
+  `ast1080/product.rs`) writes the console output and the exit code of a test
+  to the emulator UART, the FPGA debug FIFO and the AST1080 UART at fixed
+  addresses. That code is part of the kernel image and has no driver. Each
+  `unsafe` block there has a `SAFETY` comment.
 
 Not MMIO here:
 
@@ -122,7 +123,7 @@ Not MMIO here:
 |---|---------|---------|---------|
 | 1 | `Reg` enum over `veer_mmio::MmioBlock`, driver generic over `Mmio<Reg>` | `wdt.rs`, `mci.rs`, `otp.rs`, `lc_ctrl.rs`, `mcu_mbox.rs`, `axi_cdma.rs`, `flash.rs`, `i3c/lib.rs`, `ocp_recovery/ocp_recovery.rs` | Boundary form. Keep. The `unsafe fn new(base)` constructors are legacy. |
 | 2 | `&'static` reference to a tock-registers struct, made from an address and stored in the driver | `mailbox.rs` | Violation, legacy. It has no host tests. |
-| 3 | Volatile access at a fixed address | `entry.rs`, `console.rs` | Allowed only as the exception above. |
+| 3 | Volatile access at a fixed address | `<product>/product.rs` | Allowed only as the exception above. |
 | 4 | Volatile access in an on-device test or benchmark | `tests/**/target.rs`, `syscall_latency/main.rs` | Legacy. See the enforcement section. |
 
 ### Bad and good
@@ -155,7 +156,7 @@ let dev = Device::with_mmio(unsafe { MmioBlock::new(DEVICE_BASE) });
 The Semgrep rule [`mmio.semgrep.yml`](mmio.semgrep.yml) flags `read_volatile` /
 `write_volatile`, integer-to-pointer conversions (`with_exposed_provenance`,
 `without_provenance`, `0x... as *const T`), and `pub unsafe fn new*` outside
-`peripherals/mmio.rs`. The
+`chip/peripherals/mmio.rs`. The
 [`veer-mmio.yml`](../../.github/workflows/veer-mmio.yml) workflow runs it on
 pull requests that change `product/caliptra_mcu/`. It compares against the base
 commit, so only violations the pull request introduces fail, including new lines
@@ -163,7 +164,7 @@ in a file that already has legacy ones.
 
 What it does not cover, so review checks it:
 
-- `tests/`, `entry.rs`, `console.rs` and `handoff.rs` are not scanned. New
+- `tests/`, the `<product>/product.rs` files and `handoff.rs` are not scanned. New
   tests should still use the drivers where they can.
 - Calls to the existing unsafe constructors, references to tock-registers
   structs, and missing `SAFETY` comments.

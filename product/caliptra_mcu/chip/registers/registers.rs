@@ -4,7 +4,7 @@
 //! Caliptra Subsystem register definitions.
 //!
 //! Re-exports the generated firmware register modules from caliptra-mcu-sw so
-//! peripheral drivers in `product/caliptra_mcu/peripherals/` have a single import path.
+//! peripheral drivers in `product/caliptra_mcu/chip/peripherals/` have a single import path.
 
 #![no_std]
 

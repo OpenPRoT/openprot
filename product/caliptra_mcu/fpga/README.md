@@ -18,7 +18,7 @@ through [`caliptra_mcu_hw_model`]:
 | MCU image memory map | emulator | FPGA |
 | Caliptra ROM/FW, MCU ROM | emulator builds | FPGA builds |
 
-`bazel test --config=fpga` cross-compiles the test binaries and FPGA images on
+`bazel test --config=caliptra_mcu_fpga` cross-compiles the test binaries and FPGA images on
 your workstation, then runs each test on the board through
 [`run_remote.sh`](run_remote.sh) (set as `--run_under` in `//.bazelrc`):
 
@@ -58,7 +58,7 @@ Then tell Bazel which board to use. Add this to `.bazelrc-site` at the repo
 root (it's gitignored):
 
 ```
-test:fpga --test_env=VCK190_FPGA_HOST=<ssh-host-or-alias>
+test:caliptra_mcu_fpga --test_env=VCK190_FPGA_HOST=<ssh-host-or-alias>
 ```
 
 Or pass `--test_env=VCK190_FPGA_HOST=<host>` on each command.
@@ -67,24 +67,24 @@ Or pass `--test_env=VCK190_FPGA_HOST=<host>` on each command.
 
 ```sh
 # All FPGA tests.
-bazel test --config=fpga //product/caliptra_mcu/...
+bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/...
 
 # One test, with live output.
-bazel test --config=fpga --test_output=streamed \
+bazel test --config=caliptra_mcu_fpga --test_output=streamed \
     //product/caliptra_mcu/unittest_runner:host_smoke_test_fpga
 
 # Filter Rust #[test] functions inside one target.
-bazel test --config=fpga --test_arg=probe_mci_and_boot \
+bazel test --config=caliptra_mcu_fpga --test_arg=probe_mci_and_boot \
     //product/caliptra_mcu/unittest_runner:host_smoke_test_fpga
 
 # Build everything for the FPGA without a board
-bazel build --config=fpga //product/caliptra_mcu/...
+bazel build --config=caliptra_mcu_fpga //product/caliptra_mcu/...
 
 # The same tests on the emulator. FPGA tests are skipped by default.
 bazel test //product/caliptra_mcu/...
 ```
 
-`--config=fpga` selects tests tagged `fpga`, runs them one at a time, and gives
+`--config=caliptra_mcu_fpga` selects tests tagged `fpga`, runs them one at a time, and gives
 each a 600s timeout. Without it, `fpga` tests are filtered out.
 
 ## Writing tests
@@ -102,7 +102,6 @@ Use `veer_system_image` from `//product/caliptra_mcu:defs.bzl` instead of a plai
 veer_system_image(
     name = "my_feature",
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
 )
 ```
 

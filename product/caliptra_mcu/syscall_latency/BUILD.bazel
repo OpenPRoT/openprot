@@ -17,9 +17,8 @@ rust_app(
     ],
     codegen_crate_name = "app_syscall_latency",
     crate_features = select({
-        "//product/caliptra_mcu:emulator": ["emulator"],
-        "//product/caliptra_mcu:fpga": ["fpga"],
-        "//product/caliptra_mcu:silicon": ["silicon"],
+        "//product/caliptra_mcu/emulator:product": ["emulator"],
+        "//product/caliptra_mcu/fpga:product": ["fpga"],
         "//conditions:default": [],
     }),
     crate_name = "syscall_latency",
@@ -27,7 +26,7 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     deps = [
-        "//product/caliptra_mcu:config",
+        "//product/caliptra_mcu/chip:config",
         "@pigweed//pw_base64/rust:pw_base64",
         "@pigweed//pw_kernel/syscall:syscall_user",
         "@pigweed//pw_kernel/userspace",
@@ -42,7 +41,6 @@ veer_system_image(
         ":syscall_latency",
     ],
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
     system_config = ":system_config",
     tags = ["kernel"],
 )
@@ -51,7 +49,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 veer_system_config(
@@ -76,7 +74,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/caliptra_mcu:entry",
+        "//product/caliptra_mcu/chip:entry",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/lib/memory_config",

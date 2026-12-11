@@ -1,0 +1,30 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "i3c",
+    srcs = ["lib.rs"],
+    crate_name = "caliptra_i3c_target",
+    edition = "2024",
+    deps = [
+        "//hal/blocking",
+        "//product/caliptra_mcu/chip/peripherals:mmio",
+        "//product/caliptra_mcu/chip/registers",
+        "//third_party/caliptra:crate_tock-registers",
+    ] + select({
+        # `CaliptraI3cTarget::new` takes the address of the I3C core from the
+        # product, so it is only in a build for the MCU.
+        "@platforms//os:none": ["//product/caliptra_mcu:product_crate"],
+        "//conditions:default": [],
+    }),
+)
+
+# Host tests of the driver against a fake register block.
+rust_test(
+    name = "i3c_test",
+    crate = ":i3c",
+)

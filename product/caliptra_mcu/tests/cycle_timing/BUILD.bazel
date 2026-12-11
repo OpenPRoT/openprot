@@ -12,14 +12,13 @@ load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_t
 veer_system_image(
     name = "cycle_timing",
     kernel = ":target",
-    platform = "//product/caliptra_mcu:veer",
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/caliptra_mcu:linker_script_template",
+    template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
 veer_system_config(
@@ -41,10 +40,10 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/caliptra_mcu:config",
-        "//product/caliptra_mcu:entry",
-        "//product/caliptra_mcu/peripherals:timers",
-        "//product/caliptra_mcu/peripherals/i3c",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip:entry",
+        "//product/caliptra_mcu/chip/peripherals:timers",
+        "//product/caliptra_mcu/chip/peripherals/i3c",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",
         "@pigweed//pw_kernel/target:target_common",

@@ -7,7 +7,7 @@ agent can use a mailbox only if it is on that bus with the MCU.
 
 This page describes how a mailbox works and what the driver does. The driver
 is
-[`product/caliptra_mcu/peripherals/mcu_mbox.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/peripherals/mcu_mbox.rs),
+[`product/caliptra_mcu/chip/peripherals/mcu_mbox.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/chip/peripherals/mcu_mbox.rs),
 `veer_mcu_mbox`. The OpenPRoT runtime image does not use the mailboxes. It
 does not take the step that opens a mailbox to agents after a reset (see
 [A command](#a-command)), so no agent can send it a command.
@@ -114,8 +114,9 @@ The driver does not use the interrupt of the MCI. Its user can poll
 `request`, or wait for the notification with the `veer_mci` driver.
 
 The driver takes the size of the SRAM from its caller. The sizes of the two
-mailboxes of each product are in
-[`product/caliptra_mcu/tooling/render_system_config.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/tooling/render_system_config.rs).
+mailboxes of a product are `MCU_MBOX_SRAM_SIZES` in the product's crate, for
+example
+[`product/caliptra_mcu/emulator/product.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/emulator/product.rs).
 `veer_system_config` renders them into the system config of an image as
 `@MCU_MBOX0_SRAM_SIZE@` and `@MCU_MBOX1_SRAM_SIZE@`. The image uses a size
 for the memory mapping of the SRAM and gives it to its app as a constant.

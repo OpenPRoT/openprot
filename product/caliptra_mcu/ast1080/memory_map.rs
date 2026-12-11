@@ -4,9 +4,7 @@
 //! AST1080 Caliptra-SS MCU memory map. Upstream caliptra-mcu-sw has no
 //! ast1040/ast1080 platform, so the values come from ASPEED's fork
 //! (platforms/ast1040/config/src/lib.rs, AST1040_MEMORY_MAP), copied in full so
-//! no emulator value is inherited. Shared by the
-//! kernel config and the host-side render_system_config tool.
-#![no_std]
+//! no emulator value is inherited.
 
 use caliptra_mcu_config::{McuMemoryMap, McuStraps, MemoryRegionType};
 

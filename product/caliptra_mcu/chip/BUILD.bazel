@@ -1,0 +1,119 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_build:merge_flags.bzl", "flags_from_dict")
+load("@pigweed//pw_kernel:flags.bzl", "KERNEL_DEVICE_COMMON_FLAGS")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH")
+
+# The Bazel platform of the chip. A product's platform has it as its parent
+# and adds the product's constraint value and flags. Firmware is built for a
+# product's platform, not for this one.
+platform(
+    name = "veer",
+    constraint_values = [
+        ":target_veer",
+        "@pigweed//pw_kernel/arch/riscv:timer_clint",
+        "@pigweed//pw_build/constraints/riscv/extensions:I",
+        "@pigweed//pw_build/constraints/riscv/extensions:M",
+        "@pigweed//pw_build/constraints/riscv/extensions:C",
+        "@pigweed//pw_build/constraints/riscv/extensions:A.not",
+        "@pigweed//pw_build/constraints/rust:no_std",
+        "@platforms//cpu:riscv32",
+        "@platforms//os:none",
+    ],
+    flags = flags_from_dict(
+        KERNEL_DEVICE_COMMON_FLAGS | {
+            "@pigweed//pw_kernel/arch/riscv:veer_pic": True,
+            "@pigweed//pw_kernel/config:kernel_config": "//product/caliptra_mcu/chip:config",
+            "@pigweed//pw_kernel/subsys/console:console_backend": "//product/caliptra_mcu/chip:console",
+            "@pigweed//pw_log/rust:pw_log_backend": "//product/caliptra_mcu/chip:log_backend",
+        },
+    ),
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
+
+config_setting(
+    name = "app",
+    flag_values = {"@pigweed//pw_kernel/userspace:is_app_build": "True"},
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
+
+# Plaintext logs, which host tests match on.
+# A product's platform can set another backend.
+alias(
+    name = "log_backend",
+    # Same kernel/app split as pigweed's own log_backend_basic alias, which is
+    # not visible from here.
+    actual = select({
+        ":app": "@pigweed//pw_kernel/userspace/log_backend:basic",
+        "//conditions:default": "@pigweed//pw_kernel/subsys/console:pw_log_backend_basic",
+    }),
+    tags = ["kernel"],
+    visibility = ["//visibility:public"],
+)
+
+constraint_value(
+    name = "target_veer",
+    constraint_setting = "@pigweed//pw_kernel/target:target",
+    visibility = [
+        "//product/caliptra_mcu:__subpackages__",
+        "//services:__subpackages__",
+    ],
+)
+
+rust_library(
+    name = "entry",
+    srcs = [
+        "entry.rs",
+    ],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        ":config",
+        "//product/caliptra_mcu:product_crate",
+        "//product/caliptra_mcu/chip/peripherals:wdt",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/lib/memory_config",
+        "@rust_crates//:riscv-rt",
+    ],
+)
+
+rust_library(
+    name = "console",
+    srcs = ["console.rs"],
+    crate_name = "console_backend",
+    edition = "2024",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu:product_crate",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_crates//:embedded-io",
+    ],
+)
+
+rust_library(
+    name = "config",
+    srcs = ["config.rs"],
+    crate_name = "kernel_config",
+    edition = "2024",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu:product_crate",
+        "@pigweed//pw_kernel/config:kernel_config_interface",
+        "@pigweed//pw_kernel/lib/memory_config",
+    ],
+)
+
+filegroup(
+    name = "linker_script_template",
+    srcs = ["target.ld.jinja"],
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)

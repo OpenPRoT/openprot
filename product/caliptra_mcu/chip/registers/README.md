@@ -1,4 +1,4 @@
-# product/caliptra_mcu/registers
+# product/caliptra_mcu/chip/registers
 
 Umbrella crate (`caliptra_ss_registers`) that re-exports the generated
 register definitions for every Caliptra Subsystem peripheral.
@@ -14,7 +14,7 @@ base address constant (e.g. `I3C_CSR_ADDR = 0x2000_4000`).
 
 ## Usage
 
-Add `//product/caliptra_mcu/registers` to your `deps` and import the peripheral
+Add `//product/caliptra_mcu/chip/registers` to your `deps` and import the peripheral
 module you need:
 
 ```rust

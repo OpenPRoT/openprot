@@ -15,7 +15,7 @@ rust_library(
     deps = [
         ":mailbox",
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
     ],
 )
 
@@ -93,7 +93,7 @@ rust_library(
     deps = [
         ":mmio",
         "//hal/blocking/flash:driver",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//util/error",
         "//util/types",
         "@pigweed//pw_status/rust:pw_status",
@@ -170,7 +170,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
 )
@@ -189,7 +189,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
         "@rust_caliptra_crates//:caliptra-api",
     ],
@@ -231,7 +231,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
 )
@@ -250,7 +250,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
         "@rust_crates//:bitflags",
     ],
@@ -270,7 +270,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
 )
@@ -356,7 +356,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":mmio",
-        "//product/caliptra_mcu/registers",
+        "//product/caliptra_mcu/chip/registers",
         "//third_party/caliptra:crate_tock-registers",
     ],
 )

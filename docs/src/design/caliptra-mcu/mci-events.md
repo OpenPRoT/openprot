@@ -8,7 +8,7 @@ causes each one, and what the OpenPRoT runtime image does about it.
 
 The code is in two places:
 
-- [`product/caliptra_mcu/peripherals/mci.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/peripherals/mci.rs)
+- [`product/caliptra_mcu/chip/peripherals/mci.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/chip/peripherals/mci.rs)
   is the driver, `veer_mci`. The names in the tables below are its constants.
 - [`product/caliptra_mcu/runtime/target.rs`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/runtime/target.rs)
   is the runtime image. Its kernel enables and handles the MCI interrupt.
@@ -243,7 +243,7 @@ the vector before it starts the image. On the VCK190, the ROM runs again
 after the interrupt and jumps to the image that is in MCU SRAM, which it
 does not load again.
 
-The entry code of the image (`product/caliptra_mcu/entry.rs`) reads the status of the
+The entry code of the image (`product/caliptra_mcu/chip/entry.rs`) reads the status of the
 watchdog before the kernel starts. If timer 2 has timed out, the entry code
 spins and the kernel does not start. The image runs again only after the SoC
 resets or power-cycles the subsystem.
@@ -274,7 +274,7 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 
 | Test | What it checks |
 |---|---|
-| `//product/caliptra_mcu/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
+| `//product/caliptra_mcu/chip/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
 | `//product/caliptra_mcu/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
 
@@ -283,9 +283,9 @@ MCI registers through the hardware model of caliptra-mcu-sw. The last two
 tests have an `_emulator` and an `_fpga` target each:
 
 ```bash
-bazel test //product/caliptra_mcu/peripherals:mci_test
+bazel test //product/caliptra_mcu/chip/peripherals:mci_test
 bazel test //product/caliptra_mcu/tests/mci:mci_test_emulator //product/caliptra_mcu/runtime:runtime_test_emulator
-bazel test --config=fpga //product/caliptra_mcu/tests/mci:mci_test_fpga //product/caliptra_mcu/runtime:runtime_test_fpga
+bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/tests/mci:mci_test_fpga //product/caliptra_mcu/runtime:runtime_test_fpga
 ```
 
 The tests have these limits:
