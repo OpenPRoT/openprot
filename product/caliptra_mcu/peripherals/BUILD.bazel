@@ -149,6 +149,20 @@ rust_library(
 )
 
 rust_library(
+    name = "image_auth",
+    srcs = ["image_auth.rs"],
+    crate_name = "veer_image_auth",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mailbox",
+        "//hal/blocking",
+        "@rust_caliptra_crates//:caliptra-api",
+        "@rust_caliptra_crates//:caliptra-error",
+    ],
+)
+
+rust_library(
     name = "lc_ctrl",
     srcs = ["lc_ctrl.rs"],
     crate_name = "veer_lc_ctrl",
