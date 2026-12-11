@@ -138,6 +138,11 @@ impl ProtCap {
     pub fn advertises(&self, bits: Capabilities) -> bool {
         self.capabilities().contains(bits)
     }
+
+    /// The [`MaxResponseTime`] in byte 13.
+    pub fn max_response_time(&self) -> MaxResponseTime {
+        self.max_response_time
+    }
 }
 
 /// Operations only the device performs.
@@ -287,6 +292,7 @@ mod tests {
             bytes[offset_of!(ProtCap, max_response_time)],
             RESPONSE_TIME.exponent
         );
+        assert_eq!(cap.max_response_time(), RESPONSE_TIME);
         assert_eq!(
             bytes[offset_of!(ProtCap, heartbeat_period)],
             HEARTBEAT.exponent
