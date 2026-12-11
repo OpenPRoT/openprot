@@ -82,6 +82,14 @@ caliptra_boot_artifact(
     visibility = ["//product/caliptra_mcu:__subpackages__"],
 )
 
+# The emulator MCU ROM that boots from flash through the A/B partition table.
+caliptra_boot_artifact(
+    name = "mcu_rom_flash_boot_emulator",
+    interface = "emulator",
+    target = "//third_party/caliptra/caliptra-mcu-sw:mcu_rom_flash_boot_bin",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+)
+
 # ── Canonical FPGA Boot Singletons ──
 
 caliptra_boot_artifact(
