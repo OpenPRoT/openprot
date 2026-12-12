@@ -604,7 +604,7 @@ Protocol error values by refusal:
 | --- | --- |
 | 0x1, unsupported command | a command the Device does not serve (`0x29` to `0x2c`), a write to a read-only command |
 | 0x2, unsupported parameter | a byte value the field does not define or the Device does not support: forced recovery, a reset the Device does not support, interface mastering without interface isolation, image selection 0x2, a CMS at or above the CMS count, an image size above the staging capacity |
-| 0x3, length write error | a write whose length differs from the length of the command |
+| 0x3, length write error | a write whose length differs from the length of the command, an `INDIRECT_FIFO_DATA` write above the max transfer size |
 | 0x4, CRC error | a write whose integrity check fails, latched by the transport server |
 | 0xff, general protocol error | a FIFO command in a state outside `RecoveryMode` and `RecoveryPending`, a `DEVICE_RESET` write refused in `DeviceHealthy` or `RunningRecoveryImage`, an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining, a second `INDIRECT_FIFO_CTRL` write when the `FifoSink` cannot restart |
 
@@ -749,22 +749,19 @@ over PLDM firmware update.
   `AuthenticatedImage` exist only on the `ocp-global-demo-wip` branch.
 - `FifoSink` has no way to report that the FIFO is full, so a `FifoSink`
   that takes chunks later cannot set FULL.
-- `dispatch_write` refuses every `INDIRECT_FIFO_DATA` write with
-  protocol error 0x1, unsupported command, so a Recovery Agent cannot
-  push an image.
-  `IndirectFifoStatus::advance_indices` in `services/ocp-recovery/api`
-  takes a transfer of any length and wraps the write index at the FIFO
-  size.
+- `dispatch_write` returns nothing for a refused write and a stored
+  write, so the transport server cannot tell a refused write from a
+  stored write.
+- `dispatch_write` rounds the length of each `INDIRECT_FIFO_DATA` write
+  up to whole FIFO entries when the write moves the indices, and the
+  sink stages the exact bytes. After a write that ends inside an entry,
+  the indices count more bytes than the sink staged. Whether the eRoT
+  refuses a write that ends inside an entry is open.
 - No code holds the boot selector, no code connects the boot path with
   `TrialBoot`, and no code hands the reason for the recovery or an open
   trial record to the OCP recovery firmware.
 - No code holds the setting that writes `RunningRecoveryImage` for an
   unconfirmed streamed image and `DeviceHealthy` at the confirm.
-- `dispatch_read` and `dispatch_write` serve `INDIRECT_FIFO_CTRL` and
-  `INDIRECT_FIFO_STATUS` in every state that scope R allows,
-  `DeviceHealthy` and `RunningRecoveryImage` included. This page states
-  that the eRoT refuses the FIFO group outside `RecoveryMode` and
-  `RecoveryPending` with protocol error 0xff.
 - No code gives the recovery flow a time source for a hold time above 0,
   and `RecoveryInterface` does not record that a Recovery Agent read
   `RECOVERY_STATUS`.
