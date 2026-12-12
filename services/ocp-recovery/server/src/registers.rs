@@ -335,7 +335,7 @@ impl RecoveryInterface {
 
     /// The code region `new` stored from the board values. `dispatch_write`
     /// changes only the indices, on each reset that the Recovery Agent writes
-    /// to `INDIRECT_FIFO_CTRL`.
+    /// to `INDIRECT_FIFO_CTRL` and on each `INDIRECT_FIFO_DATA` write.
     pub fn indirect_fifo_status(&self) -> &IndirectFifoStatus {
         &self.indirect_fifo_status
     }
