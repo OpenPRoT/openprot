@@ -10,8 +10,9 @@ use openprot_ocp_recovery_api::command::{RecoveryCommand, Transport};
 use openprot_ocp_recovery_api::regs::{
     Capabilities, ComponentMemorySpace, DeviceRecoveryStatus, DeviceReset, DeviceResetControl,
     DeviceState, DeviceStatus, ForcedRecovery, HeartbeatPeriod, HwStatus, IndirectFifoCtrl,
-    IndirectFifoStatus, MaxResponseTime, ProtCap, RecoveryCtrl, RecoveryImageActivation,
-    RecoveryImageIndex, RecoveryImageSelection, RecoveryStatus, ReportedState,
+    IndirectFifoStatus, MaxResponseTime, ProtCap, ProtocolError, RecoveryCtrl,
+    RecoveryImageActivation, RecoveryImageIndex, RecoveryImageSelection, RecoveryStatus,
+    ReportedState,
 };
 
 // ============================================================================
@@ -39,6 +40,11 @@ pub struct ActivationRequest {
 /// `device_id` has `N` bytes, and `N` has to lie in the length range the
 /// command table of the api crate gives `DEVICE_ID`. The build fails for an
 /// `N` outside the range.
+///
+/// The [example on `RecoveryDeviceServer`][example] fills a config and builds
+/// the server from the config.
+///
+/// [example]: crate::RecoveryDeviceServer#examples
 #[derive(Debug, Clone, Copy)]
 pub struct RecoveryDeviceConfig<const N: usize> {
     /// The capabilities the board advertises in `PROT_CAP`.
@@ -159,6 +165,33 @@ impl RecoveryInterface {
     }
 }
 
+/// Writers for the register values. Through these writers `dispatch_write`
+/// stores the writes of the Recovery Agent, and `dispatch_read` and
+/// `dispatch_write` set the protocol error of a refused access. The writers
+/// stay inside the crate, so the recovery flow and the transport server
+/// change a register only through the public setters.
+impl RecoveryInterface {
+    pub(crate) fn device_status_mut(&mut self) -> &mut DeviceStatus {
+        &mut self.device_status
+    }
+
+    pub(crate) fn device_reset_mut(&mut self) -> &mut DeviceReset {
+        &mut self.device_reset
+    }
+
+    pub(crate) fn recovery_ctrl_mut(&mut self) -> &mut RecoveryCtrl {
+        &mut self.recovery_ctrl
+    }
+
+    pub(crate) fn indirect_fifo_ctrl_mut(&mut self) -> &mut IndirectFifoCtrl {
+        &mut self.indirect_fifo_ctrl
+    }
+
+    pub(crate) fn indirect_fifo_status_mut(&mut self) -> &mut IndirectFifoStatus {
+        &mut self.indirect_fifo_status
+    }
+}
+
 /// The commands of the Recovery Agent, which the recovery flow takes.
 impl RecoveryInterface {
     /// Takes a pending activation request and clears the activation byte.
@@ -207,6 +240,21 @@ impl RecoveryInterface {
     }
 }
 
+/// Methods that the transport server calls.
+impl RecoveryInterface {
+    /// Sets [`ProtocolError::CrcError`] for the Recovery Agent to read. The
+    /// transport server calls `set_crc_error` for a transaction whose
+    /// integrity check failed, because the transport server runs the check,
+    /// and neither `dispatch_read` nor `dispatch_write` gets the PEC. The CRC
+    /// error replaces an error the Recovery Agent has not read, and a later
+    /// refusal replaces the CRC error, as
+    /// [`dispatch_read`](crate::dispatch_read) describes.
+    pub fn set_crc_error(&mut self) {
+        self.device_status
+            .set_protocol_error(ProtocolError::CrcError);
+    }
+}
+
 /// Readers of the register values.
 impl RecoveryInterface {
     /// The capabilities `new` stored from the board values.
@@ -236,25 +284,31 @@ impl RecoveryInterface {
         &self.hw_status
     }
 
-    /// `RECOVERY_CTRL` with the value `new` sets. `take_activation` clears the
+    /// `RECOVERY_CTRL` as the Recovery Agent last wrote the register, or the
+    /// value `new` sets before the first write. `take_activation` clears the
     /// activation byte of the register.
     pub fn recovery_ctrl(&self) -> &RecoveryCtrl {
         &self.recovery_ctrl
     }
 
-    /// `DEVICE_RESET` with the value `new` sets. `take_reset_request` clears
+    /// `DEVICE_RESET` as the Recovery Agent last wrote the register, or the
+    /// value `new` sets before the first write. `take_reset_request` clears
     /// the reset control byte of the register.
     pub fn device_reset(&self) -> &DeviceReset {
         &self.device_reset
     }
 
-    /// `INDIRECT_FIFO_CTRL` with the value `new` sets.
+    /// `INDIRECT_FIFO_CTRL` as the Recovery Agent last wrote the register, or
+    /// the value `new` sets before the first write. `dispatch_write` clears the
+    /// reset byte after the reset runs, because OCP Recovery 1.2 marks the byte
+    /// Write 1, Device Clears.
     pub fn indirect_fifo_ctrl(&self) -> &IndirectFifoCtrl {
         &self.indirect_fifo_ctrl
     }
 
     /// The code region `new` stored from the board values. The write and read
-    /// indices start at 0.
+    /// indices start at 0. A reset of `INDIRECT_FIFO_CTRL` that `dispatch_write`
+    /// accepts sets both indices to 0.
     pub fn indirect_fifo_status(&self) -> &IndirectFifoStatus {
         &self.indirect_fifo_status
     }

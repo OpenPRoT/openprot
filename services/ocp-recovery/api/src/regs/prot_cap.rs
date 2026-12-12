@@ -46,7 +46,7 @@ use zerocopy::little_endian::U16;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 use super::recovery_register::parse_by_command_length;
-use super::{struct_matches_command_table, Capabilities, RecoveryRegister};
+use super::{struct_matches_command_table, Capabilities, ComponentMemorySpace, RecoveryRegister};
 use crate::command::RecoveryCommand;
 use crate::error::ResponseError;
 
@@ -137,6 +137,12 @@ impl ProtCap {
     /// Whether the device advertises every bit in `bits`.
     pub fn advertises(&self, bits: Capabilities) -> bool {
         self.capabilities().contains(bits)
+    }
+
+    /// Whether the device advertises the component memory space `cms`. The
+    /// CMS count in byte 12 counts the spaces from index 0.
+    pub fn advertises_cms(&self, cms: ComponentMemorySpace) -> bool {
+        cms.get() < self.cms_count
     }
 }
 
@@ -294,6 +300,13 @@ mod tests {
         assert!(cap.advertises(Capabilities::PUSH_C_IMAGE_SUPPORT | Capabilities::FIFO_CMS_SUPPORT));
         assert!(!cap.advertises(Capabilities::HARDWARE_STATUS));
         assert!(!cap.advertises(Capabilities::PUSH_C_IMAGE_SUPPORT | Capabilities::HARDWARE_STATUS));
+    }
+
+    #[test]
+    fn advertises_cms_holds_for_the_last_index_below_the_cms_count_and_not_for_the_count() {
+        let cap = ProtCap::new(CAPABILITIES, CMS_COUNT, RESPONSE_TIME, HEARTBEAT);
+        assert!(cap.advertises_cms(ComponentMemorySpace::new(CMS_COUNT - 1)));
+        assert!(!cap.advertises_cms(ComponentMemorySpace::new(CMS_COUNT)));
     }
 
     #[test]

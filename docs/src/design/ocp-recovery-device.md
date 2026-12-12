@@ -28,14 +28,16 @@ boots independently of the eRoT takes the Recovery Agent role, for
 example a rack manager.
 
 This design covers the device layer below any transport. The serving
-function `dispatch` in `services/ocp-recovery/device-server` takes a command
-byte and a payload and leaves the framing to the transport server, so
-any transport whose server feeds `dispatch` works: I3C, SMBus, USB, I2C
-or another bus. Whether a `dispatch` in firmware answers a read in time
-depends on the transport, and the read timing on I3C is an open
-question. The transport server applies the rules of the bus around
-`dispatch`: the integrity check of each transfer, and the answer to a
-transfer that the Device cannot take yet. On I3C, for example, the
+functions `dispatch_read` and `dispatch_write` in
+`services/ocp-recovery/device-server` take a command byte, `dispatch_write`
+also takes the payload of the write, and both leave the framing to the
+transport server, so any transport whose server feeds `dispatch_read`
+and `dispatch_write` works: I3C, SMBus, USB, I2C or another bus. Whether
+`dispatch_read` in firmware answers a read in time depends on the
+transport, and the read timing on I3C is an open question. The transport
+server applies the rules of the bus around `dispatch_read` and
+`dispatch_write`: the integrity check of each transfer, and the answer
+to a transfer that the Device cannot take yet. On I3C, for example, the
 transport server checks the PEC of each write, drops a write whose PEC
 does not match, and latches protocol error 0x4, the CRC error, in
 `DEVICE_STATUS`. On a bus where a NACK refuses every command, the
@@ -60,11 +62,11 @@ from the requirements that [Deviations from the
 spec](#deviations-from-the-spec) lists.
 
 `services/ocp-recovery/device-server` holds the registers and the dispatch
-function. `RecoveryInterface` holds the single copy of the register
-state, `dispatch` serves one Recovery Agent read or write against it,
-and `FifoSink` is the seam the streamed bytes leave through. A
-`FifoSink` that also implements `ByteSource` lets the verifier read the
-image back.
+functions. `RecoveryInterface` holds the single copy of the register
+state, `dispatch_read` serves one Recovery Agent read and
+`dispatch_write` one Recovery Agent write against it, and `FifoSink` is
+the seam the streamed bytes leave through. A `FifoSink` that also
+implements `ByteSource` lets the verifier read the image back.
 
 ## The staging region
 
@@ -196,43 +198,44 @@ After the reset, the "eRoT recovery flow" and "eRoT recovery interface"
 lifelines stand for the image that runs after the reset.
 
 In 1.2 the FIFO keeps 1 entry free, so the FIFO holds at most its size
-minus 1 entry, and a Recovery Agent that paces by polling writes a
-chunk while the FULL bit of `INDIRECT_FIFO_STATUS` is clear. How the
-FIFO reads after a push depends on the `FifoSink`. A `FifoSink` that
-takes each chunk inside `append`, while `dispatch` handles the
-`INDIRECT_FIFO_DATA` write that carried the chunk, leaves the FIFO
-empty with both indices equal after every push. A `FifoSink` that takes
-chunks later leaves the chunk in the FIFO, and the Device sets FULL
-while the FIFO Space Remaining is 0, which means that 1 more entry would
-advance the write index to the read index.
+minus 1 entry, and a Recovery Agent that paces by polling writes a chunk
+while the FULL bit of `INDIRECT_FIFO_STATUS` is clear. How the FIFO
+reads after a push depends on the `FifoSink`. A `FifoSink` that takes
+each chunk inside `append`, while `dispatch_write` handles the
+`INDIRECT_FIFO_DATA` write that carried the chunk, leaves the FIFO empty
+with both indices equal after every push. A `FifoSink` that takes chunks
+later leaves the chunk in the FIFO, and the Device sets FULL while the
+FIFO Space Remaining is 0, which means that 1 more entry would advance
+the write index to the read index.
 
 `INDIRECT_FIFO_CTRL` and `INDIRECT_FIFO_STATUS` count 4-byte units, so
 the image size, the FIFO size, the max transfer size and both indices
 are 4-byte counts on the wire and the server converts them to bytes.
 
 The announced size bounds the push. `begin_image` refuses an image size
-above the staging capacity, and `dispatch` refuses the whole of an
+above the staging capacity, and `dispatch_write` refuses the whole of an
 `INDIRECT_FIFO_DATA` write that would carry the received bytes past the
 announced size. The `FifoSink` then keeps the bytes it holds and the
-indices do not move. For each refusal, `dispatch` latches a protocol
-error the next `DEVICE_STATUS` read returns. [The scope rule and the
-protocol-error latch](#the-scope-rule-and-the-protocol-error-latch)
-lists the protocol error values, and the value for a write past the
-announced size is an open question.
+indices do not move. For each refusal, `dispatch_write` latches a
+protocol error the next `DEVICE_STATUS` read returns. [The scope rule
+and the protocol-error
+latch](#the-scope-rule-and-the-protocol-error-latch) lists the protocol
+error values, and the value for a write past the announced size is an
+open question.
 
 A second `INDIRECT_FIFO_CTRL` write in `ReceivingImage` or
 `AwaitingActivation` starts a new image: the eRoT empties the
 `FifoSink`, drops a verifier session and calls `begin_image` with the
-new size. When the `FifoSink` cannot restart, `dispatch` refuses the
-write.
+new size. When the `FifoSink` cannot restart, `dispatch_write` refuses
+the write.
 
-The FIFO Space Remaining bounds each write. `dispatch` refuses the whole
-of an `INDIRECT_FIFO_DATA` write that is larger than the FIFO Space
-Remaining, because the write would advance the write index to the read
-index or past the read index. The FIFO keeps the entries it holds, and
-the indices do not move. FULL stays clear while the FIFO Space Remaining
-is above 0, so a Recovery Agent that paces by polling can send an
-`INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining.
+The FIFO Space Remaining bounds each write. `dispatch_write` refuses the
+whole of an `INDIRECT_FIFO_DATA` write that is larger than the FIFO
+Space Remaining, because the write would advance the write index to the
+read index or past the read index. The FIFO keeps the entries it holds,
+and the indices do not move. FULL stays clear while the FIFO Space
+Remaining is above 0, so a Recovery Agent that paces by polling can send
+an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining.
 
 Section 8.2.5 of the spec requires a NACK for any transfer that would
 cause the write index to advance to equal the read index. On I3C, the
@@ -243,7 +246,7 @@ length of the write, so a NACK refuses every command, also the write
 that starts a read of `DEVICE_STATUS` or `INDIRECT_FIFO_STATUS`. On a
 bus where a NACK refuses every command, the transport server reads the
 FIFO Space Remaining from `RecoveryInterface` and answers with a NACK
-only while the FIFO Space Remaining is 0, and `dispatch` refuses a
+only while the FIFO Space Remaining is 0, and `dispatch_write` refuses a
 larger write after the data arrived, without the NACK that section 8.2.5
 requires. On such a bus the Device reports a max transfer size in
 `INDIRECT_FIFO_STATUS` of at most the FIFO size minus 2 entries. A write
@@ -283,10 +286,11 @@ successful boot confirms the image, and the eRoT writes `DeviceHealthy`
 at the confirm. The trial record stores the interface that received the
 image, so on such a board the eRoT reports 0x5 only for an image from
 the Recovery Agent, and `DeviceHealthy` for an unconfirmed image from
-another transport. By default, `dispatch` refuses a `DEVICE_RESET` write
-with a supported reset value while `DEVICE_STATUS` reads `DeviceHealthy`
-or `RunningRecoveryImage`, so the refusal covers the whole time the
-streamed image runs unconfirmed, with either `DEVICE_STATUS` setting.
+another transport. By default, `dispatch_write` refuses a `DEVICE_RESET`
+write with a supported reset value while `DEVICE_STATUS` reads
+`DeviceHealthy` or `RunningRecoveryImage`, so the refusal covers the
+whole time the streamed image runs unconfirmed, with either
+`DEVICE_STATUS` setting.
 
 When the eRoT resets before the confirm, the image that boots next reads
 the open trial record, and the eRoT reports that the image from the
@@ -352,10 +356,11 @@ With a hold time of 0, the eRoT writes `RecoveryMode` and
 `AwaitingRecoveryImage` right after the failure row. The other settings
 are a hold time above 0, and a hold until a Recovery Agent has read
 `RECOVERY_STATUS` once. During the hold, `DEVICE_STATUS` reads
-`BootFailure`, so `dispatch` refuses the FIFO commands. The hold covers
-every failure row that precedes a return to recovery mode, including the
-row for a streamed image that resets before the confirm when the OCP
-recovery firmware serves the interface after the reset.
+`BootFailure`, so `dispatch_read` and `dispatch_write` refuse the FIFO
+commands. The hold covers every failure row that precedes a return to
+recovery mode, including the row for a streamed image that resets before
+the confirm when the OCP recovery firmware serves the interface after
+the reset.
 
 The verify at boot runs after the eRoT has reset through `SelfReset`.
 The image that serves the interface after the reset starts with an empty
@@ -385,9 +390,9 @@ the orchestrator ends the recovery after the checkpoint timeout.
 The OCP recovery firmware runs the recovery sequence as its main flow.
 The flow runs straight through to the verify before the reset and blocks
 on `take_activation` and `take_reset_request`, while the serving loop
-keeps calling `dispatch`. After the reset, the boot path runs the verify
-at boot and boots the image, and the image that runs after the reset
-writes the status registers.
+keeps calling `dispatch_read` and `dispatch_write`. After the reset, the
+boot path runs the verify at boot and boots the image, and the image
+that runs after the reset writes the status registers.
 
 ```mermaid
 stateDiagram-v2
@@ -444,7 +449,7 @@ can block without stalling the Recovery Agent:
 flowchart LR
     subgraph wire["Serving loop, answers the Recovery Agent at once"]
         transport["Transport server"]
-        dispatch["dispatch"]
+        dispatch["dispatch_read<br/>dispatch_write"]
         file["RecoveryInterface"]
     end
     subgraph policy["Recovery flow, blocks on events"]
@@ -482,16 +487,18 @@ subsystem. Through `RecoveryDriver`, that firmware sets the status
 values and reads the image size, the FIFO and the activation request,
 and `RecoveryDevice` runs the sequence for each image on top.
 
-This page covers an eRoT without a recovery block. `RecoveryInterface`
-and `dispatch` take the place of the recovery block, and the recovery
-flow covers the steps of `RecoveryDevice`: the recovery flow reports
-recovery mode and the awaited image, takes the image and waits for the
-activation. The names of the `DEVICE_STATUS` and `RECOVERY_STATUS`
-states on this page follow `DeviceStatus` and `RecoveryStatus` in the
-HAL. The recovery flow differs from `RecoveryDevice` in these points:
+This page covers an eRoT without a recovery block. `RecoveryInterface`,
+`dispatch_read` and `dispatch_write` take the place of the recovery
+block, and the recovery flow covers the steps of `RecoveryDevice`: the
+recovery flow reports recovery mode and the awaited image, takes the
+image and waits for the activation. The names of the `DEVICE_STATUS` and
+`RECOVERY_STATUS` states on this page follow `DeviceStatus` and
+`RecoveryStatus` in the HAL. The recovery flow differs from
+`RecoveryDevice` in these points:
 
 - `RecoveryDevice` pulls the image out of the FIFO in words through
-  `read_fifo`, and `dispatch` pushes each chunk into the `FifoSink`.
+  `read_fifo`, and `dispatch_write` pushes each chunk into the
+  `FifoSink`.
 - The recovery flow resets the eRoT between the verify and the boot, and
   `RecoveryDevice` has no step for a reset.
 - `RecoveryDriver` has no call for `DEVICE_RESET`, the heartbeat or the
@@ -512,63 +519,68 @@ a board that declares nothing builds no serving flow.
 ## The scope rule and the protocol-error latch
 
 Each command belongs to a group, and the group sets the states in which
-`dispatch` serves the command. Commands `0x22` through `0x27`, which are
-`PROT_CAP`, `DEVICE_ID`, `DEVICE_STATUS`, `DEVICE_RESET`,
-`RECOVERY_CTRL` and `RECOVERY_STATUS`, are always available. `HW_STATUS`
-(`0x28`) has scope R in the command summary of the spec. Scope R
-requires an active recovery interface, and a non-zero `DEVICE_STATUS`
-indicates an active recovery interface. On a board that advertises
-`PROT_CAP` bit 9, `dispatch` serves `HW_STATUS` while `DEVICE_STATUS`
-byte 0 is non-zero. `DeviceHealthy` (0x1) is non-zero, so a Recovery
-Agent can read `HW_STATUS` while the eRoT runs normally. The indirect
-memory window (`0x29` to `0x2b`) and the vendor command (`0x2c`) are
-unsupported in every state, and `dispatch` answers them with the
-unsupported-command error.
+`dispatch_read` and `dispatch_write` serve the command. Commands `0x22`
+through `0x27`, which are `PROT_CAP`, `DEVICE_ID`, `DEVICE_STATUS`,
+`DEVICE_RESET`, `RECOVERY_CTRL` and `RECOVERY_STATUS`, are always
+available. `HW_STATUS` (`0x28`) has scope R in the command summary of
+the spec. Scope R requires an active recovery interface, and a non-zero
+`DEVICE_STATUS` indicates an active recovery interface. On a board that
+advertises `PROT_CAP` bit 9, `dispatch_read` serves `HW_STATUS` while
+`DEVICE_STATUS` byte 0 is non-zero. `DeviceHealthy` (0x1) is non-zero,
+so a Recovery Agent can read `HW_STATUS` while the eRoT runs normally.
+The indirect memory window (`0x29` to `0x2b`) and the vendor command
+(`0x2c`) are unsupported in every state, and `dispatch_read` and
+`dispatch_write` answer them with the unsupported-command error.
 
 The FIFO group (`0x2d` to `0x2f`) has scope R as well, and this design
 serves the FIFO group in fewer states than scope R requires. The FIFO
 group is available while `DEVICE_STATUS` byte 0 reads `RecoveryMode`
 (0x3) or `RecoveryPending` (0x4), and only when `PROT_CAP` bit 12, FIFO
-CMS support, is set. `dispatch` refuses the FIFO group in every other
-state, `DeviceHealthy` (0x1) and `RunningRecoveryImage` (0x5) included:
-the first means the Device runs outside recovery mode, and the second
-means the streamed image already runs and the FIFO holds nothing the
-Recovery Agent can use.
+CMS support, is set. `dispatch_read` and `dispatch_write` refuse the
+FIFO group in every other state, `DeviceHealthy` (0x1) and
+`RunningRecoveryImage` (0x5) included: the first means the Device runs
+outside recovery mode, and the second means the streamed image already
+runs and the FIFO holds nothing the Recovery Agent can use.
 
-For each FIFO command that `dispatch` refuses because of the device
-state, `dispatch` latches protocol error 0xff, the general protocol
-error.
+`dispatch_read` and `dispatch_write` latch protocol error 0xff, the
+general protocol error, for each FIFO command they refuse because of the
+device state.
 
 `BootFailure` (0xe) is neither `RecoveryMode` nor `RecoveryPending`, so
-`dispatch` refuses the FIFO commands while `DEVICE_STATUS` reads the
-failure row of a refused image. After the eRoT has emptied the
-`FifoSink` and written `RecoveryMode`, `dispatch` serves the FIFO
-commands again, and the Recovery Agent announces the size of the next
-image without a `DEVICE_RESET` write.
+`dispatch_read` and `dispatch_write` refuse the FIFO commands while
+`DEVICE_STATUS` reads the failure row of a refused image. After the eRoT
+has emptied the `FifoSink` and written `RecoveryMode`, `dispatch_read`
+and `dispatch_write` serve the FIFO commands again, and the Recovery
+Agent announces the size of the next image without a `DEVICE_RESET`
+write.
 
 A refusal changes no register except the error byte it latches.
-`dispatch` validates access, length and every byte of the payload before
-storing anything, latches a protocol error into `DEVICE_STATUS` byte 1,
-and answers zero bytes. The latch clears when the Recovery Agent reads
-`DEVICE_STATUS`, and the read returns the error that was latched before
-the clear.
+`dispatch_write` validates access, length and every byte of the payload
+before it stores a byte. For a refusal, `dispatch_read` and
+`dispatch_write` latch a protocol error into `DEVICE_STATUS` byte 1, and
+`dispatch_read` returns `None`. The latch clears when the Recovery Agent
+reads `DEVICE_STATUS`, and the read returns the error that was latched
+before the clear.
 
-`dispatch` checks the values of a `DEVICE_RESET` write before the state
-of the Device. First, in every state, `dispatch` latches protocol error
-0x2 for a value the Device does not support: 0xf in byte 1, forced
-recovery, because the Device reports `PROT_CAP` bit 1 as 0, and a reset
+`dispatch_write` checks the values of a `DEVICE_RESET` write before the
+state of the Device. First, in every state, `dispatch_write` latches
+protocol error 0x2 for a value the Device does not support: a reset
 value in byte 0 whose `PROT_CAP` bit reads 0 (bit 3 for 0x1, the Device
-reset, and bit 2 for 0x2, the management reset). Second, while
-`DEVICE_STATUS` reads `DeviceHealthy` or `RunningRecoveryImage`,
-`dispatch` refuses a write whose byte 0 holds a reset value the Device
-supports, because the Device treats the transport as unauthenticated.
-The eRoT stores no reset request and no other byte of the write, and
-`dispatch` latches protocol error 0xff. The board configuration can set
-a refusal without a protocol error, or let the eRoT honor the reset in
-both states ([Board parameters](#board-parameters)). In every other
-state, `dispatch` stores the reset request, and the image that serves
-the interface takes the reset request with `take_reset_request` and
-resets the eRoT through `SelfReset`.
+reset, and bit 2 for 0x2, the management reset), a forced recovery value
+in byte 1 whose `PROT_CAP` bit reads 0 (bit 11 for 0xe, flashless boot,
+and bit 1 for 0xf, recovery mode), and 0x1 in byte 2, enable interface
+mastering, while `PROT_CAP` bit 8, interface isolation, reads 0. Second,
+while `DEVICE_STATUS` reads `DeviceHealthy` or `RunningRecoveryImage`,
+`dispatch_write` refuses a write whose byte 0 holds a reset value the
+Device supports, because the transport does not authenticate the
+Recovery Agent. The eRoT stores no reset request and no other byte of
+the write, and `dispatch_write` latches protocol error 0xff. The board
+configuration can set a refusal without a protocol error, or let the
+eRoT honor the reset in both states ([Board
+parameters](#board-parameters)). In every other state, `dispatch_write`
+stores the reset request, and the image that serves the interface takes
+the reset request with `take_reset_request` and resets the eRoT through
+`SelfReset`.
 
 Byte 1 of `RECOVERY_CTRL` selects the recovery image. For an activate
 write, the eRoT verifies the image in the `FifoSink` when byte 1 holds
@@ -576,15 +588,22 @@ write, the eRoT verifies the image in the `FifoSink` when byte 1 holds
 for 0x0, which the spec defines as no operation. The spec does not say
 whether an activation without an image selection is valid, so the board
 configuration can refuse 0x0. For 0x2, the image stored on the Device,
-`dispatch` latches protocol error 0x2, as section 9.1 of the spec
+`dispatch_write` latches protocol error 0x2, as section 9.1 of the spec
 requires for an image selection the Device does not support.
+
+Byte 0 of `RECOVERY_CTRL` and byte 0 of `INDIRECT_FIFO_CTRL` select the
+component memory space. `PROT_CAP` byte 12 holds the CMS count, and the
+Device advertises the indices below the CMS count. For a write with a
+CMS at or above the CMS count, `dispatch_write` latches protocol error
+0x2 and stores no byte, so a write changes the CMS of `RECOVERY_CTRL`
+and `INDIRECT_FIFO_CTRL` only to an index below the CMS count.
 
 Protocol error values by refusal:
 
 | Protocol error | Refusal |
 | --- | --- |
 | 0x1, unsupported command | a command the Device does not serve (`0x29` to `0x2c`), a write to a read-only command |
-| 0x2, unsupported parameter | a byte value the field does not define or the Device does not support: forced recovery, a reset the Device does not support, image selection 0x2, an image size above the staging capacity |
+| 0x2, unsupported parameter | a byte value the field does not define or the Device does not support: forced recovery, a reset the Device does not support, interface mastering without interface isolation, image selection 0x2, a CMS at or above the CMS count, an image size above the staging capacity |
 | 0x3, length write error | a write whose length differs from the length of the command |
 | 0x4, CRC error | a write whose integrity check fails, latched by the transport server |
 | 0xff, general protocol error | a FIFO command in a state outside `RecoveryMode` and `RecoveryPending`, a `DEVICE_RESET` write refused in `DeviceHealthy` or `RunningRecoveryImage`, an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining, a second `INDIRECT_FIFO_CTRL` write when the `FifoSink` cannot restart |
@@ -614,15 +633,17 @@ Secure Firmware Recovery 1.2 in these points:
   recovery purposes", and for the SMBus interface the spec states that
   the recovery protocol "MUST be embedded into ROM or dedicated
   hardware".
-- `dispatch` serves the FIFO group only in `RecoveryMode` and
-  `RecoveryPending`. Scope R covers every non-zero `DEVICE_STATUS`.
-- On a bus where a NACK refuses every command, `dispatch` refuses an
-  `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining
+- `dispatch_read` and `dispatch_write` serve the FIFO group only in
+  `RecoveryMode` and `RecoveryPending`. Scope R covers every non-zero
+  `DEVICE_STATUS`.
+- On a bus where a NACK refuses every command, `dispatch_write` refuses
+  an `INDIRECT_FIFO_DATA` write larger than the FIFO Space Remaining
   without the NACK that section 8.2.5 requires.
-- `dispatch` refuses a `DEVICE_RESET` write with a supported reset value
-  while `DEVICE_STATUS` reads `DeviceHealthy` or `RunningRecoveryImage`,
-  unless the board configuration sets otherwise. The command summary of
-  the spec gives `DEVICE_RESET` scope A, always available.
+- `dispatch_write` refuses a `DEVICE_RESET` write with a supported reset
+  value while `DEVICE_STATUS` reads `DeviceHealthy` or
+  `RunningRecoveryImage`, unless the board configuration sets otherwise.
+  The command summary of the spec gives `DEVICE_RESET` scope A, always
+  available.
 - The board configuration can set `RunningRecoveryImage` (0x5) for the
   time a streamed image runs unconfirmed, so that a Recovery Agent reads
   from `DEVICE_STATUS` that the image still runs unconfirmed. Section
@@ -664,12 +685,12 @@ Secure Firmware Recovery 1.2 in these points:
   staged image, and does the streamed image repair the local slots or
   advance the SVN floor? Does the verify at boot compare the SVN, and
   which mechanism keeps unverified bytes out of executable memory?
-- What does `dispatch` do with a write during `Verifying` and
+- What does `dispatch_write` do with a write during `Verifying` and
   `Resetting`? `DEVICE_STATUS` still reads `RecoveryPending`, so
-  `dispatch` serves the FIFO commands while the verifier reads the
-  `FifoSink`, and a second `INDIRECT_FIFO_CTRL` write would empty the
-  `FifoSink` under the verifier. How long does a pending activation or a
-  pending reset request stay valid?
+  `dispatch_read` and `dispatch_write` serve the FIFO commands while the
+  verifier reads the `FifoSink`, and a second `INDIRECT_FIFO_CTRL` write
+  would empty the `FifoSink` under the verifier. How long does a pending
+  activation or a pending reset request stay valid?
 - Who writes `RecoveryPending`? The sequence diagram has the recovery
   flow write `RecoveryPending` after the last chunk. An activation in
   `ReceivingImage` starts the verify of a short image, so
@@ -678,16 +699,17 @@ Secure Firmware Recovery 1.2 in these points:
   write in `AwaitingActivation`, does the recovery flow write
   `RecoveryMode` again, or does `DEVICE_STATUS` keep `RecoveryPending`
   for an image that the eRoT holds only in part?
-- Which protocol error does `dispatch` latch for an `INDIRECT_FIFO_DATA`
-  write that would carry the received bytes past the announced size?
-  Section 9.1 of the spec defines the length write error (0x3) for a
-  command with an incorrect number of bytes, and the general protocol
-  error (0xff) is the other candidate.
-- Which protocol error does the latch keep when `dispatch` refuses 2
-  writes between 2 `DEVICE_STATUS` reads: the first or the second?
-- Which of `PROT_CAP` bit 2 (management reset), bit 3 (Device reset) and
-  bit 11 (flashless boot) does the eRoT set, and what does the eRoT do
-  with byte 2 of `DEVICE_RESET`, the interface control?
+- Which protocol error does `dispatch_write` latch for an
+  `INDIRECT_FIFO_DATA` write that would carry the received bytes past
+  the announced size? Section 9.1 of the spec defines the length write
+  error (0x3) for a command with an incorrect number of bytes, and the
+  general protocol error (0xff) is the other candidate.
+- Which protocol error does the latch keep when `dispatch_write` refuses
+  2 writes between 2 `DEVICE_STATUS` reads: the first or the second?
+- Which of `PROT_CAP` bit 2 (management reset), bit 3 (Device reset),
+  bit 8 (interface isolation) and bit 11 (flashless boot) does the eRoT
+  set, and with bit 8 set, what does the eRoT do with byte 2 of
+  `DEVICE_RESET`, the interface control?
 - Does the eRoT limit the pushes? The transport is unauthenticated, the
   eRoT accepts a new push after every refused image, and each push
   writes the staging region.
@@ -712,8 +734,8 @@ Secure Firmware Recovery 1.2 in these points:
   and does not repeat the rule for I3C or USB. The list of deviations
   holds the placement of the OCP recovery firmware until the question
   has an answer.
-- Does a `dispatch` in firmware answer a read on I3C in time? The time
-  the interrupt handler takes decides the answer: probably yes on
+- Does `dispatch_read` in firmware answer a read on I3C in time? The
+  time the interrupt handler takes decides the answer: probably yes on
   silicon, and on an FPGA only with a careful interrupt handler.
 
 Further questions concern the boot side and platform policy: the OCP
@@ -723,41 +745,29 @@ over PLDM firmware update.
 
 ## Gaps
 
-- This design names code that `main` does not hold yet: the crates
-  under `services/ocp-recovery`. `IncrementalVerifier`, `SelfReset`,
-  `ErotUpdate` and `AuthenticatedImage` exist on the
-  `ocp-global-demo-wip` branch.
-- `FifoSink` in the draft of the `services/ocp-recovery` crates has no
-  way to report that the FIFO is full, so a `FifoSink` that takes chunks
-  later cannot set FULL.
-- The draft `dispatch` compares no `INDIRECT_FIFO_DATA` write with the
-  FIFO Space Remaining and returns the same value for a refused write
-  and a stored write, so the transport server cannot tell a refused
-  write from a stored write. `RecoveryInterface` in the draft has no
-  call that returns the FIFO Space Remaining.
+- `IncrementalVerifier`, `SelfReset`, `ErotUpdate` and
+  `AuthenticatedImage` exist only on the `ocp-global-demo-wip` branch.
+- `FifoSink` has no way to report that the FIFO is full, so a `FifoSink`
+  that takes chunks later cannot set FULL.
+- `dispatch_write` refuses every `INDIRECT_FIFO_DATA` write with
+  protocol error 0x1, unsupported command, so a Recovery Agent cannot
+  push an image.
   `IndirectFifoStatus::advance_indices` in `services/ocp-recovery/api`
   takes a transfer of any length and wraps the write index at the FIFO
   size.
-- The draft `dispatch` serves `HW_STATUS` while `DEVICE_STATUS` byte 0
-  reads 0x0, because `RecoveryCommand` in the draft gives `HW_STATUS`
-  the scope `Always`. `RecoveryCommand` on the `ocp-streaming-recovery`
-  branch gives `HW_STATUS` scope R.
-- The draft `RecoveryInterface` has no call through which the transport
-  server latches protocol error 0x4, the CRC error, so the transport
-  server cannot report a write whose PEC did not match.
 - No code holds the boot selector, no code connects the boot path with
   `TrialBoot`, and no code hands the reason for the recovery or an open
   trial record to the OCP recovery firmware.
 - No code holds the setting that writes `RunningRecoveryImage` for an
   unconfirmed streamed image and `DeviceHealthy` at the confirm.
-- The draft `dispatch` latches protocol error 0x1 for a FIFO command
-  that `dispatch` refuses because of the device state, where this page
-  states 0xff. `StagingError` in the draft has no variant for a
-  `FifoSink` that cannot restart, and the draft `dispatch` latches 0x2
-  for every `StagingError`.
+- `dispatch_read` and `dispatch_write` serve `INDIRECT_FIFO_CTRL` and
+  `INDIRECT_FIFO_STATUS` in every state that scope R allows,
+  `DeviceHealthy` and `RunningRecoveryImage` included. This page states
+  that the eRoT refuses the FIFO group outside `RecoveryMode` and
+  `RecoveryPending` with protocol error 0xff.
 - No code gives the recovery flow a time source for a hold time above 0,
-  and the draft `RecoveryInterface` does not record that a Recovery
-  Agent read `RECOVERY_STATUS`.
-- The draft `dispatch` stores a `DEVICE_RESET` write in every state and
-  has no board parameter for the refusal in `DeviceHealthy` and
-  `RunningRecoveryImage`.
+  and `RecoveryInterface` does not record that a Recovery Agent read
+  `RECOVERY_STATUS`.
+- `dispatch_write` has no board parameter for the `DEVICE_RESET` refusal
+  in `DeviceHealthy` and `RunningRecoveryImage`, so the eRoT refuses the
+  write with protocol error 0xff in every board configuration.
