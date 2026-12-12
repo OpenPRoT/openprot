@@ -5,10 +5,17 @@
 //! while a Recovery Agent recovers it.
 //!
 //! The crate follows OCP Secure Firmware Recovery, version 1.2, and holds the
-//! register values the Recovery Agent addresses ([`RecoveryInterface`]) and
-//! the staging memory that receives the pushed image ([`FifoSink`],
-//! [`RamStaging`]). The crate does no bus I/O, so the host tests run the
-//! crate without hardware.
+//! register values the Recovery Agent addresses ([`RecoveryInterface`]), the
+//! staging memory that receives the pushed image ([`FifoSink`],
+//! [`RamStaging`]) and the functions that serve 1 read or 1 write of the
+//! Recovery Agent ([`dispatch_read`], [`dispatch_write`]). The firmware builds
+//! a [`RecoveryDeviceServer`], which holds the interface and the FIFO sink,
+//! from a [`RecoveryDeviceConfig`]. For each access it receives, a transport
+//! server calls [`RecoveryDeviceServer::dispatch_read`] or
+//! [`RecoveryDeviceServer::dispatch_write`], which pass the interface and the
+//! sink to the free functions. A caller that holds the interface and the sink
+//! as separate values calls the free functions directly. The crate does no
+//! bus I/O, so the host tests run the crate without hardware.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -24,10 +31,14 @@
 // A test calls `expect` on a call it set up, so a panic marks a test bug.
 #![cfg_attr(test, allow(clippy::expect_used))]
 
+mod dispatch;
 mod ram_staging;
+mod recovery_device_server;
 mod registers;
 mod staging;
 
+pub use dispatch::{dispatch_read, dispatch_write};
 pub use ram_staging::RamStaging;
+pub use recovery_device_server::RecoveryDeviceServer;
 pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
 pub use staging::{FifoSink, StagingError};
