@@ -102,21 +102,19 @@ failure paths.
 
 ```mermaid
 stateDiagram-v2
+    state "Capability/Discovery (8.1)<br/>ReadProtCap, ReadDeviceStatus,<br/>ReadProtCapForPush" as CapabilityDiscovery
+    state "Recovery Image Push (7.4)<br/>WriteRecoveryCtrl with activate idle (0x0),<br/>ConfirmRecoveryCtrl, WaitForRecoveryStatus,<br/>PushImage, WaitForRecoveryPending" as RecoveryImagePush
+    state "Recovery Image Activation (7.6)<br/>WriteRecoveryCtrl with activate 0xf,<br/>ConfirmRecoveryCtrl, ActivateReadRecoveryStatus,<br/>ActivateReadDeviceStatus" as RecoveryImageActivation
     [*] --> Idle
-    Idle --> ReadProtCap: the orchestrator posts Released
-    ReadProtCap --> ReadDeviceStatus: PROT_CAP sets device status (bit 4)<br/>and FIFO CMS (bit 12)
-    ReadDeviceStatus --> DeviceHealthy: DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
-    ReadDeviceStatus --> WaitForRecoveryStatus: DEVICE_STATUS reads RecoveryMode (0x3),<br/>write RECOVERY_CTRL with activate idle (0x0)
-    ReadDeviceStatus --> Failed: DEVICE_STATUS reads BootFailure (0xe)<br/>or FatalError (0xf)
-    WaitForRecoveryStatus --> PushImage: RECOVERY_STATUS reads AwaitingImage (0x1)
-    WaitForRecoveryStatus --> Failed: after an activation,<br/>a failure state in RECOVERY_STATUS
-    PushImage --> WaitForRecoveryPending: the last chunk written
-    PushImage --> Failed: the eRoT holds no image for the index,<br/>an image size the eRoT refuses,<br/>the image limit, or a failed chunk write
-    WaitForRecoveryPending --> Activate: DEVICE_STATUS reads RecoveryPending (0x4),<br/>write RECOVERY_CTRL with activate 0xf
-    WaitForRecoveryPending --> Failed: a failure state in DEVICE_STATUS
-    Activate --> WaitForRecoveryStatus: DEVICE_STATUS reads RecoveryMode (0x3)
-    Activate --> Recovered: RECOVERY_STATUS reads Successful (0x3),<br/>or DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
-    Activate --> Failed: a failure state in RECOVERY_STATUS<br/>or DEVICE_STATUS
+    Idle --> CapabilityDiscovery: the orchestrator posts Released
+    CapabilityDiscovery --> RecoveryImagePush: PROT_CAP sets device status (bit 4),<br/>push C-image (bit 7) and FIFO CMS (bit 12),<br/>DEVICE_STATUS reads RecoveryMode (0x3)
+    RecoveryImagePush --> RecoveryImageActivation: DEVICE_STATUS reads RecoveryPending (0x4)
+    RecoveryImageActivation --> RecoveryImagePush: DEVICE_STATUS reads RecoveryMode (0x3)
+    CapabilityDiscovery --> DeviceHealthy: DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    RecoveryImageActivation --> Recovered: RECOVERY_STATUS reads Successful (0x3),<br/>or DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    CapabilityDiscovery --> Failed
+    RecoveryImagePush --> Failed
+    RecoveryImageActivation --> Failed
     DeviceHealthy --> Idle
     Recovered --> Idle
     Failed --> Idle
@@ -125,10 +123,15 @@ stateDiagram-v2
         every state returns to Idle
     end note
     note right of Failed
-        A write that the downstream device refuses,
-        a failed activate write and a failed
-        DEVICE_STATUS read after a write
-        end the sequence in Failed
+        A failure state in DEVICE_STATUS, a
+        failure state in RECOVERY_STATUS after
+        an activation, a write that the
+        downstream device refuses, a failed
+        chunk write or activate write, a failed
+        DEVICE_STATUS read after a write, an
+        image the eRoT does not hold, an image
+        size the eRoT refuses and the image
+        limit end the sequence in Failed
     end note
 ```
 
@@ -239,9 +242,10 @@ downstream device can make those requests.
 
 A downstream device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
-index in `RECOVERY_STATUS`. The transition from `Activate` back to
-`WaitForRecoveryStatus` serves that downstream device, and the eRoT
-pushes the image the index names. A Caliptra subsystem requests the
+index in `RECOVERY_STATUS`. The transition from
+`RecoveryImageActivation` back to `WaitForRecoveryStatus` in
+`RecoveryImagePush` serves that downstream device, and the eRoT pushes
+the image the index names. A Caliptra subsystem requests the
 Caliptra firmware at index 0, the SoC manifest at index 1 and the MCU
 firmware at index 2. At the end of cold boot, the MCU ROM in
 caliptra-mcu-sw writes a `RECOVERY_STATUS` of `Successful` by default,
@@ -250,7 +254,7 @@ the MCU ROM writes a `RECOVERY_STATUS` of `BootingImage` and no
 `DEVICE_STATUS`, so the eRoT reports no end state, and the board reads
 the boot evidence from the count of activated images or from another
 signal, as for any downstream device without an end state. The eRoT then
-polls in `Activate` until a `Held` post or a `Stop` post.
+polls in `RecoveryImageActivation` until a `Held` post or a `Stop` post.
 
 ## The image source
 
