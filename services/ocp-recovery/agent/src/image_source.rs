@@ -4,7 +4,7 @@
 //! [`ImageSource`], which hands [`RecoverySequence`](crate::RecoverySequence)
 //! the image for each image index the Device requests.
 
-use openprot_ocp_recovery_api::regs::ImageIndex;
+use openprot_ocp_recovery_api::regs::RecoveryImageIndex;
 use util_io::ByteSource;
 
 /// What an [`ImageSource`] answers for an image index.
@@ -36,5 +36,5 @@ pub trait ImageSource {
     /// After [`ImageLookup::NotReady`], the next such read calls `image`
     /// again for the same index. An implementation that is still fetching
     /// returns `NotReady` and does not block.
-    fn image(&self, index: ImageIndex) -> ImageLookup<'_>;
+    fn image(&self, index: RecoveryImageIndex) -> ImageLookup<'_>;
 }

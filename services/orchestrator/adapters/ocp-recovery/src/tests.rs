@@ -109,12 +109,12 @@ fn a_status_on_the_user_wake_reaches_the_walk_in_the_same_pass() {
 }
 
 #[test]
-fn a_recovered_sequence_completes_the_walk() {
+fn a_sequence_that_ends_recovery_successful_completes_the_walk() {
     let link = RecoveryAgentLink::new();
     let mut pass = Pass::running(&link);
     pass.client.request_status();
-    let recovered = Step::Reply(AgentStatus::Ended(EndState::Recovered));
-    let verdict = pass.wake_with(INSIDE_WINDOW_MILLIS, [recovered]);
+    let successful = Step::Reply(AgentStatus::Ended(EndState::RecoverySuccessful));
+    let verdict = pass.wake_with(INSIDE_WINDOW_MILLIS, [successful]);
     assert_eq!(verdict, WalkVerdict::Complete);
 }
 

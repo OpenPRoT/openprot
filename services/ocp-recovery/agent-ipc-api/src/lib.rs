@@ -24,17 +24,18 @@
 //! variant for `Ended`, and sets which of `detail`, `image` and `reason` the
 //! status uses:
 //!
-//! | tag | status                 | detail          | image        | reason       |
-//! |-----|------------------------|-----------------|--------------|--------------|
-//! | 1   | `NoSequence`           |                 |              |              |
-//! | 2   | `Running`              |                 |              |              |
-//! | 3   | `Repeating`            | [`ErrorCause`]  |              |              |
-//! | 4   | `RepeatLimit`          | [`ErrorCause`]  |              |              |
-//! | 5   | `Ended(DeviceHealthy)` |                 |              |              |
-//! | 6   | `Ended(Recovered)`     |                 |              |              |
-//! | 7   | `Ended(Failed)`        | `RecoveryState` | `ImageIndex` |              |
-//! | 8   | `Ended(DeviceFailed)`  | `DeviceState`   |              | `ReasonCode` |
-//! | 9   | `Ended(Error)`         | [`ErrorCause`]  |              |              |
+//! | tag | status                        | detail                 | image                | reason               |
+//! |-----|-------------------------------|------------------------|----------------------|----------------------|
+//! | 1   | `NoSequence`                  |                        |                      |                      |
+//! | 2   | `Running`                     |                        |                      |                      |
+//! | 3   | `Repeating`                   | [`ErrorCause`]         |                      |                      |
+//! | 4   | `RepeatLimit`                 | [`ErrorCause`]         |                      |                      |
+//! | 5   | `Ended(DeviceHealthy)`        |                        |                      |                      |
+//! | 6   | `Ended(RecoverySuccessful)`   |                        |                      |                      |
+//! | 7   | `Ended(Failed)`               | `DeviceRecoveryStatus` | `RecoveryImageIndex` |                      |
+//! | 8   | `Ended(DeviceFailed)`         | `DeviceState`          |                      | `RecoveryReasonCode` |
+//! | 9   | `Ended(Error)`                | [`ErrorCause`]         |                      |                      |
+//! | 10  | `Ended(RunningRecoveryImage)` |                        |                      |                      |
 //!
 //! The `StatusTag` enum in the `status` module holds the tag values, and the
 //! test `each_status_encodes_the_tag_of_the_table` checks the table against

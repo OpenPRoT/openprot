@@ -17,7 +17,7 @@ rust_library(
     ],
 )
 
-# Host tests against a fake device: build on the host platform, no
+# Host tests against a fake Device: build on the host platform, no
 # kernel/QEMU.
 rust_test(
     name = "ocp_recovery_agent_server_test",

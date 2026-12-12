@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! The register layouts the device serves to the Recovery Agent.
+//! The register layouts the Device serves to the Recovery Agent.
 //!
 //! Each register struct matches the byte layout of 1 command, so zerocopy
 //! converts between the struct and the bytes of the command. A 1-byte field
@@ -11,8 +11,8 @@
 //! The spec marks the activation field of `RECOVERY_CTRL`, the reset control
 //! field of `DEVICE_RESET` and the reset field of `INDIRECT_FIFO_CTRL`
 //! "Write 1, Device Clears". The Recovery Agent writes the command value and
-//! the device zeroes the field once it has acted, so each of these registers
-//! has an `apply_agent_write` that takes the write and a `clear_*` the device
+//! the Device zeroes the field once it has acted, so each of these registers
+//! has an `apply_agent_write` that takes the write and a `clear_*` the Device
 //! calls afterwards.
 
 mod device_reset;
@@ -46,43 +46,46 @@ bitflags::bitflags! {
     /// The bits of the `PROT_CAP` capabilities field.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Capabilities: u16 {
-        /// The device serves `DEVICE_ID`.
+        /// The Device serves `DEVICE_ID`.
         const IDENTIFICATION = 1 << 0;
-        /// The device enters recovery when the Recovery Agent commands forced
+        /// The Device enters recovery when the Recovery Agent commands forced
         /// recovery in `DEVICE_RESET`.
         const FORCED_RECOVERY = 1 << 1;
         /// The Recovery Agent may request a management reset in `DEVICE_RESET`.
         const MGMT_RESET = 1 << 2;
-        /// The Recovery Agent may request a device reset in `DEVICE_RESET`.
+        /// The Recovery Agent may request a Device reset in `DEVICE_RESET`.
         const DEVICE_RESET = 1 << 3;
-        /// The device serves `DEVICE_STATUS`.
+        /// The Device serves `DEVICE_STATUS`.
         const DEVICE_STATUS = 1 << 4;
-        /// The device serves `INDIRECT_CTRL`, `INDIRECT_STATUS` and
+        /// The Device serves `INDIRECT_CTRL`, `INDIRECT_STATUS` and
         /// `INDIRECT_DATA`.
-        const MEMORY_ACCESS = 1 << 5;
-        /// The device can use a recovery image it stores (C-image).
-        const LOCAL_C_IMAGE = 1 << 6;
-        /// The Recovery Agent may push a recovery image to the device.
-        const PUSH_C_IMAGE = 1 << 7;
-        /// The device disables bus mastering at power-on, so device firmware
+        const RECOVERY_MEMORY_ACCESS = 1 << 5;
+        /// The Device can use a recovery image it stores (C-image).
+        const LOCAL_C_IMAGE_SUPPORT = 1 << 6;
+        /// The Recovery Agent may push a recovery image to the Device.
+        const PUSH_C_IMAGE_SUPPORT = 1 << 7;
+        /// The Device disables bus mastering at power-on, so Device firmware
         /// cannot block the recovery interface (section 8.3.3).
         const INTERFACE_ISOLATION = 1 << 8;
-        /// The device serves `HW_STATUS`.
+        /// The Device serves `HW_STATUS`.
         const HARDWARE_STATUS = 1 << 9;
-        /// The device serves the vendor command.
+        /// The Device serves the vendor command.
         const VENDOR_COMMAND = 1 << 10;
         /// The Recovery Agent may select flashless boot mode in `DEVICE_RESET`.
         const FLASHLESS_BOOT = 1 << 11;
-        /// The device serves `INDIRECT_FIFO_CTRL`, `INDIRECT_FIFO_STATUS` and
+        /// The Device serves `INDIRECT_FIFO_CTRL`, `INDIRECT_FIFO_STATUS` and
         /// `INDIRECT_FIFO_DATA`.
-        const FIFO_CMS = 1 << 12;
+        const FIFO_CMS_SUPPORT = 1 << 12;
     }
 }
 
 /// The protocol error codes of the `DEVICE_STATUS` protocol error field.
 ///
-/// The device latches the code and clears it when the Recovery Agent reads
+/// The Device latches the code and clears it when the Recovery Agent reads
 /// `DEVICE_STATUS`.
+// The spec names the values 0x0 "No Protocol Error" and 0xFF
+// "General Protocol Error", so the variant names end with the enum name.
+#[allow(clippy::enum_variant_names)]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout,
 )]
@@ -90,7 +93,7 @@ bitflags::bitflags! {
 pub enum ProtocolError {
     /// No protocol error.
     #[default]
-    NoError = 0x0,
+    NoProtocolError = 0x0,
     /// The command is not supported, or the Recovery Agent wrote a read-only
     /// command.
     UnsupportedCommand = 0x1,
@@ -101,7 +104,7 @@ pub enum ProtocolError {
     /// The PEC of the transaction did not match.
     CrcError = 0x4,
     /// Catch-all for errors the other codes do not classify.
-    General = 0xff,
+    GeneralProtocolError = 0xff,
 }
 
 /// The component memory space (CMS) index, which the CMS field of
@@ -305,7 +308,7 @@ mod tests {
 
     #[test]
     fn image_cms_is_no_valid_byte_of_the_enum_fields() {
-        assert!(decode_byte::<ImageSelection>(IMAGE_CMS.get()).is_none());
+        assert!(decode_byte::<RecoveryImageSelection>(IMAGE_CMS.get()).is_none());
         assert!(decode_byte::<RecoveryImageActivation>(IMAGE_CMS.get()).is_none());
         assert!(decode_byte::<FifoReset>(IMAGE_CMS.get()).is_none());
     }

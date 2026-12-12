@@ -44,18 +44,20 @@ impl<P> EvidenceReader<P> for RecoveryAgentStatusReader<'_> {
 /// Maps the stored status to a [`BootStatus`].
 ///
 /// A sequence that runs or repeats a step is still booting, and so is a boot
-/// with no `Start` response yet. `DeviceHealthy` and `Recovered` end a boot
-/// that succeeded, with no image push or after an activation, as [`EndState`]
-/// says. `NoSequence` after the `Start` response means the Recovery Agent
-/// process holds no sequence for the boot that the orchestrator released.
+/// with no `Start` response yet. The boot succeeds when the sequence ends on
+/// `DeviceHealthy` or `RunningRecoveryImage` in `DEVICE_STATUS`, with no image
+/// push or after an activation, or on `RecoverySuccessful` in
+/// `RECOVERY_STATUS` after an activation.
+/// `NoSequence` after the `Start` response means the Recovery Agent process
+/// holds no sequence for the boot that the orchestrator released.
 fn boot_status(reported: Reported) -> BootStatus {
     match reported {
         Reported::NoStatus | Reported::Status(AgentStatus::Running | AgentStatus::Repeating(_)) => {
             BootStatus::Booting
         }
-        Reported::Status(AgentStatus::Ended(EndState::DeviceHealthy | EndState::Recovered)) => {
-            BootStatus::Booted
-        }
+        Reported::Status(AgentStatus::Ended(
+            EndState::DeviceHealthy | EndState::RecoverySuccessful | EndState::RunningRecoveryImage,
+        )) => BootStatus::Booted,
         // Whether Failed, DeviceFailed, Error, RepeatLimit and NoSequence map
         // to FailedRetriable or FailedFatal is open. Until the maintainers
         // decide which of them map to FailedFatal, each maps to
@@ -105,8 +107,14 @@ mod tests {
     }
 
     #[test]
-    fn recovered_is_booted() {
-        let status = AgentStatus::Ended(EndState::Recovered);
+    fn recovery_successful_is_booted() {
+        let status = AgentStatus::Ended(EndState::RecoverySuccessful);
+        assert_eq!(boot_status_of(status), BootStatus::Booted);
+    }
+
+    #[test]
+    fn running_recovery_image_is_booted() {
+        let status = AgentStatus::Ended(EndState::RunningRecoveryImage);
         assert_eq!(boot_status_of(status), BootStatus::Booted);
     }
 

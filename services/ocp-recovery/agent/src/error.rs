@@ -3,11 +3,11 @@
 
 //! The error type [`AgentError`] that the Recovery Agent returns.
 
-use openprot_ocp_recovery_api::regs::UndefinedRecoveryState;
+use openprot_ocp_recovery_api::regs::UndefinedDeviceRecoveryStatus;
 use openprot_ocp_recovery_api::{RecoveryCommand, ResponseError};
 
 /// Why a register access of the Recovery Agent fails: the transport fails
-/// the access, or the Recovery Agent refuses the response of the device.
+/// the access, or the Recovery Agent refuses the response of the Device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentError<E> {
     /// The access to `command` did not complete.
@@ -20,7 +20,7 @@ pub enum AgentError<E> {
         error: E,
     },
     /// The access completed, and the Recovery Agent refuses the response of
-    /// the device. The [`ResponseError`] says why, and
+    /// the Device. The [`ResponseError`] says why, and
     /// [`ResponseError::command`] names the command.
     Response(ResponseError),
 }
@@ -32,12 +32,13 @@ impl<E> From<ResponseError> for AgentError<E> {
 }
 
 /// `?` applies 1 `From` conversion, so `AgentError` needs a `From` impl for
-/// the error of
-/// [`RecoveryStatus::state`](openprot_ocp_recovery_api::regs::RecoveryStatus::state).
-/// `from` converts through [`ResponseError`], so the api crate keeps the
-/// mapping from `UndefinedRecoveryState` to the `ResponseError` variant.
-impl<E> From<UndefinedRecoveryState> for AgentError<E> {
-    fn from(state: UndefinedRecoveryState) -> Self {
+/// the error of [`RecoveryStatus::device_recovery_status`]. `from` converts
+/// through [`ResponseError`], so the api crate keeps the mapping from
+/// `UndefinedDeviceRecoveryStatus` to the `ResponseError` variant.
+///
+/// [`RecoveryStatus::device_recovery_status`]: openprot_ocp_recovery_api::regs::RecoveryStatus::device_recovery_status
+impl<E> From<UndefinedDeviceRecoveryStatus> for AgentError<E> {
+    fn from(state: UndefinedDeviceRecoveryStatus) -> Self {
         Self::Response(state.into())
     }
 }

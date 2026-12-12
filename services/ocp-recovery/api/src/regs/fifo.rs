@@ -78,7 +78,7 @@ pub struct FifoEntryCount(u32);
 
 impl FifoEntryCount {
     /// Builds a count from a number of entries, for the FIFO size and the
-    /// max transfer size the device reports in `INDIRECT_FIFO_STATUS`.
+    /// max transfer size the Device reports in `INDIRECT_FIFO_STATUS`.
     pub const fn new(entry_count: u32) -> Self {
         Self(entry_count)
     }
@@ -263,7 +263,7 @@ pub struct IndirectFifoCtrl {
     image_size: U32,
 }
 
-/// Field reads that the device and the Recovery Agent both use.
+/// Field reads that the Device and the Recovery Agent both use.
 impl IndirectFifoCtrl {
     /// Encoded size in bytes.
     pub const SIZE: usize = core::mem::size_of::<Self>();
@@ -273,7 +273,7 @@ impl IndirectFifoCtrl {
         self.cms
     }
 
-    /// Whether the Recovery Agent requested a reset the device has not
+    /// Whether the Recovery Agent requested a reset the Device has not
     /// performed.
     pub fn reset_requested(&self) -> bool {
         self.reset == FifoReset::Reset
@@ -285,7 +285,7 @@ impl IndirectFifoCtrl {
     }
 }
 
-/// Operations only the device performs.
+/// Operations only the Device performs.
 impl IndirectFifoCtrl {
     /// Returns a write off the wire as the array
     /// [`Self::apply_agent_write`] takes.
@@ -301,9 +301,9 @@ impl IndirectFifoCtrl {
     /// Stores a write from the Recovery Agent.
     ///
     /// The reset byte holds the FIFO reset the Recovery Agent requests, and
-    /// the device clears the reset byte with `clear_reset` when it resets the
-    /// FIFO. The device starts a FIFO reset only on the reset request in the
-    /// reset byte, because a reset the device started without the request
+    /// the Device clears the reset byte with `clear_reset` when it resets the
+    /// FIFO. The Device starts a FIFO reset only on the reset request in the
+    /// reset byte, because a reset the Device started without the request
     /// would zero the indices while the Recovery Agent pushes the next image.
     ///
     /// # Errors
@@ -322,7 +322,7 @@ impl IndirectFifoCtrl {
         Ok(())
     }
 
-    /// Writes [`FifoReset::Idle`] to the reset byte after the device reset the
+    /// Writes [`FifoReset::Idle`] to the reset byte after the Device reset the
     /// FIFO indices.
     pub fn clear_reset(&mut self) {
         self.reset = FifoReset::Idle;
@@ -385,10 +385,10 @@ bitflags::bitflags! {
 
 /// The region types of the `INDIRECT_FIFO_STATUS` region type byte.
 ///
-/// `INDIRECT_STATUS` gives the [`Self::VendorReadOnly`] code the meaning
-/// read/write and adds a read-only code that `INDIRECT_FIFO_STATUS` does not
-/// list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS` region
-/// type byte.
+/// `INDIRECT_STATUS` gives the [`Self::VendorDefinedRegionReadOnly`] code the
+/// meaning read/write and adds a read-only code that `INDIRECT_FIFO_STATUS`
+/// does not list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS`
+/// region type byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(u8)]
 pub enum FifoRegionType {
@@ -397,11 +397,11 @@ pub enum FifoRegionType {
     /// A log in the debug format, which the Recovery Agent reads.
     Log = 0b001,
     /// A vendor-defined region the Recovery Agent writes.
-    VendorWriteOnly = 0b100,
+    VendorDefinedRegionWriteOnly = 0b100,
     /// A vendor-defined region the Recovery Agent reads.
-    VendorReadOnly = 0b101,
+    VendorDefinedRegionReadOnly = 0b101,
     /// The address space is out of range.
-    Unsupported = 0b111,
+    UnsupportedRegion = 0b111,
 }
 
 /// The access the Recovery Agent has to a FIFO region, from the access type
@@ -413,7 +413,7 @@ pub enum FifoRegionAccess {
     WriteOnly,
     /// Read access only, as for the log that the Recovery Agent reads.
     ReadOnly,
-    /// No access: the device reports the address space as out of range.
+    /// No access: the Device reports the address space as out of range.
     Unsupported,
 }
 
@@ -421,9 +421,9 @@ impl FifoRegionType {
     /// The access that section 9.2 lists for the region type.
     pub const fn access(self) -> FifoRegionAccess {
         match self {
-            Self::Code | Self::VendorWriteOnly => FifoRegionAccess::WriteOnly,
-            Self::Log | Self::VendorReadOnly => FifoRegionAccess::ReadOnly,
-            Self::Unsupported => FifoRegionAccess::Unsupported,
+            Self::Code | Self::VendorDefinedRegionWriteOnly => FifoRegionAccess::WriteOnly,
+            Self::Log | Self::VendorDefinedRegionReadOnly => FifoRegionAccess::ReadOnly,
+            Self::UnsupportedRegion => FifoRegionAccess::Unsupported,
         }
     }
 }
@@ -439,15 +439,15 @@ const _: () = {
         FifoRegionAccess::ReadOnly
     ));
     assert!(matches!(
-        FifoRegionType::VendorWriteOnly.access(),
+        FifoRegionType::VendorDefinedRegionWriteOnly.access(),
         FifoRegionAccess::WriteOnly
     ));
     assert!(matches!(
-        FifoRegionType::VendorReadOnly.access(),
+        FifoRegionType::VendorDefinedRegionReadOnly.access(),
         FifoRegionAccess::ReadOnly
     ));
     assert!(matches!(
-        FifoRegionType::Unsupported.access(),
+        FifoRegionType::UnsupportedRegion.access(),
         FifoRegionAccess::Unsupported
     ));
 };
@@ -455,7 +455,7 @@ const _: () = {
 /// `INDIRECT_FIFO_STATUS`, the FIFO indices and sizes.
 ///
 /// The indices count entries. For the write-only code region the Recovery
-/// Agent advances the write index and the device advances the read index.
+/// Agent advances the write index and the Device advances the read index.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct IndirectFifoStatus {
@@ -476,7 +476,7 @@ struct WrappedIndices {
     fifo_size: u64,
 }
 
-/// Field reads that the device and the Recovery Agent both use.
+/// Field reads that the Device and the Recovery Agent both use.
 impl IndirectFifoStatus {
     /// Encoded size in bytes.
     pub const SIZE: usize = core::mem::size_of::<Self>();
@@ -583,7 +583,7 @@ impl IndirectFifoStatus {
     }
 }
 
-/// Operations only the device performs.
+/// Operations only the Device performs.
 impl IndirectFifoStatus {
     /// Describes the code region the Recovery Agent pushes an image into, or
     /// returns `None` for sizes `code_region` refuses. A caller with constant
@@ -592,7 +592,7 @@ impl IndirectFifoStatus {
     ///
     /// Section 9.2 recommends a FIFO size bigger than the max transfer size,
     /// and `code_region` requires a max transfer size of at most
-    /// [`Self::usable_capacity_bytes`], because the device NACKs a transfer
+    /// [`Self::usable_capacity_bytes`], because the Device NACKs a transfer
     /// that does not fit in the FIFO (section 8.2.5). A max transfer size of
     /// 0 lets the Recovery Agent push no byte, so `code_region` refuses it
     /// too.
@@ -617,16 +617,16 @@ impl IndirectFifoStatus {
         Some(region)
     }
 
-    /// The status the device serves while the CMS index in
+    /// The status the Device serves while the CMS index in
     /// `INDIRECT_FIFO_CTRL` does not support the access type. Section 8.2.5
-    /// requires [`FifoRegionType::Unsupported`] for that CMS index.
+    /// requires [`FifoRegionType::UnsupportedRegion`] for that CMS index.
     ///
     /// Both sizes are 0, so the status byte reads `EMPTY` and `FULL`, and a
     /// Recovery Agent that checks `FULL` before a write does not write.
     pub const fn unsupported_region() -> Self {
         let mut region = Self {
             status: FifoStatusBits::empty().bits(),
-            region_type: FifoRegionType::Unsupported,
+            region_type: FifoRegionType::UnsupportedRegion,
             reserved: U16::ZERO,
             write_index: U32::ZERO,
             read_index: U32::ZERO,
@@ -637,7 +637,7 @@ impl IndirectFifoStatus {
         region
     }
 
-    /// The device calls `reset_indices` after the Recovery Agent requests a
+    /// The Device calls `reset_indices` after the Recovery Agent requests a
     /// reset in the `INDIRECT_FIFO_CTRL` reset byte.
     pub fn reset_indices(&mut self) {
         self.write_index = U32::ZERO;
@@ -648,9 +648,9 @@ impl IndirectFifoStatus {
     /// Advances the write index by 1 `INDIRECT_FIFO_DATA` transfer of
     /// `transfer_bytes` bytes and sets the read index to the new write index.
     ///
-    /// The device drains each transfer before it answers, so both indices
+    /// The Device drains each transfer before it answers, so both indices
     /// advance together and the FIFO reports empty again. The indices count
-    /// entries and the device rounds a shorter transfer up to the next entry,
+    /// entries and the Device rounds a shorter transfer up to the next entry,
     /// which covers the last chunk of an image whose size does not divide by
     /// [`FIFO_ENTRY_BYTES`]. Both indices wrap at the FIFO size, as the
     /// indices of the Caliptra i3c-core do. A Recovery Agent that counts the
@@ -887,7 +887,7 @@ mod tests {
         ))
         .unwrap();
 
-        // The Recovery Agent writes again before the device resets the FIFO.
+        // The Recovery Agent writes again before the Device resets the FIFO.
         let later = IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Idle, OTHER_IMAGE_SIZE);
         ctrl.apply_agent_write(&later).unwrap();
         assert_eq!(ctrl.as_bytes(), later);
@@ -967,7 +967,7 @@ mod tests {
         // Section 9.2 values, stated again to pin `FifoStatusBits::EMPTY` and
         // `FifoStatusBits::FULL`: bits 0 and 1.
         assert_eq!(region.status().bits(), 0b11);
-        assert_eq!(region.region_type(), FifoRegionType::Unsupported);
+        assert_eq!(region.region_type(), FifoRegionType::UnsupportedRegion);
         let after_region_type = offset_of!(IndirectFifoStatus, reserved);
         assert!(region.as_bytes()[after_region_type..]
             .iter()
@@ -980,9 +980,9 @@ mod tests {
         let defined = [
             (0b000, FifoRegionType::Code),
             (0b001, FifoRegionType::Log),
-            (0b100, FifoRegionType::VendorWriteOnly),
-            (0b101, FifoRegionType::VendorReadOnly),
-            (0b111, FifoRegionType::Unsupported),
+            (0b100, FifoRegionType::VendorDefinedRegionWriteOnly),
+            (0b101, FifoRegionType::VendorDefinedRegionReadOnly),
+            (0b111, FifoRegionType::UnsupportedRegion),
         ];
         let mut bytes = [0u8; IndirectFifoStatus::SIZE];
         for value in 0..=u8::MAX {
@@ -1061,7 +1061,7 @@ mod tests {
         assert_eq!(region.occupancy_bytes(), 0);
         assert_eq!(region.space_remaining_bytes(), usable_bytes);
 
-        // The device drains each transfer, so the FIFO stays empty, also after
+        // The Device drains each transfer, so the FIFO stays empty, also after
         // the indices wrap at the FIFO size: `FIFO_SIZE` transfers of
         // `SMBUS_MAX_TRANSFER_SIZE` entries wrap the indices
         // `SMBUS_MAX_TRANSFER_SIZE` times.

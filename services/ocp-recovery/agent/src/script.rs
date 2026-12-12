@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! A scripted device for the unit tests. A test lists the accesses it
+//! A scripted Device for the unit tests. A test lists the accesses it
 //! expects from the Recovery Agent, in order, with the response of each read.
 
 use std::collections::VecDeque;
@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use openprot_ocp_recovery_api::regs::{
     ComponentMemorySpace, DeviceStatus, FifoEntryCount, FifoRegionType, FifoReset, FifoSize,
     FifoStatusBits, HeartbeatPeriod, MaxResponseTime, MaxTransferSize, ProtCap, ProtocolError,
-    ReportedState,
+    RecoveryReasonCode, ReportedState,
 };
 use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
 use util_io::{ByteReadError, ByteSource};
@@ -30,7 +30,7 @@ impl core::fmt::Display for BusFault {
 /// An access the test expects from the Recovery Agent.
 #[derive(Debug, Clone)]
 pub enum ExpectedRegisterAccess {
-    /// A read of the command, and the bytes of the response the device
+    /// A read of the command, and the bytes of the response the Device
     /// returns.
     Read(RecoveryCommand, Vec<u8>),
     /// A write to the command, and the bytes the test expects the Recovery
@@ -180,15 +180,33 @@ pub fn prot_cap_with_response_time(
 
 /// A read of `DEVICE_STATUS` with the state and the reason code of
 /// `reported`, `error` in the protocol error field, and the other fields of
-/// [`DeviceStatus::pending`].
+/// [`DeviceStatus::status_pending`].
 pub fn device_status(reported: ReportedState, error: ProtocolError) -> ExpectedRegisterAccess {
-    let mut status = DeviceStatus::pending();
-    status.set_state(reported);
+    let mut status = DeviceStatus::status_pending();
+    status.set_device_status(reported);
     status.set_protocol_error(error);
     ExpectedRegisterAccess::Read(RecoveryCommand::DeviceStatus, status.as_bytes().to_vec())
 }
 
-/// The FIFO size the scripted device reports.
+/// A `DEVICE_STATUS` read of `RecoveryMode` with no boot failure and no
+/// protocol error.
+pub fn recovery_mode() -> ExpectedRegisterAccess {
+    device_status(
+        ReportedState::RecoveryMode(RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED),
+        ProtocolError::NoProtocolError,
+    )
+}
+
+/// A `DEVICE_STATUS` read of `RecoveryPending` with no boot failure and no
+/// protocol error.
+pub fn recovery_pending() -> ExpectedRegisterAccess {
+    device_status(
+        ReportedState::RecoveryPending(RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED),
+        ProtocolError::NoProtocolError,
+    )
+}
+
+/// The FIFO size the scripted Device reports.
 pub const FIFO_SIZE_ENTRY_COUNT: u32 = 16;
 
 /// The empty bit of the `INDIRECT_FIFO_STATUS` status byte that the scripted
@@ -235,8 +253,8 @@ pub const fn max_transfer_size(entry_count: u32) -> MaxTransferSize {
 /// The push refusal tests need region types other than code and a max
 /// transfer size of 0 or above the usable capacity.
 /// `IndirectFifoStatus::code_region` builds only a code region and refuses
-/// those sizes, so `fifo_status_with` writes the bytes itself.
-pub fn fifo_status_with(
+/// those sizes, so `indirect_fifo_status_with` writes the bytes itself.
+pub fn indirect_fifo_status_with(
     fill: FifoFill,
     region: FifoRegionType,
     fifo_size: FifoSize,
@@ -261,7 +279,11 @@ pub fn fifo_status_with(
 
 /// `INDIRECT_FIFO_CTRL` bytes: the CMS in byte 0, the reset byte, then the
 /// image size in entries, little endian.
-pub fn fifo_ctrl_bytes(cms: ComponentMemorySpace, reset: FifoReset, image_size: u32) -> Vec<u8> {
+pub fn indirect_fifo_ctrl_bytes(
+    cms: ComponentMemorySpace,
+    reset: FifoReset,
+    image_size: u32,
+) -> Vec<u8> {
     let mut bytes = vec![cms.get(), reset as u8];
     bytes.extend_from_slice(&image_size.to_le_bytes());
     bytes

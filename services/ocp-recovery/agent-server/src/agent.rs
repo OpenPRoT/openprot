@@ -213,9 +213,9 @@ mod tests {
     };
     use openprot_ocp_recovery_agent_ipc_api::{EndState, ErrorCause, MAX_FRAME};
     use openprot_ocp_recovery_api::regs::{
-        ComponentMemorySpace, DeviceStatus, FifoEntryCount, FifoRegionType, FifoStatusBits,
-        HeartbeatPeriod, ImageIndex, MaxResponseTime, ProtCap, ReasonCode, RecoveryState,
-        ReportedState, FIFO_ENTRY_BYTES,
+        ComponentMemorySpace, DeviceRecoveryStatus, DeviceStatus, FifoEntryCount, FifoRegionType,
+        FifoStatusBits, HeartbeatPeriod, MaxResponseTime, ProtCap, RecoveryImageIndex,
+        RecoveryReasonCode, ReportedState, FIFO_ENTRY_BYTES,
     };
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
     use util_io::{ByteReadError, ByteSource};
@@ -233,7 +233,7 @@ mod tests {
         /// A read of the command, and the response bytes, or `None` for a
         /// read that fails with [`BusFault`].
         Read(RecoveryCommand, Option<Vec<u8>>),
-        /// A write to the command. The fake device takes any bytes, because
+        /// A write to the command. The fake Device takes any bytes, because
         /// the tests of the agent crate check the bytes of each write.
         Write(RecoveryCommand),
     }
@@ -282,12 +282,13 @@ mod tests {
         }
     }
 
-    /// The value of each byte of the test images. The fake device takes any
+    /// The value of each byte of the test images. The fake Device takes any
     /// bytes in a write, so any value works.
     const IMAGE_BYTE: u8 = 0xa5;
 
     /// The bytes of the test image: 1 FIFO entry, so 1 chunk holds the image
-    /// with the FIFO size and the max transfer size of [`fifo_status`].
+    /// with the FIFO size and the max transfer size of
+    /// [`indirect_fifo_status`].
     const IMAGE: [u8; FIFO_ENTRY_BYTES as usize] = [IMAGE_BYTE; FIFO_ENTRY_BYTES as usize];
 
     /// [`IMAGE`] twice, so the push writes 2 chunks.
@@ -321,7 +322,7 @@ mod tests {
     }
 
     impl ImageSource for FlakyImage {
-        fn image(&self, index: ImageIndex) -> ImageLookup<'_> {
+        fn image(&self, index: RecoveryImageIndex) -> ImageLookup<'_> {
             if index.get() == 0 {
                 ImageLookup::Ready(self)
             } else {
@@ -355,11 +356,11 @@ mod tests {
     /// test reads the response time, so any exponent works.
     const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
 
-    /// The component memory space of the test handler. The fake device takes
+    /// The component memory space of the test handler. The fake Device takes
     /// any bytes in a write, so any space works.
     const TEST_CMS: ComponentMemorySpace = ComponentMemorySpace::new(0);
 
-    /// The FIFO size and the max transfer size that the test device reports,
+    /// The FIFO size and the max transfer size that the test Device reports,
     /// so 1 chunk holds [`IMAGE`].
     const TEST_FIFO_ENTRIES: u32 = 1;
 
@@ -395,23 +396,27 @@ mod tests {
     }
 
     fn device_status(reported: ReportedState) -> Access {
-        let mut status = DeviceStatus::pending();
-        status.set_state(reported);
+        let mut status = DeviceStatus::status_pending();
+        status.set_device_status(reported);
         Access::Read(
             RecoveryCommand::DeviceStatus,
             Some(status.as_bytes().to_vec()),
         )
     }
 
-    fn recovery_mode_ready() -> Access {
-        device_status(ReportedState::RecoveryModeReady(ReasonCode::NO_FAILURE))
+    fn recovery_mode() -> Access {
+        device_status(ReportedState::RecoveryMode(
+            RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+        ))
     }
 
     fn recovery_pending() -> Access {
-        device_status(ReportedState::RecoveryPending(ReasonCode::NO_FAILURE))
+        device_status(ReportedState::RecoveryPending(
+            RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+        ))
     }
 
-    fn recovery_status(state: RecoveryState) -> Access {
+    fn recovery_status(state: DeviceRecoveryStatus) -> Access {
         Access::Read(RecoveryCommand::RecoveryStatus, Some(vec![state as u8, 0]))
     }
 
@@ -419,7 +424,7 @@ mod tests {
     /// the max transfer size: the status byte, the region type, 2 reserved
     /// bytes, then the write index, the read index, the FIFO size and the
     /// max transfer size as little-endian `u32`.
-    fn fifo_status() -> Access {
+    fn indirect_fifo_status() -> Access {
         let mut bytes = vec![
             FifoStatusBits::EMPTY.bits(),
             FifoRegionType::Code as u8,
@@ -445,11 +450,11 @@ mod tests {
     fn until_image_request() -> Vec<Access> {
         vec![
             prot_cap(RecoverySequence::CAPABILITIES_FOR_STATUS),
-            recovery_mode_ready(),
+            recovery_mode(),
             prot_cap(RecoverySequence::CAPABILITIES_FOR_PUSH),
             Access::Write(RecoveryCommand::RecoveryCtrl),
-            recovery_mode_ready(),
-            recovery_status(RecoveryState::AwaitingImage),
+            recovery_mode(),
+            recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage),
         ]
     }
 
@@ -461,38 +466,46 @@ mod tests {
         let mut accesses = until_image_request();
         accesses.extend([
             Access::Write(RecoveryCommand::IndirectFifoCtrl),
-            recovery_mode_ready(),
+            recovery_mode(),
             // The readback: the CMS, reset 0x0 and the image size in entries.
             Access::Read(
                 RecoveryCommand::IndirectFifoCtrl,
                 Some([[TEST_CMS.get(), 0x0].as_slice(), &size].concat()),
             ),
-            fifo_status(),
+            indirect_fifo_status(),
         ]);
         accesses
     }
 
-    /// The accesses of a sequence for a healthy downstream device.
-    fn healthy() -> [Access; 2] {
+    /// The accesses of a sequence for a downstream Device that reports
+    /// `DeviceHealthy` in `DEVICE_STATUS`.
+    fn device_healthy() -> [Access; 2] {
         [
             prot_cap(RecoverySequence::CAPABILITIES_FOR_STATUS),
-            device_status(ReportedState::Healthy),
+            device_status(ReportedState::DeviceHealthy),
         ]
     }
 
     /// The accesses of a sequence that pushes [`IMAGE`], activates the image
-    /// and reads `Successful` from `RECOVERY_STATUS`, so the sequence ends
-    /// [`EndState::Recovered`] with 1 activated image.
-    fn until_recovered() -> Vec<Access> {
+    /// and reads `RecoveryPending` from `DEVICE_STATUS` after the activation.
+    fn until_activation() -> Vec<Access> {
         let mut accesses = until_first_chunk();
         accesses.extend([
             Access::Write(RecoveryCommand::IndirectFifoData),
-            recovery_mode_ready(),
+            recovery_mode(),
             recovery_pending(),
             Access::Write(RecoveryCommand::RecoveryCtrl),
             recovery_pending(),
-            recovery_status(RecoveryState::Successful),
         ]);
+        accesses
+    }
+
+    /// The accesses of [`until_activation`] and a `RECOVERY_STATUS` read of
+    /// `RecoverySuccessful`, so the sequence ends
+    /// [`EndState::RecoverySuccessful`] with 1 activated image.
+    fn until_recovery_successful() -> Vec<Access> {
+        let mut accesses = until_activation();
+        accesses.push(recovery_status(DeviceRecoveryStatus::RecoverySuccessful));
         accesses
     }
 
@@ -567,7 +580,7 @@ mod tests {
         let source = image();
         let mut scratch = IMAGE;
         let mut harness = Harness::new(&source, &mut scratch);
-        harness.list(healthy());
+        harness.list(device_healthy());
 
         assert_eq!(harness.request(Op::Start), ok(0, AgentStatus::Running));
         harness.step_through();
@@ -624,16 +637,45 @@ mod tests {
         let source = image();
         let mut scratch = IMAGE;
         let mut harness = Harness::new(&source, &mut scratch);
-        harness.list(until_recovered());
+        harness.list(until_recovery_successful());
 
         harness.request(Op::Start);
         harness.step_through();
 
         assert_eq!(
             harness.request(Op::QueryStatus),
-            ok(1, AgentStatus::Ended(EndState::Recovered))
+            ok(1, AgentStatus::Ended(EndState::RecoverySuccessful))
         );
         assert_eq!(harness.request(Op::Start), ok(0, AgentStatus::Running));
+    }
+
+    #[test]
+    fn device_healthy_or_running_recovery_image_after_the_activation_carries_the_activated_count() {
+        for (state, end) in [
+            (ReportedState::DeviceHealthy, EndState::DeviceHealthy),
+            (
+                ReportedState::RunningRecoveryImage,
+                EndState::RunningRecoveryImage,
+            ),
+        ] {
+            let source = image();
+            let mut scratch = IMAGE;
+            let mut harness = Harness::new(&source, &mut scratch);
+            harness.list(until_activation());
+            harness.list([
+                recovery_status(DeviceRecoveryStatus::BootingRecoveryImage),
+                device_status(state),
+            ]);
+
+            harness.request(Op::Start);
+            harness.step_through();
+
+            assert_eq!(
+                harness.request(Op::QueryStatus),
+                ok(1, AgentStatus::Ended(end)),
+                "{state:?}"
+            );
+        }
     }
 
     #[test]
@@ -643,7 +685,7 @@ mod tests {
         let mut harness = Harness::new(&source, &mut scratch);
         harness.list([
             prot_cap(RecoverySequence::CAPABILITIES_FOR_STATUS),
-            recovery_mode_ready(),
+            recovery_mode(),
         ]);
         harness.request(Op::Start);
         harness.step_through();
@@ -658,12 +700,12 @@ mod tests {
         let source = image();
         let mut scratch = IMAGE;
         let mut harness = Harness::new(&source, &mut scratch);
-        harness.list(healthy());
+        harness.list(device_healthy());
         harness.request(Op::Start);
         harness.step_through();
         harness.request(Op::QueryStatus);
 
-        harness.list(healthy());
+        harness.list(device_healthy());
         harness.request(Op::Start);
         harness.step_through();
 
@@ -719,7 +761,7 @@ mod tests {
         let source = image();
         let mut scratch = IMAGE;
         let mut harness = Harness::new(&source, &mut scratch);
-        harness.list(healthy());
+        harness.list(device_healthy());
 
         harness.request(Op::Start);
         assert!(!harness.server.user_signal_pending());
@@ -782,7 +824,7 @@ mod tests {
         );
         assert_eq!(harness.request(Op::Stop), ok(0, AgentStatus::NoSequence));
 
-        harness.list(healthy());
+        harness.list(device_healthy());
         harness.request(Op::Start);
         harness.step_through();
         assert_eq!(
@@ -798,7 +840,7 @@ mod tests {
         let source = image();
         let mut scratch = IMAGE;
         let mut harness = Harness::new(&source, &mut scratch);
-        harness.list(healthy());
+        harness.list(device_healthy());
         harness.request(Op::Start);
         harness.step_through();
         assert!(harness.server.user_signal_pending());
@@ -871,7 +913,7 @@ mod tests {
                 ok(0, AgentStatus::Running)
             );
             if chunk == 0 {
-                harness.list([recovery_mode_ready(), fifo_status()]);
+                harness.list([recovery_mode(), indirect_fifo_status()]);
                 harness.step_through();
             }
         }

@@ -1,14 +1,14 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Errors the crate returns: [`WireError`] when the device refuses an access
+//! Errors the crate returns: [`WireError`] when the Device refuses an access
 //! from the Recovery Agent, and [`ResponseError`] when the Recovery Agent
-//! refuses a response from the device.
+//! refuses a response from the Device.
 
 use crate::command::RecoveryCommand;
-use crate::regs::{ProtocolError, UndefinedRecoveryState, PROT_CAP_MAGIC};
+use crate::regs::{DeviceState, ProtocolError, UndefinedDeviceRecoveryStatus, PROT_CAP_MAGIC};
 
-/// Why the device refuses an access from the Recovery Agent.
+/// Why the Device refuses an access from the Recovery Agent.
 ///
 /// Each variant maps to one of the protocol error codes the spec defines for
 /// byte 1 of `DEVICE_STATUS`, so a handler converts with `ProtocolError::from`
@@ -17,10 +17,10 @@ use crate::regs::{ProtocolError, UndefinedRecoveryState, PROT_CAP_MAGIC};
 pub enum WireError {
     /// The command byte names no recovery command.
     UnknownCommand(u8),
-    /// The Recovery Agent wrote a command the device serves read-only.
+    /// The Recovery Agent wrote a command the Device serves read-only.
     WriteToReadOnly(RecoveryCommand),
     /// A command of scope R ([`Scope::InterfaceActive`]) arrived while
-    /// `DEVICE_STATUS` byte 0 read 0.
+    /// `DEVICE_STATUS` read [`DeviceState::StatusPending`] (0x0).
     ///
     /// [`Scope::InterfaceActive`]: crate::command::Scope::InterfaceActive
     NotServedInState(RecoveryCommand),
@@ -48,7 +48,11 @@ impl core::fmt::Display for WireError {
             Self::UnknownCommand(byte) => write!(f, "unknown recovery command 0x{byte:02x}"),
             Self::WriteToReadOnly(command) => write!(f, "{command:?} is read-only"),
             Self::NotServedInState(command) => {
-                write!(f, "{command:?} is not served in the device state")
+                write!(
+                    f,
+                    "the Device does not serve {command:?} while DEVICE_STATUS reads {:?}",
+                    DeviceState::StatusPending
+                )
             }
             Self::LengthMismatch { command, got } => {
                 write!(f, "{command:?} write carried {got} bytes")
@@ -76,10 +80,10 @@ impl From<WireError> for ProtocolError {
     }
 }
 
-/// Why the Recovery Agent refuses a response from the device.
+/// Why the Recovery Agent refuses a response from the Device.
 ///
 /// [`RecoveryRegister::parse`](crate::regs::RecoveryRegister::parse) returns
-/// every variant except [`ResponseError::UndefinedRecoveryState`].
+/// every variant except [`ResponseError::UndefinedDeviceRecoveryStatus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseError {
     /// The response carried a length that the command table does not allow
@@ -98,19 +102,19 @@ pub enum ResponseError {
     /// [`PROT_CAP_MAGIC`].
     ProtCapMagicMismatch([u8; PROT_CAP_MAGIC.len()]),
     /// `PROT_CAP` carried the major version the variant holds instead of
-    /// [`PROT_CAP_VERSION_MAJOR`](crate::regs::PROT_CAP_VERSION_MAJOR).
+    /// [`PROT_CAP_MAJOR_VERSION`](crate::regs::PROT_CAP_MAJOR_VERSION).
     ProtCapMajorVersionMismatch(u8),
-    /// The state bits of `RECOVERY_STATUS` held the value the variant holds,
-    /// which the spec does not define.
-    UndefinedRecoveryState(UndefinedRecoveryState),
+    /// The Device recovery status bits of `RECOVERY_STATUS` held the value the
+    /// variant holds, which the spec does not define.
+    UndefinedDeviceRecoveryStatus(UndefinedDeviceRecoveryStatus),
 }
 
-/// [`RecoveryStatus::state`](crate::regs::RecoveryStatus::state) returns
-/// [`UndefinedRecoveryState`], so a function that returns `ResponseError`
-/// converts the result with `?`.
-impl From<UndefinedRecoveryState> for ResponseError {
-    fn from(state: UndefinedRecoveryState) -> Self {
-        Self::UndefinedRecoveryState(state)
+/// [`RecoveryStatus::device_recovery_status`](crate::regs::RecoveryStatus::device_recovery_status)
+/// returns [`UndefinedDeviceRecoveryStatus`], so a function that returns
+/// `ResponseError` converts the result with `?`.
+impl From<UndefinedDeviceRecoveryStatus> for ResponseError {
+    fn from(state: UndefinedDeviceRecoveryStatus) -> Self {
+        Self::UndefinedDeviceRecoveryStatus(state)
     }
 }
 
@@ -122,7 +126,7 @@ impl ResponseError {
             Self::ProtCapMagicMismatch(_) | Self::ProtCapMajorVersionMismatch(_) => {
                 RecoveryCommand::ProtCap
             }
-            Self::UndefinedRecoveryState(_) => RecoveryCommand::RecoveryStatus,
+            Self::UndefinedDeviceRecoveryStatus(_) => RecoveryCommand::RecoveryStatus,
         }
     }
 }
@@ -157,7 +161,7 @@ impl core::fmt::Display for ResponseError {
             Self::ProtCapMajorVersionMismatch(major) => {
                 write!(f, "{command:?} response carries major version {major}")
             }
-            Self::UndefinedRecoveryState(state) => {
+            Self::UndefinedDeviceRecoveryStatus(state) => {
                 let bits = state.get();
                 write!(f, "{command:?} response holds state 0x{bits:x}")
             }
@@ -193,7 +197,7 @@ mod tests {
         );
         // State 0x4, which section 9.2 does not define, with image index 0.
         let status = RecoveryStatus::read_from_bytes(&[0x4, 0x00]).unwrap();
-        let undefined_state = ResponseError::from(status.state().unwrap_err());
+        let undefined_state = ResponseError::from(status.device_recovery_status().unwrap_err());
         assert_eq!(undefined_state.command(), RecoveryCommand::RecoveryStatus);
         assert_eq!(
             undefined_state.to_string(),

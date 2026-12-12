@@ -170,17 +170,17 @@ impl<'a, R: RegisterAccess> SequenceRunner<'a, R> {
 #[cfg(test)]
 mod tests {
     use openprot_ocp_recovery_api::regs::{
-        ComponentMemorySpace, FifoEntryCount, FifoRegionType, ImageIndex, ProtocolError,
-        ReasonCode, RecoveryImageActivation, RecoveryState, ReportedState, FIFO_ENTRY_BYTES,
+        ComponentMemorySpace, DeviceRecoveryStatus, FifoEntryCount, FifoRegionType, ProtocolError,
+        RecoveryImageActivation, RecoveryImageIndex, ReportedState, FIFO_ENTRY_BYTES,
     };
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
     use zerocopy::IntoBytes;
 
     use super::*;
     use crate::script::{
-        device_status, fifo_size, fifo_status_with, max_transfer_size, prot_cap_with_test_defaults,
-        BusFault, ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage,
-        FIFO_SIZE_ENTRY_COUNT,
+        device_status, fifo_size, indirect_fifo_status_with, max_transfer_size,
+        prot_cap_with_test_defaults, recovery_mode, recovery_pending, BusFault,
+        ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage, FIFO_SIZE_ENTRY_COUNT,
     };
     use crate::{
         AgentError, FifoChunkCap, FifoPushWait, ImageLookup, ImageSizeAlignment, MaxImages,
@@ -190,7 +190,7 @@ mod tests {
     /// The component memory space the tests push into.
     const CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
 
-    /// The max transfer size the scripted device reports, so each chunk
+    /// The max transfer size the scripted Device reports, so each chunk
     /// holds 1 entry and the push of [`IMAGE`] writes more than 1 chunk.
     const MAX_TRANSFER_ENTRIES: u32 = 1;
 
@@ -202,7 +202,7 @@ mod tests {
     const IMAGE: [u8; 2 * CHUNK_BYTES] = [1, 2, 3, 4, 5, 6, 7, 8];
 
     /// The size of the scratch buffer in bytes: the FIFO size that the
-    /// scripted device reports, so each chunk fits the scratch buffer.
+    /// scripted Device reports, so each chunk fits the scratch buffer.
     const SCRATCH_BYTES: usize = FIFO_SIZE_ENTRY_COUNT as usize * FIFO_ENTRY_BYTES as usize;
 
     /// The board of each test: the push into [`CMS`] in chunks of whole
@@ -226,7 +226,7 @@ mod tests {
     struct OneImage(VecImage);
 
     impl ImageSource for OneImage {
-        fn image(&self, index: ImageIndex) -> ImageLookup<'_> {
+        fn image(&self, index: RecoveryImageIndex) -> ImageLookup<'_> {
             if index.get() == 0 {
                 ImageLookup::Ready(&self.0)
             } else {
@@ -245,21 +245,13 @@ mod tests {
     }
 
     fn device_status_read(state: ReportedState) -> ExpectedRegisterAccess {
-        device_status(state, ProtocolError::NoError)
-    }
-
-    fn recovery_mode_ready() -> ExpectedRegisterAccess {
-        device_status_read(ReportedState::RecoveryModeReady(ReasonCode::NO_FAILURE))
-    }
-
-    fn recovery_pending() -> ExpectedRegisterAccess {
-        device_status_read(ReportedState::RecoveryPending(ReasonCode::NO_FAILURE))
+        device_status(state, ProtocolError::NoProtocolError)
     }
 
     /// A code region with the FIFO size and the max transfer size of the
     /// tests.
-    fn fifo_status(fill: FifoFill) -> ExpectedRegisterAccess {
-        fifo_status_with(
+    fn indirect_fifo_status(fill: FifoFill) -> ExpectedRegisterAccess {
+        indirect_fifo_status_with(
             fill,
             FifoRegionType::Code,
             fifo_size(FIFO_SIZE_ENTRY_COUNT),
@@ -267,8 +259,8 @@ mod tests {
         )
     }
 
-    /// A `RECOVERY_CTRL` write of the CMS, image selection 0x1 (from the
-    /// CMS) and `activation`.
+    /// A `RECOVERY_CTRL` write of the CMS, `UseRecoveryImageFromCms` (0x1)
+    /// and `activation`.
     fn recovery_ctrl_write(activation: RecoveryImageActivation) -> ExpectedRegisterAccess {
         ExpectedRegisterAccess::Write(
             RecoveryCommand::RecoveryCtrl,
@@ -280,7 +272,7 @@ mod tests {
     /// write of the first chunk of [`IMAGE`], with the result of each step.
     ///
     /// The `INDIRECT_FIFO_CTRL` write carries reset 0x1, so the downstream
-    /// device drops the FIFO entries of an earlier push. The accesses end with
+    /// Device drops the FIFO entries of an earlier push. The accesses end with
     /// the first chunk because
     /// `a_start_during_a_push_drops_the_sequence_and_pushes_from_the_first_byte`
     /// and `a_start_after_a_stop_pushes_from_the_first_byte` run the accesses
@@ -296,20 +288,20 @@ mod tests {
                 prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS),
                 CONTINUE,
             ),
-            (recovery_mode_ready(), CONTINUE),
+            (recovery_mode(), CONTINUE),
             (
                 prot_cap_read(RecoverySequence::CAPABILITIES_FOR_PUSH),
                 CONTINUE,
             ),
             (
-                recovery_ctrl_write(RecoveryImageActivation::DoNotActivate),
+                recovery_ctrl_write(RecoveryImageActivation::DoNotActivateRecoveryImage),
                 CONTINUE,
             ),
-            (recovery_mode_ready(), CONTINUE),
+            (recovery_mode(), CONTINUE),
             (
                 ExpectedRegisterAccess::Read(
                     RecoveryCommand::RecoveryStatus,
-                    vec![RecoveryState::AwaitingImage as u8, 0],
+                    vec![DeviceRecoveryStatus::AwaitingRecoveryImage as u8, 0],
                 ),
                 CONTINUE,
             ),
@@ -322,8 +314,8 @@ mod tests {
                 ),
                 CONTINUE,
             ),
-            (recovery_mode_ready(), CONTINUE),
-            // The readback: the downstream device has cleared the reset byte
+            (recovery_mode(), CONTINUE),
+            // The readback: the downstream Device has cleared the reset byte
             // to 0x0 after the reset.
             (
                 ExpectedRegisterAccess::Read(
@@ -333,12 +325,12 @@ mod tests {
                 CONTINUE,
             ),
             (
-                fifo_status(FifoFill::NotEmpty),
+                indirect_fifo_status(FifoFill::NotEmpty),
                 RunnerStep::Stepped(SequenceProgress::Waiting(SequenceWait::PushImage(
                     FifoPushWait::FifoNotEmpty,
                 ))),
             ),
-            (fifo_status(FifoFill::Empty), CONTINUE),
+            (indirect_fifo_status(FifoFill::Empty), CONTINUE),
             (
                 ExpectedRegisterAccess::Write(
                     RecoveryCommand::IndirectFifoData,
@@ -355,8 +347,8 @@ mod tests {
     fn until_activation() -> Vec<(ExpectedRegisterAccess, RunnerStep)> {
         let mut steps = until_first_chunk();
         steps.extend([
-            (recovery_mode_ready(), CONTINUE),
-            (fifo_status(FifoFill::Empty), CONTINUE),
+            (recovery_mode(), CONTINUE),
+            (indirect_fifo_status(FifoFill::Empty), CONTINUE),
             (
                 ExpectedRegisterAccess::Write(
                     RecoveryCommand::IndirectFifoData,
@@ -364,10 +356,10 @@ mod tests {
                 ),
                 CHUNK_WRITTEN,
             ),
-            (recovery_mode_ready(), CONTINUE),
+            (recovery_mode(), CONTINUE),
             (recovery_pending(), CONTINUE),
             (
-                recovery_ctrl_write(RecoveryImageActivation::Activate),
+                recovery_ctrl_write(RecoveryImageActivation::ActivateRecoveryImage),
                 CONTINUE,
             ),
             (recovery_pending(), CONTINUE),
@@ -375,21 +367,22 @@ mod tests {
         steps
     }
 
-    /// The accesses of a sequence for a healthy downstream device.
-    fn healthy() -> [(ExpectedRegisterAccess, RunnerStep); 2] {
+    /// The accesses of a sequence for a downstream Device that reports
+    /// `DeviceHealthy` in `DEVICE_STATUS`.
+    fn device_healthy() -> [(ExpectedRegisterAccess, RunnerStep); 2] {
         [
             (
                 prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS),
                 CONTINUE,
             ),
             (
-                device_status_read(ReportedState::Healthy),
+                device_status_read(ReportedState::DeviceHealthy),
                 RunnerStep::Stepped(SequenceProgress::Done(SequenceOutcome::DeviceHealthy)),
             ),
         ]
     }
 
-    /// A scripted device that expects the accesses of each step list in
+    /// A scripted Device that expects the accesses of each step list in
     /// order.
     fn device<'s>(
         steps: impl IntoIterator<Item = &'s [(ExpectedRegisterAccess, RunnerStep)]>,
@@ -483,7 +476,7 @@ mod tests {
     fn a_step_after_the_sequence_ended_keeps_the_outcome() {
         let source = OneImage(VecImage(IMAGE.to_vec()));
         let mut scratch = [0; SCRATCH_BYTES];
-        let steps = healthy();
+        let steps = device_healthy();
         let mut runner =
             SequenceRunner::new(device([steps.as_slice()]), &source, &mut scratch, BOARD);
 
@@ -502,7 +495,7 @@ mod tests {
     fn a_start_after_the_sequence_ended_sets_the_status_to_running_and_reads_prot_cap() {
         let source = OneImage(VecImage(IMAGE.to_vec()));
         let mut scratch = [0; SCRATCH_BYTES];
-        let steps = healthy();
+        let steps = device_healthy();
         let first_read = &steps[..1];
         let mut runner = SequenceRunner::new(
             device([steps.as_slice(), first_read]),

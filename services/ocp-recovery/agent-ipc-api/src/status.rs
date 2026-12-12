@@ -1,7 +1,9 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-use openprot_ocp_recovery_api::regs::{DeviceState, ImageIndex, ReasonCode, RecoveryState};
+use openprot_ocp_recovery_api::regs::{
+    DeviceRecoveryStatus, DeviceState, RecoveryImageIndex, RecoveryReasonCode,
+};
 use zerocopy::little_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
@@ -35,32 +37,32 @@ pub enum ErrorCause {
     /// The transport failed a register access.
     RegisterAccess = 1,
     /// The access completed, and the Recovery Agent refused the response of
-    /// the downstream device.
+    /// the downstream Device.
     RegisterResponse = 2,
-    /// The downstream device reported a protocol error in `DEVICE_STATUS`
-    /// after a write, so the downstream device refused the write.
+    /// The downstream Device reported a protocol error in `DEVICE_STATUS`
+    /// after a write, so the downstream Device refused the write.
     Protocol = 3,
-    /// The downstream device does not set a `PROT_CAP` bit that the sequence
+    /// The downstream Device does not set a `PROT_CAP` bit that the sequence
     /// requires.
     MissingCapabilities = 4,
-    /// The downstream device requested an image that the image source does
+    /// The downstream Device requested an image that the image source does
     /// not hold.
     ImageNotHeld = 5,
     /// The image source holds the requested image, and the push refuses the
     /// size of the image.
     ImageSize = 6,
-    /// The downstream device requested an image after as many activations as
+    /// The downstream Device requested an image after as many activations as
     /// the image limit allows.
     ImageLimit = 7,
     /// `INDIRECT_FIFO_CTRL` read back another CMS or another image size than
     /// the Recovery Agent wrote.
-    FifoCtrlReadback = 8,
+    IndirectFifoCtrlReadback = 8,
     /// `INDIRECT_FIFO_STATUS` reported a region type the Recovery Agent does
     /// not write, or a max transfer size or a FIFO size that no chunk fits.
-    /// When `BoardParameters::chunk_cap` is `FifoChunkCap::FifoSize`, each chunk
-    /// fills the FIFO, so the push also ends with `FifoStatus` when the rest
-    /// of the image is not a whole multiple of the FIFO size.
-    FifoStatus = 9,
+    /// When `BoardParameters::chunk_cap` is `FifoChunkCap::FifoSize`, each
+    /// chunk fills the FIFO, so the push also ends with `IndirectFifoStatus`
+    /// when the rest of the image is not a whole multiple of the FIFO size.
+    IndirectFifoStatus = 9,
     /// The scratch buffer of the Recovery Agent process holds less than 1
     /// chunk.
     ScratchTooShort = 10,
@@ -69,27 +71,33 @@ pub enum ErrorCause {
 }
 
 /// How the sequence ended.
+///
+/// A successful end state names the register value that ended the sequence.
+/// [`StatusPayload::activated`] tells whether the sequence pushed and
+/// activated an image before the downstream Device reported the register value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndState {
-    /// `DEVICE_STATUS` read `Healthy` or `RunningRecoveryImage` before the
-    /// downstream device requested an image.
+    /// `DEVICE_STATUS` read `DeviceHealthy` (0x1) after an activation, or
+    /// before the downstream Device requested an image.
     DeviceHealthy,
-    /// After an activation, `RECOVERY_STATUS` read `Successful`, or
-    /// `DEVICE_STATUS` read `Healthy` or `RunningRecoveryImage`.
-    Recovered,
+    /// `RECOVERY_STATUS` read `RecoverySuccessful` (0x3) after an activation.
+    RecoverySuccessful,
+    /// `DEVICE_STATUS` read `RunningRecoveryImage` (0x5) after an activation,
+    /// or before the downstream Device requested an image.
+    RunningRecoveryImage,
     /// `RECOVERY_STATUS` read a failure state after an activation.
     Failed {
         /// The failure state of `RECOVERY_STATUS`.
-        state: RecoveryState,
+        device_recovery_status: DeviceRecoveryStatus,
         /// The image the failure state refers to.
-        image: ImageIndex,
+        recovery_image_index: RecoveryImageIndex,
     },
     /// `DEVICE_STATUS` read `BootFailure` or `FatalError`.
     DeviceFailed {
         /// The state of `DEVICE_STATUS`.
-        state: DeviceState,
+        device_status: DeviceState,
         /// The reason code of `DEVICE_STATUS`.
-        reason: ReasonCode,
+        recovery_reason_code: RecoveryReasonCode,
     },
     /// A step failed with an error that ends the sequence.
     Error(ErrorCause),
@@ -143,11 +151,18 @@ enum StatusTag {
     Repeating = 3,
     RepeatLimit = 4,
     DeviceHealthy = 5,
-    Recovered = 6,
+    RecoverySuccessful = 6,
     Failed = 7,
     DeviceFailed = 8,
     Error = 9,
+    RunningRecoveryImage = 10,
 }
+
+/// The first tag byte that no [`StatusTag`] value uses. A patch that adds a
+/// tag after `RunningRecoveryImage` changes `FIRST_UNDEFINED_TAG` to the byte
+/// after the new tag.
+#[cfg(test)]
+const FIRST_UNDEFINED_TAG: u8 = StatusTag::RunningRecoveryImage as u8 + 1;
 
 /// The bytes of a [`StatusPayload`], in the layout of the
 /// [crate docs](crate).
@@ -155,7 +170,7 @@ enum StatusTag {
 #[derive(Debug, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 struct StatusWire {
     activated: ActivatedImages,
-    reason: ReasonCode,
+    reason: RecoveryReasonCode,
     tag: StatusTag,
     detail: u8,
     image: u8,
@@ -169,20 +184,37 @@ impl StatusPayload {
     /// Writes each multi-byte field little-endian, and 0 to each field the
     /// tag does not use.
     pub fn encode(&self) -> [u8; Self::WIRE_LEN] {
-        let unused = ReasonCode::NO_FAILURE;
+        let unused = RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED;
         let (tag, detail, image, reason) = match self.status {
             AgentStatus::NoSequence => (StatusTag::NoSequence, 0, 0, unused),
             AgentStatus::Running => (StatusTag::Running, 0, 0, unused),
             AgentStatus::Repeating(cause) => (StatusTag::Repeating, cause as u8, 0, unused),
             AgentStatus::RepeatLimit(cause) => (StatusTag::RepeatLimit, cause as u8, 0, unused),
             AgentStatus::Ended(EndState::DeviceHealthy) => (StatusTag::DeviceHealthy, 0, 0, unused),
-            AgentStatus::Ended(EndState::Recovered) => (StatusTag::Recovered, 0, 0, unused),
-            AgentStatus::Ended(EndState::Failed { state, image }) => {
-                (StatusTag::Failed, state as u8, image.get(), unused)
+            AgentStatus::Ended(EndState::RecoverySuccessful) => {
+                (StatusTag::RecoverySuccessful, 0, 0, unused)
             }
-            AgentStatus::Ended(EndState::DeviceFailed { state, reason }) => {
-                (StatusTag::DeviceFailed, state as u8, 0, reason)
+            AgentStatus::Ended(EndState::RunningRecoveryImage) => {
+                (StatusTag::RunningRecoveryImage, 0, 0, unused)
             }
+            AgentStatus::Ended(EndState::Failed {
+                device_recovery_status,
+                recovery_image_index,
+            }) => (
+                StatusTag::Failed,
+                device_recovery_status as u8,
+                recovery_image_index.get(),
+                unused,
+            ),
+            AgentStatus::Ended(EndState::DeviceFailed {
+                device_status,
+                recovery_reason_code,
+            }) => (
+                StatusTag::DeviceFailed,
+                device_status as u8,
+                0,
+                recovery_reason_code,
+            ),
             AgentStatus::Ended(EndState::Error(cause)) => {
                 (StatusTag::Error, cause as u8, 0, unused)
             }
@@ -203,7 +235,7 @@ impl StatusPayload {
     ///
     /// `decode` checks that each field holds a defined value and does not check
     /// whether the sequence can report the combination, so `Failed` with the
-    /// recovery state `Successful` decodes.
+    /// Device recovery status `RecoverySuccessful` decodes.
     ///
     /// # Errors
     ///
@@ -211,7 +243,7 @@ impl StatusPayload {
     /// [`StatusPayload::WIRE_LEN`] bytes, and
     /// [`MalformedFrame::UndefinedValue`] for an undefined tag, a `detail`
     /// byte that the tag does not define or an image index above
-    /// [`ImageIndex::MAX`].
+    /// [`RecoveryImageIndex::MAX`].
     pub fn decode(bytes: &[u8]) -> Result<Self, MalformedFrame> {
         if bytes.len() != Self::WIRE_LEN {
             return Err(MalformedFrame::Length(bytes.len()));
@@ -224,14 +256,16 @@ impl StatusPayload {
             StatusTag::Repeating => AgentStatus::Repeating(decode_byte(wire.detail)?),
             StatusTag::RepeatLimit => AgentStatus::RepeatLimit(decode_byte(wire.detail)?),
             StatusTag::DeviceHealthy => AgentStatus::Ended(EndState::DeviceHealthy),
-            StatusTag::Recovered => AgentStatus::Ended(EndState::Recovered),
+            StatusTag::RecoverySuccessful => AgentStatus::Ended(EndState::RecoverySuccessful),
+            StatusTag::RunningRecoveryImage => AgentStatus::Ended(EndState::RunningRecoveryImage),
             StatusTag::Failed => AgentStatus::Ended(EndState::Failed {
-                state: decode_byte(wire.detail)?,
-                image: ImageIndex::new(wire.image).ok_or(MalformedFrame::UndefinedValue)?,
+                device_recovery_status: decode_byte(wire.detail)?,
+                recovery_image_index: RecoveryImageIndex::new(wire.image)
+                    .ok_or(MalformedFrame::UndefinedValue)?,
             }),
             StatusTag::DeviceFailed => AgentStatus::Ended(EndState::DeviceFailed {
-                state: decode_byte(wire.detail)?,
-                reason: wire.reason,
+                device_status: decode_byte(wire.detail)?,
+                recovery_reason_code: wire.reason,
             }),
             StatusTag::Error => AgentStatus::Ended(EndState::Error(decode_byte(wire.detail)?)),
         };
@@ -268,22 +302,23 @@ mod tests {
 
     #[test]
     fn each_status_and_each_end_state_decodes_to_the_status_it_encodes() {
-        let image = ImageIndex::new(ImageIndex::MAX).unwrap();
-        let reason = ReasonCode::spec(RecoveryReason::GenericHardwareError);
+        let recovery_image_index = RecoveryImageIndex::new(RecoveryImageIndex::MAX).unwrap();
+        let recovery_reason_code = RecoveryReasonCode::spec(RecoveryReason::GenericHardwareError);
         for status in [
             AgentStatus::NoSequence,
             AgentStatus::Running,
             AgentStatus::Repeating(ErrorCause::ImageRead),
             AgentStatus::RepeatLimit(ErrorCause::ScratchTooShort),
             AgentStatus::Ended(EndState::DeviceHealthy),
-            AgentStatus::Ended(EndState::Recovered),
+            AgentStatus::Ended(EndState::RecoverySuccessful),
+            AgentStatus::Ended(EndState::RunningRecoveryImage),
             AgentStatus::Ended(EndState::Failed {
-                state: RecoveryState::AuthenticationError,
-                image,
+                device_recovery_status: DeviceRecoveryStatus::RecoveryImageAuthenticationError,
+                recovery_image_index,
             }),
             AgentStatus::Ended(EndState::DeviceFailed {
-                state: DeviceState::BootFailure,
-                reason,
+                device_status: DeviceState::BootFailure,
+                recovery_reason_code,
             }),
             AgentStatus::Ended(EndState::Error(ErrorCause::ImageLimit)),
         ] {
@@ -295,7 +330,7 @@ mod tests {
     /// Pins each row of the tag table in the crate docs.
     #[test]
     fn each_status_encodes_the_tag_of_the_table() {
-        let image = ImageIndex::new(0).unwrap();
+        let recovery_image_index = RecoveryImageIndex::new(0).unwrap();
         let cause = ErrorCause::ImageRead;
         let rows = [
             (AgentStatus::NoSequence, 1),
@@ -303,22 +338,23 @@ mod tests {
             (AgentStatus::Repeating(cause), 3),
             (AgentStatus::RepeatLimit(cause), 4),
             (AgentStatus::Ended(EndState::DeviceHealthy), 5),
-            (AgentStatus::Ended(EndState::Recovered), 6),
+            (AgentStatus::Ended(EndState::RecoverySuccessful), 6),
             (
                 AgentStatus::Ended(EndState::Failed {
-                    state: RecoveryState::Failed,
-                    image,
+                    device_recovery_status: DeviceRecoveryStatus::RecoveryFailed,
+                    recovery_image_index,
                 }),
                 7,
             ),
             (
                 AgentStatus::Ended(EndState::DeviceFailed {
-                    state: DeviceState::FatalError,
-                    reason: ReasonCode::NO_FAILURE,
+                    device_status: DeviceState::FatalError,
+                    recovery_reason_code: RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
                 }),
                 8,
             ),
             (AgentStatus::Ended(EndState::Error(cause)), 9),
+            (AgentStatus::Ended(EndState::RunningRecoveryImage), 10),
         ];
         for (status, tag) in rows {
             assert_eq!(
@@ -339,8 +375,8 @@ mod tests {
             (ErrorCause::ImageNotHeld, 5),
             (ErrorCause::ImageSize, 6),
             (ErrorCause::ImageLimit, 7),
-            (ErrorCause::FifoCtrlReadback, 8),
-            (ErrorCause::FifoStatus, 9),
+            (ErrorCause::IndirectFifoCtrlReadback, 8),
+            (ErrorCause::IndirectFifoStatus, 9),
             (ErrorCause::ScratchTooShort, 10),
             (ErrorCause::ImageRead, 11),
         ];
@@ -352,8 +388,8 @@ mod tests {
     #[test]
     fn a_status_encodes_count_reason_tag_detail_and_image() {
         let bytes = payload(AgentStatus::Ended(EndState::Failed {
-            state: RecoveryState::AuthenticationError,
-            image: ImageIndex::new(3).unwrap(),
+            device_recovery_status: DeviceRecoveryStatus::RecoveryImageAuthenticationError,
+            recovery_image_index: RecoveryImageIndex::new(3).unwrap(),
         }))
         .encode();
         assert_eq!(bytes, [0x02, 0x01, 0, 0, 0, 0, 7, 0xd, 3]);
@@ -362,8 +398,11 @@ mod tests {
     #[test]
     fn a_device_failure_encodes_the_reason_code_and_the_device_state() {
         let bytes = payload(AgentStatus::Ended(EndState::DeviceFailed {
-            state: DeviceState::BootFailure,
-            reason: ReasonCode::vendor(ReasonCode::VENDOR_FIRST).unwrap(),
+            device_status: DeviceState::BootFailure,
+            recovery_reason_code: RecoveryReasonCode::vendor_unique(
+                RecoveryReasonCode::VENDOR_UNIQUE_FIRST,
+            )
+            .unwrap(),
         }))
         .encode();
         assert_eq!(bytes, [0x02, 0x01, 0, 0, 0x80, 0, 8, 0xe, 0]);
@@ -373,7 +412,7 @@ mod tests {
     fn decode_ignores_the_fields_the_tag_does_not_use() {
         let mut bytes = payload(AgentStatus::Running).encode();
         let reason = offset_of!(StatusWire, reason);
-        bytes[reason..reason + size_of::<ReasonCode>()].fill(u8::MAX);
+        bytes[reason..reason + size_of::<RecoveryReasonCode>()].fill(u8::MAX);
         bytes[offset_of!(StatusWire, detail)] = u8::MAX;
         bytes[offset_of!(StatusWire, image)] = u8::MAX;
         assert_eq!(
@@ -397,17 +436,17 @@ mod tests {
         let detail = offset_of!(StatusWire, detail);
         let image = offset_of!(StatusWire, image);
         let failed = payload(AgentStatus::Ended(EndState::Failed {
-            state: RecoveryState::Failed,
-            image: ImageIndex::new(0).unwrap(),
+            device_recovery_status: DeviceRecoveryStatus::RecoveryFailed,
+            recovery_image_index: RecoveryImageIndex::new(0).unwrap(),
         }))
         .encode();
         let repeating = payload(AgentStatus::Repeating(ErrorCause::ImageRead)).encode();
         let cases = [
             (failed, tag, 0),
-            (failed, tag, StatusTag::Error as u8 + 1),
-            // `RecoveryState` defines no state between 0x3 and 0xc.
+            (failed, tag, FIRST_UNDEFINED_TAG),
+            // `DeviceRecoveryStatus` defines no value between 0x3 and 0xc.
             (failed, detail, 0x4),
-            (failed, image, ImageIndex::MAX + 1),
+            (failed, image, RecoveryImageIndex::MAX + 1),
             (repeating, detail, 0),
             (repeating, detail, ErrorCause::ImageRead as u8 + 1),
         ];

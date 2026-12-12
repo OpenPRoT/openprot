@@ -69,12 +69,12 @@ impl Length {
 }
 
 /// The scope column of Table 1 (Recovery Command Summary) in the spec, which
-/// says when the device must answer a command.
+/// says when the Device must answer a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// Scope A: the device answers whenever the recovery interface is up.
+    /// Scope A: the Device answers whenever the recovery interface is up.
     Always,
-    /// Scope R: the device answers while `DEVICE_STATUS` byte 0 is not 0.
+    /// Scope R: the Device answers while `DEVICE_STATUS` byte 0 is not 0.
     /// Table 1 marks an active recovery interface by "a non-zero
     /// DEVICE_STATUS", read here as byte 0.
     InterfaceActive,
@@ -135,13 +135,13 @@ pub enum RecoveryCommand {
     ProtCap = 0x22,
     /// Device identity information.
     DeviceId = 0x23,
-    /// Accumulated device status, protocol error and recovery reason code.
+    /// Accumulated Device status, protocol error and recovery reason code.
     DeviceStatus = 0x24,
     /// Device reset, forced recovery and interface mastering control.
     DeviceReset = 0x25,
     /// Selects the memory region to recover from and activates the image.
     RecoveryCtrl = 0x26,
-    /// How far the device has come with the image it is recovering.
+    /// How far the Device has come with the image it is recovering.
     RecoveryStatus = 0x27,
     /// Hardware status, including the composite temperature.
     HwStatus = 0x28,
@@ -163,10 +163,10 @@ pub enum RecoveryCommand {
 
 impl RecoveryCommand {
     /// 1 row per command: the access and the length from section 9.2 of the
-    /// spec, the scope from Table 1, and the `PROT_CAP` bit the device checks.
+    /// spec, the scope from Table 1, and the `PROT_CAP` bit the Device checks.
     #[rustfmt::skip]
     const fn row(self) -> Row {
-        const FIFO_CMS: Capabilities = Capabilities::FIFO_CMS;
+        const FIFO_CMS_SUPPORT: Capabilities = Capabilities::FIFO_CMS_SUPPORT;
         const HARDWARE_STATUS: Capabilities = Capabilities::HARDWARE_STATUS;
         use Access::{ReadOnly, ReadWrite};
         use Length::Fixed;
@@ -186,9 +186,9 @@ impl RecoveryCommand {
             Self::IndirectStatus     => Row::new(ReadOnly,  Fixed(6),          R, None),
             Self::IndirectData       => Row::new(ReadWrite, DATA,              R, None),
             Self::Vendor             => Row::new(ReadWrite, VENDOR,            R, None),
-            Self::IndirectFifoCtrl   => Row::new(ReadWrite, Fixed(6),          R, Some(FIFO_CMS)),
-            Self::IndirectFifoStatus => Row::new(ReadOnly,  Fixed(20),         R, Some(FIFO_CMS)),
-            Self::IndirectFifoData   => Row::new(ReadWrite, DATA,              R, Some(FIFO_CMS)),
+            Self::IndirectFifoCtrl   => Row::new(ReadWrite, Fixed(6),          R, Some(FIFO_CMS_SUPPORT)),
+            Self::IndirectFifoStatus => Row::new(ReadOnly,  Fixed(20),         R, Some(FIFO_CMS_SUPPORT)),
+            Self::IndirectFifoData   => Row::new(ReadWrite, DATA,              R, Some(FIFO_CMS_SUPPORT)),
         }
     }
 
@@ -202,12 +202,12 @@ impl RecoveryCommand {
         self.row().length
     }
 
-    /// When the device must answer the command.
+    /// When the Device must answer the command.
     pub const fn scope(self) -> Scope {
         self.row().scope
     }
 
-    /// The [`Capabilities`] bit the device checks in `PROT_CAP` before it
+    /// The [`Capabilities`] bit the Device checks in `PROT_CAP` before it
     /// serves the command, or `None` where no capability check applies.
     pub const fn required_capability(self) -> Option<Capabilities> {
         self.row().capability
@@ -215,7 +215,7 @@ impl RecoveryCommand {
 
     /// Checks an incoming write against the access rule and the length.
     ///
-    /// `check_write` reads no register state, so the device can call it
+    /// `check_write` reads no register state, so the Device can call it
     /// before it stores a byte of the write.
     ///
     /// # Errors

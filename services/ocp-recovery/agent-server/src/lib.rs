@@ -27,7 +27,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-// A test unwraps the result of a call it set up, and the fake device panics
+// A test unwraps the result of a call it set up, and the fake Device panics
 // on an access the test did not list, so a panic marks a test bug.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 

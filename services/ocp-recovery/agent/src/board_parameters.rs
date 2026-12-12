@@ -20,7 +20,7 @@ use crate::{FifoChunkCap, ImageSizeAlignment, MaxImages};
 pub struct BoardParameters {
     /// The component memory space that receives each image.
     pub cms: ComponentMemorySpace,
-    /// The alignment that the downstream device requires: each image size is
+    /// The alignment that the downstream Device requires: each image size is
     /// a multiple of the alignment.
     pub alignment: ImageSizeAlignment,
     /// The bound on each chunk of the push.

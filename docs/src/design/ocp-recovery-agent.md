@@ -1,15 +1,15 @@
 # OCP Recovery: the eRoT as Recovery Agent
 
 On this page the eRoT is the Recovery Agent and a downstream device is
-the Device. The downstream device serves the OCP Recovery registers, and
+the Device. The downstream Device serves the OCP Recovery registers, and
 the eRoT reads the registers, pushes the image and requests the
 activation. [OCP Recovery: the eRoT as Device](./ocp-recovery-device.md)
 describes the opposite assignment, where the eRoT serves the registers
 and another component on the platform is the Recovery Agent.
 
-The role applies to a downstream device that serves OCP Recovery and
+The role applies to a downstream Device that serves OCP Recovery and
 boots from an image a Recovery Agent streams, for example a CPU or a
-NIC. Such a downstream device enters recovery mode after it failed to
+NIC. Such a downstream Device enters recovery mode after it failed to
 boot from flash, or on every boot when it holds no image in flash. The
 eRoT runs the same sequence in both cases. For a downstream device whose
 boot flash the eRoT writes, the orchestrator restores the image through
@@ -18,7 +18,7 @@ the `Recovery` capability, and the eRoT sends no OCP Recovery command.
 The command codes and register values on this page come from OCP Secure
 Firmware Recovery 1.2. This design is compatible with the spec. The
 board configuration can select a setting that departs from the spec or
-fits only a downstream device that departs from the spec, and
+fits only a downstream Device that departs from the spec, and
 [Deviations from the spec](#deviations-from-the-spec) lists each such
 setting.
 
@@ -70,10 +70,16 @@ device booted:
 | Report | `BootStatus` |
 | --- | --- |
 | none yet, or no end state | `Booting` |
-| `Successful` in `RECOVERY_STATUS`, or `Healthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
-| `AuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, an image the eRoT does not hold, an image size the eRoT refuses, the image limit | `FailedFatal` |
-| every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
+| `RecoverySuccessful` in `RECOVERY_STATUS`, or `DeviceHealthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
+| `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, an image the eRoT does not hold, an image size the eRoT refuses, the image limit | `FailedFatal` |
+| every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream Device refuses, a failed access that ends the sequence | `FailedRetriable` |
 | a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
+
+A successful end state in the report names the register value that
+ended the sequence: `DeviceHealthy`, `RecoverySuccessful` or
+`RunningRecoveryImage`. The count of activated images in the report
+tells whether the Recovery Agent pushed and activated an image before
+the downstream Device reported the register value.
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -107,16 +113,20 @@ stateDiagram-v2
     state "Recovery Image Activation (7.6)<br/>WriteRecoveryCtrl with activate 0xf,<br/>ConfirmRecoveryCtrl, ActivateReadRecoveryStatus,<br/>ActivateReadDeviceStatus" as RecoveryImageActivation
     [*] --> Idle
     Idle --> CapabilityDiscovery: the orchestrator posts Released
-    CapabilityDiscovery --> RecoveryImagePush: PROT_CAP sets device status (bit 4),<br/>push C-image (bit 7) and FIFO CMS (bit 12),<br/>DEVICE_STATUS reads RecoveryMode (0x3)
+    CapabilityDiscovery --> RecoveryImagePush: PROT_CAP sets Device status (bit 4),<br/>Push C-image support (bit 7) and FIFO CMS (bit 12),<br/>DEVICE_STATUS reads RecoveryMode (0x3)
     RecoveryImagePush --> RecoveryImageActivation: DEVICE_STATUS reads RecoveryPending (0x4)
     RecoveryImageActivation --> RecoveryImagePush: DEVICE_STATUS reads RecoveryMode (0x3)
-    CapabilityDiscovery --> DeviceHealthy: DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
-    RecoveryImageActivation --> Recovered: RECOVERY_STATUS reads Successful (0x3),<br/>or DEVICE_STATUS reads Healthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    CapabilityDiscovery --> DeviceHealthy: DEVICE_STATUS reads DeviceHealthy (0x1)
+    CapabilityDiscovery --> RunningRecoveryImage: DEVICE_STATUS reads RunningRecoveryImage (0x5)
+    RecoveryImageActivation --> RecoverySuccessful: RECOVERY_STATUS reads RecoverySuccessful (0x3)
+    RecoveryImageActivation --> DeviceHealthy: DEVICE_STATUS reads DeviceHealthy (0x1)
+    RecoveryImageActivation --> RunningRecoveryImage: DEVICE_STATUS reads RunningRecoveryImage (0x5)
     CapabilityDiscovery --> Failed
     RecoveryImagePush --> Failed
     RecoveryImageActivation --> Failed
+    RecoverySuccessful --> Idle
+    RunningRecoveryImage --> Idle
     DeviceHealthy --> Idle
-    Recovered --> Idle
     Failed --> Idle
     note right of Idle
         After a Held post or a Stop post,
@@ -143,7 +153,7 @@ bit 4, bit 7 or bit 12 ends the sequence in `Failed`, because a repeat
 of the read, with no reset of the downstream device between, reports the
 same missing bits. Before the first activation, a failure state in
 `RECOVERY_STATUS` keeps the eRoT in `WaitForRecoveryStatus`, because the
-downstream device can still hold the failure state of an earlier
+downstream Device can still hold the failure state of an earlier
 sequence.
 
 `RECOVERY_CTRL` holds the Component Memory Space (CMS) in byte 0, the
@@ -151,7 +161,7 @@ recovery image selection in byte 1 and the activate value in byte 2. In
 the `RECOVERY_CTRL` write in `ReadDeviceStatus` and in the activate
 write in `WaitForRecoveryPending`, byte 0 names the CMS that the eRoT
 pushes the image into, the same CMS as byte 0 of `INDIRECT_FIFO_CTRL`.
-Byte 1 holds 0x1 in both writes, so the downstream device takes the
+Byte 1 holds 0x1 in both writes, so the downstream Device takes the
 image from that CMS. The emulator Recovery Agent writes CMS 0, the
 default of the spec, and 0x0 in byte 1, which the spec defines as no
 operation.
@@ -175,19 +185,19 @@ The chunk cap is the FIFO size minus 1 entry. Section 8.2.5 requires a
 Device to answer with a NACK any transfer that would cause the Write
 Index to advance to equal the Read Index, and in an empty FIFO a chunk
 of the whole FIFO size advances the Write Index to the Read Index. The
-board configuration can turn the chunk cap off for a downstream device
+board configuration can turn the chunk cap off for a downstream Device
 that needs a write of the whole FIFO size.
 
 `INDIRECT_FIFO_CTRL` states the image size in 4-byte entries, so the
 eRoT refuses an image whose size is not a multiple of 4 bytes before the
 first write. The spec has no field for a larger multiple and no rule for
 padding, so the board configuration sets both. `ImageMultiple` holds the
-multiple that the downstream device needs, and the default is 1 entry.
+multiple that the downstream Device needs, and the default is 1 entry.
 The pad setting applies to an image whose size is not a multiple of
 `ImageMultiple`. By default the eRoT refuses an image of another size
 before the first write. With the pad setting on, the eRoT fills the last
 chunk with zero bytes up to the multiple and writes the unpadded image
-size to `INDIRECT_FIFO_CTRL`, because the downstream device takes the
+size to `INDIRECT_FIFO_CTRL`, because the downstream Device takes the
 image size from `INDIRECT_FIFO_CTRL`. The Caliptra runtime hashes the
 MCU image over that size. The eRoT as Device refuses a write that
 carries bytes past the announced size, as [OCP Recovery: the eRoT as
@@ -205,16 +215,16 @@ questions](#open-questions) describes.
 After a failed access the eRoT repeats the same step, except in the
 cases below. Each case ends the sequence in `Failed`:
 
-- A failed chunk write. The downstream device may have stored the chunk,
+- A failed chunk write. The downstream Device may have stored the chunk,
   so a second write could store the chunk twice.
-- A failed activate write. The downstream device may have taken the
+- A failed activate write. The downstream Device may have taken the
   activation, so a second write could activate the image twice.
-- A failed `DEVICE_STATUS` read after a write. The downstream device
-  clears the protocol error when the downstream device sends the
+- A failed `DEVICE_STATUS` read after a write. The downstream Device
+  clears the protocol error when the downstream Device sends the
   response, so a second read can report no error for a write that the
-  downstream device refused.
+  downstream Device refused.
 
-A write that the downstream device refuses also ends the sequence in
+A write that the downstream Device refuses also ends the sequence in
 `Failed`. The eRoT reads the refusal as a protocol error in the
 `DEVICE_STATUS` read after the write. When the read back of
 `INDIRECT_FIFO_CTRL` returns another CMS or another image size, the eRoT
@@ -229,34 +239,35 @@ decides about a retry and bounds the retries with `max_retry`.
 `MaxImages` bounds the activations in 1 boot cycle. The board
 configuration sets the value. The default covers the images that the
 Caliptra ROM and runtime request in a Caliptra streaming boot and a
-repeated request for an index by a downstream device. A board whose
-downstream device boots from more images, such as MCU firmware that
-requests further images, sets a larger value. When the downstream device
+repeated request for an index by a downstream Device. A board whose
+downstream Device boots from more images, such as MCU firmware that
+requests further images, sets a larger value. When the downstream Device
 requests an image after as many activations as `MaxImages` allows, the
 eRoT pushes nothing, reports the image limit and ends the sequence, and
 the orchestrator reads `FailedFatal`. `MaxImages` also bounds the pushes
-to a downstream device that returns to `RecoveryMode` after it refused
-an image. Without the limit, a downstream device that requests image
+to a downstream Device that returns to `RecoveryMode` after it refused
+an image. Without the limit, a downstream Device that requests image
 after image would keep the eRoT pushing until a `Held` post or a `Stop`
 post, and the orchestrator would read `Booting` until then. The eRoT
 cannot authenticate a register read, so a faulty or compromised
-downstream device can make those requests.
+downstream Device can make those requests.
 
-A downstream device that boots from several images returns to
+A downstream Device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
 index in `RECOVERY_STATUS`. The transition from
 `RecoveryImageActivation` back to `WaitForRecoveryStatus` in
-`RecoveryImagePush` serves that downstream device, and the eRoT pushes
+`RecoveryImagePush` serves that downstream Device, and the eRoT pushes
 the image the index names. A Caliptra subsystem requests the
 Caliptra firmware at index 0, the SoC manifest at index 1 and the MCU
 firmware at index 2. At the end of cold boot, the MCU ROM in
-caliptra-mcu-sw writes a `RECOVERY_STATUS` of `Successful` by default,
-which ends the sequence. With the ROM parameter `recovery_status_open`,
-the MCU ROM writes a `RECOVERY_STATUS` of `BootingImage` and no
-`DEVICE_STATUS`, so the eRoT reports no end state, and the board reads
-the boot evidence from the count of activated images or from another
-signal, as for any downstream device without an end state. The eRoT then
-polls in `RecoveryImageActivation` until a `Held` post or a `Stop` post.
+caliptra-mcu-sw writes a `RECOVERY_STATUS` of `RecoverySuccessful` by
+default, which ends the sequence. With the ROM parameter
+`recovery_status_open`, the MCU ROM writes a `RECOVERY_STATUS` of
+`BootingRecoveryImage` and no `DEVICE_STATUS`, so the eRoT reports no
+end state, and the board reads the boot evidence from the count of
+activated images or from another signal, as for any downstream device
+without an end state. The eRoT then polls in
+`RecoveryImageActivation` until a `Held` post or a `Stop` post.
 
 ## The image source
 
@@ -268,7 +279,7 @@ PLDM, an upstream Recovery Agent over OCP, or the board integrator with
 an image in flash. The eRoT does not choose among images.
 
 The eRoT pushes the image without a verify, because the downstream
-device authenticates the image. Section 5.2 of the spec requires the
+Device authenticates the image. Section 5.2 of the spec requires the
 AC-RoT of a Device to authenticate a downloaded recovery image before
 usage. A board that wants a check before the push puts the check into
 the `ImageSource` implementation.
@@ -281,7 +292,7 @@ parameter has a default.
 
 | Parameter | Default | Other settings |
 | --- | --- | --- |
-| Multiple of the image size that the downstream device needs (`ImageMultiple`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
+| Multiple of the image size that the downstream Device needs (`ImageMultiple`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
 | Image whose size is not the multiple | refuse before the first write | pad the last chunk with zero bytes |
 | Chunk cap at the FIFO size minus 1 entry | on | off |
 | Limit on the activations in 1 boot cycle (`MaxImages`) | 4: the 3 images of a Caliptra streaming boot and 1 repeated request | a count of activations |
@@ -289,19 +300,19 @@ parameter has a default.
 ## Deviations from the spec
 
 These settings of the board parameters depart from OCP Secure Firmware
-Recovery 1.2, or fit only a downstream device that departs from the
+Recovery 1.2, or fit only a downstream Device that departs from the
 spec:
 
 - With the pad setting on, the last `INDIRECT_FIFO_DATA` write carries
   more bytes than the rest of the image. Section 8.2.5 limits a transfer
   to the max transfer size and the image size remaining, so the setting
-  fits only a downstream device that takes the pad bytes.
+  fits only a downstream Device that takes the pad bytes.
 - With the chunk cap off, the eRoT writes a chunk of the whole FIFO size
   into an empty FIFO when the max transfer size allows that length. The
   eRoT stays within the max transfer size, the limit that section 8.2.5
   sets for a Recovery Agent. Section 8.2.5 requires a Device to answer a
   write of the whole FIFO size with a NACK, so the setting fits only a
-  downstream device that departs from the spec and takes that write.
+  downstream Device that departs from the spec and takes that write.
 
 ## Open questions
 
@@ -324,25 +335,25 @@ spec:
   `PROT_CAP` sets, and `FailedFatal` when `PROT_CAP` sets the same bits
   after every reset.
 - How does the eRoT tell a refused image from a request for the next
-  image? A downstream device can return to `RecoveryMode` after it
+  image? A downstream Device can return to `RecoveryMode` after it
   refused an image. The eRoT as Device returns right after the failure
   status when the hold time is 0, the default, as [OCP Recovery: the
   eRoT as Device](./ocp-recovery-device.md) describes. A poll after the
   activation that reads the failure state in `RECOVERY_STATUS` ends the
   sequence in `Failed`. A poll that misses the failure state reads
-  `RecoveryMode` and `AwaitingImage` with the same recovery image index,
-  and the eRoT pushes the same image again, up to the image limit. At
-  the image limit the orchestrator reads `FailedFatal`, also for a
-  failure state that the report table maps to `FailedRetriable`. The
-  eRoT can compare the recovery image index with the index of the last
-  push, or read the recovery reason code in `DEVICE_STATUS`.
+  `RecoveryMode` and `AwaitingRecoveryImage` with the same recovery
+  image index, and the eRoT pushes the same image again, up to the image
+  limit. At the image limit the orchestrator reads `FailedFatal`, also
+  for a failure state that the report table maps to `FailedRetriable`.
+  The eRoT can compare the recovery image index with the index of the
+  last push, or read the recovery reason code in `DEVICE_STATUS`.
 
 ## Gaps
 
 - The orchestrator runs as an app and talks to other apps over IPC only
   on the `ocp-global-demo-wip` branch. `main` holds neither the Recovery
   Agent app nor the IPC channel to the orchestrator.
-- The eRoT does not write `DEVICE_RESET` to the downstream device yet,
+- The eRoT does not write `DEVICE_RESET` to the downstream Device yet,
   so the orchestrator resets the downstream device only through the
   reset line.
 - The Recovery Agent code has no pad setting yet. `ImagePush::new`
@@ -350,5 +361,3 @@ spec:
 - The Recovery Agent code has no chunk cap yet. The length of a chunk is
   the smallest of the max transfer size, the size of the scratch buffer
   and the rest of the image.
-- The api crate names `DEVICE_STATUS` 0x3 `RecoveryModeReady`. This page
-  writes `RecoveryMode`, the name in the HAL.

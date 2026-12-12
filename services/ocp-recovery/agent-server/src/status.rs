@@ -33,7 +33,7 @@ pub(crate) fn agent_status<E>(status: &SequenceStatus<E>) -> Option<AgentStatus>
 /// writes `INDIRECT_FIFO_DATA`, before the write, and keeps the step for the
 /// next call after these errors. [`cause`] maps only these `write_chunk`
 /// errors to [`ErrorCause::ScratchTooShort`] and [`ErrorCause::ImageRead`].
-/// The repeated step reads no register, so the state of the downstream device
+/// The repeated step reads no register, so the state of the downstream Device
 /// cannot end the repeats, and [`AgentServer`](crate::AgentServer) bounds the
 /// repeats with [`MaxRepeats`](crate::MaxRepeats).
 pub(crate) fn repeats_without_access(cause: ErrorCause) -> bool {
@@ -46,19 +46,26 @@ pub(crate) fn repeats_without_access(cause: ErrorCause) -> bool {
         | ErrorCause::ImageNotHeld
         | ErrorCause::ImageSize
         | ErrorCause::ImageLimit
-        | ErrorCause::FifoCtrlReadback
-        | ErrorCause::FifoStatus => false,
+        | ErrorCause::IndirectFifoCtrlReadback
+        | ErrorCause::IndirectFifoStatus => false,
     }
 }
 
 fn end_state(outcome: SequenceOutcome) -> EndState {
     match outcome {
         SequenceOutcome::DeviceHealthy => EndState::DeviceHealthy,
-        SequenceOutcome::Recovered => EndState::Recovered,
-        SequenceOutcome::Failed { state, image } => EndState::Failed { state, image },
-        SequenceOutcome::DeviceFailed { state } => EndState::DeviceFailed {
-            state: state.state(),
-            reason: state.reason_code(),
+        SequenceOutcome::RecoverySuccessful => EndState::RecoverySuccessful,
+        SequenceOutcome::RunningRecoveryImage => EndState::RunningRecoveryImage,
+        SequenceOutcome::Failed {
+            device_recovery_status,
+            recovery_image_index,
+        } => EndState::Failed {
+            device_recovery_status,
+            recovery_image_index,
+        },
+        SequenceOutcome::DeviceFailed { reported } => EndState::DeviceFailed {
+            device_status: reported.device_status(),
+            recovery_reason_code: reported.recovery_reason_code(),
         },
     }
 }
@@ -79,7 +86,7 @@ fn cause<E>(error: &SequenceError<E>) -> Option<ErrorCause> {
         SequenceError::ImageLimit(_) => ErrorCause::ImageLimit,
         SequenceError::Push(
             FifoPushError::CmsMismatch { .. } | FifoPushError::ImageSizeMismatch { .. },
-        ) => ErrorCause::FifoCtrlReadback,
+        ) => ErrorCause::IndirectFifoCtrlReadback,
         SequenceError::Push(
             FifoPushError::RegionNotWritable(_)
             | FifoPushError::ZeroMaxTransferSize
@@ -87,7 +94,7 @@ fn cause<E>(error: &SequenceError<E>) -> Option<ErrorCause> {
             | FifoPushError::ZeroFifoSize
             | FifoPushError::MaxTransferSizeBelowFifoSize { .. }
             | FifoPushError::ImageNotFifoMultiple { .. },
-        ) => ErrorCause::FifoStatus,
+        ) => ErrorCause::IndirectFifoStatus,
         SequenceError::Push(
             FifoPushError::ScratchTooShort | FifoPushError::ScratchBelowFifoSize,
         ) => ErrorCause::ScratchTooShort,
@@ -108,7 +115,8 @@ fn register_cause<E>(error: &AgentError<E>) -> ErrorCause {
 #[cfg(test)]
 mod tests {
     use openprot_ocp_recovery_api::regs::{
-        ComponentMemorySpace, FifoRegionType, ImageIndex, ProtocolError, RecoveryImageActivation,
+        ComponentMemorySpace, FifoRegionType, ProtocolError, RecoveryImageActivation,
+        RecoveryImageIndex,
     };
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand, ResponseError};
     use util_io::ByteReadError;
@@ -168,10 +176,22 @@ mod tests {
             agent_status::<()>(&SequenceStatus::Running),
             Some(AgentStatus::Running)
         );
-        assert_eq!(
-            agent_status::<()>(&SequenceStatus::Ended(Ok(SequenceOutcome::Recovered))),
-            Some(AgentStatus::Ended(EndState::Recovered))
-        );
+        for (outcome, end) in [
+            (SequenceOutcome::DeviceHealthy, EndState::DeviceHealthy),
+            (
+                SequenceOutcome::RecoverySuccessful,
+                EndState::RecoverySuccessful,
+            ),
+            (
+                SequenceOutcome::RunningRecoveryImage,
+                EndState::RunningRecoveryImage,
+            ),
+        ] {
+            assert_eq!(
+                agent_status::<()>(&SequenceStatus::Ended(Ok(outcome))),
+                Some(AgentStatus::Ended(end))
+            );
+        }
     }
 
     /// Pins 1 error for each [`ErrorCause`] except
@@ -183,7 +203,7 @@ mod tests {
     #[test]
     fn each_step_error_maps_to_an_error_cause() {
         let command = RecoveryCommand::IndirectFifoCtrl;
-        let index = ImageIndex::new(0).unwrap();
+        let index = RecoveryImageIndex::new(0).unwrap();
         let cms = ComponentMemorySpace::new(0);
         let errors = [
             (
@@ -198,7 +218,7 @@ mod tests {
             ),
             (
                 SequenceError::Protocol {
-                    activation: RecoveryImageActivation::DoNotActivate,
+                    activation: RecoveryImageActivation::DoNotActivateRecoveryImage,
                     error: ProtocolError::UnsupportedCommand,
                 },
                 ErrorCause::Protocol,
@@ -214,11 +234,11 @@ mod tests {
                     written: cms,
                     read_back: ComponentMemorySpace::new(1),
                 }),
-                ErrorCause::FifoCtrlReadback,
+                ErrorCause::IndirectFifoCtrlReadback,
             ),
             (
                 SequenceError::Push(FifoPushError::RegionNotWritable(FifoRegionType::Log)),
-                ErrorCause::FifoStatus,
+                ErrorCause::IndirectFifoStatus,
             ),
             (
                 SequenceError::Push(FifoPushError::ScratchBelowFifoSize),

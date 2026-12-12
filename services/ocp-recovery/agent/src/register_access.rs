@@ -8,7 +8,7 @@ use openprot_ocp_recovery_api::RecoveryCommand;
 
 use crate::AgentError;
 
-/// The register accesses the Recovery Agent makes to the device.
+/// The register accesses the Recovery Agent makes to the Device.
 ///
 /// The transport implements `RegisterAccess` and adds its framing, such as
 /// the SMBus PEC.
@@ -18,15 +18,15 @@ pub trait RegisterAccess {
 
     /// Writes `bytes` to `command`, with the framing of the transport.
     ///
-    /// A device that ACKs the bytes and then refuses the write reports the
+    /// A Device that ACKs the bytes and then refuses the write reports the
     /// refusal in `DEVICE_STATUS` byte 1, so `write` returns `Ok` for the
     /// refused write. A NACK ends the access, so `write` returns the error of
-    /// the transport. Section 8.2.5 requires the device to NACK a transfer
+    /// the transport. Section 8.2.5 requires the Device to NACK a transfer
     /// that would advance the write index to the read index.
     ///
     /// For `bytes` longer than the write limit of the transport, `write`
     /// returns the error of the transport, so the caller passes `bytes` no
-    /// longer than the write limit. After a failed access the device may have
+    /// longer than the write limit. After a failed access the Device may have
     /// stored part of `bytes`.
     ///
     /// # Errors
