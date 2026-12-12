@@ -73,7 +73,7 @@ device booted:
 | `RecoverySuccessful` in `RECOVERY_STATUS`, or `DeviceHealthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
 | `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, an image the eRoT does not hold, an image size the eRoT refuses, the image limit | `FailedFatal` |
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
-| a read that the Recovery Agent repeats: a failed read from the image source, a `PROT_CAP` with bit 4 or bit 12 clear, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
+| a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -102,21 +102,21 @@ failure paths.
 
 ```mermaid
 stateDiagram-v2
+    state "Capability/Discovery (8.1)<br/>ReadProtCap, ReadDeviceStatus,<br/>second PROT_CAP read (push C-image support,<br/>FIFO CMS support)" as CapabilityDiscovery
+    state "Recovery Image Push (7.4)<br/>WriteRecoveryCtrl with activate idle (0x0),<br/>DEVICE_STATUS read after the write, WaitForRecoveryStatus,<br/>PushImage, WaitForRecoveryPending" as RecoveryImagePush
+    state "Recovery Image Activation (7.6)<br/>WriteRecoveryCtrl with activate 0xf,<br/>DEVICE_STATUS read after the write, ActivateReadRecoveryStatus,<br/>ActivateReadDeviceStatus" as RecoveryImageActivation
     [*] --> Idle
-    Idle --> ReadProtCap: the orchestrator posts Released
-    ReadProtCap --> ReadDeviceStatus: PROT_CAP sets device status (bit 4)<br/>and FIFO CMS (bit 12)
-    ReadDeviceStatus --> DeviceHealthy: DEVICE_STATUS reads DeviceHealthy (0x1)<br/>or RunningRecoveryImage (0x5)
-    ReadDeviceStatus --> WaitForRecoveryStatus: DEVICE_STATUS reads RecoveryMode (0x3),<br/>write RECOVERY_CTRL with activate idle (0x0)
-    ReadDeviceStatus --> Failed: DEVICE_STATUS reads BootFailure (0xe)<br/>or FatalError (0xf)
-    WaitForRecoveryStatus --> PushImage: RECOVERY_STATUS reads AwaitingRecoveryImage (0x1)
-    WaitForRecoveryStatus --> Failed: after an activation,<br/>a failure state in RECOVERY_STATUS
-    PushImage --> WaitForRecoveryPending: the last chunk written
-    PushImage --> Failed: the eRoT holds no image for the index,<br/>an image size the eRoT refuses,<br/>the image limit, or a failed chunk write
-    WaitForRecoveryPending --> Activate: DEVICE_STATUS reads RecoveryPending (0x4),<br/>write RECOVERY_CTRL with activate 0xf
-    WaitForRecoveryPending --> Failed: a failure state in DEVICE_STATUS
-    Activate --> WaitForRecoveryStatus: DEVICE_STATUS reads RecoveryMode (0x3)
-    Activate --> Recovered: RECOVERY_STATUS reads RecoverySuccessful (0x3),<br/>or DEVICE_STATUS reads DeviceHealthy (0x1)<br/>or RunningRecoveryImage (0x5)
-    Activate --> Failed: a failure state in RECOVERY_STATUS<br/>or DEVICE_STATUS
+    Idle --> CapabilityDiscovery: the orchestrator posts Released
+    CapabilityDiscovery --> RecoveryImagePush: PROT_CAP sets device status capability (bit 4),<br/>push C-image support (bit 7) and FIFO CMS support (bit 12),<br/>DEVICE_STATUS reads RecoveryMode (0x3)
+    RecoveryImagePush --> RecoveryImageActivation: DEVICE_STATUS reads RecoveryPending (0x4)
+    RecoveryImageActivation --> RecoveryImagePush: DEVICE_STATUS reads RecoveryMode (0x3)
+    CapabilityDiscovery --> DeviceHealthy: DEVICE_STATUS reads DeviceHealthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    RecoveryImagePush --> DeviceHealthy: after the first RECOVERY_CTRL write,<br/>DEVICE_STATUS reads DeviceHealthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    RecoveryImagePush --> Recovered: after an activation,<br/>RECOVERY_STATUS reads RecoverySuccessful (0x3)
+    RecoveryImageActivation --> Recovered: RECOVERY_STATUS reads RecoverySuccessful (0x3),<br/>or DEVICE_STATUS reads DeviceHealthy (0x1)<br/>or RunningRecoveryImage (0x5)
+    CapabilityDiscovery --> Failed
+    RecoveryImagePush --> Failed
+    RecoveryImageActivation --> Failed
     DeviceHealthy --> Idle
     Recovered --> Idle
     Failed --> Idle
@@ -125,21 +125,53 @@ stateDiagram-v2
         every state returns to Idle
     end note
     note right of Failed
-        A write that the downstream device refuses,
-        a failed activate write and a failed
-        DEVICE_STATUS read after a write
-        end the sequence in Failed
+        A PROT_CAP without a required bit, a
+        failure state in DEVICE_STATUS, a
+        failure state in RECOVERY_STATUS after
+        an activation, a write that the
+        downstream device refuses, a failed
+        chunk write or activate write, a failed
+        DEVICE_STATUS read after a write, an
+        image the eRoT does not hold, an image
+        size the eRoT refuses and the image
+        limit end the sequence in Failed
     end note
 ```
 
 The Recovery Agent starts every transfer, so the eRoT polls. A state
 repeats its read until the register value matches a transition, or until
-a `Held` post or a `Stop` post ends the recovery. A `PROT_CAP` with bit
-4 or bit 12 clear keeps the eRoT in `ReadProtCap`. The eRoT reports the
-missing capability and repeats the read until a `Held` post or a `Stop`
-post. Before the first activation, a failure state in `RECOVERY_STATUS`
-keeps the eRoT in `WaitForRecoveryStatus`, because the downstream device
-can still hold the failure state of an earlier sequence.
+a `Held` post or a `Stop` post ends the recovery. A `PROT_CAP` without
+device status capability (bit 4), push C-image support (bit 7) or FIFO
+CMS support (bit 12) ends the sequence with
+`SequenceError::MissingCapabilities`, because a repeat of the read, with
+no reset of the downstream device between, reports the same missing
+bits. The diagram draws `SequenceError::MissingCapabilities` as
+`Failed`. Before the first activation, `RecoverySuccessful` or a
+failure state in `RECOVERY_STATUS` keeps the eRoT in
+`WaitForRecoveryStatus`, because the downstream device can still hold
+either state from an earlier sequence. Without the wait, the eRoT would
+end the sequence before the push, while the downstream device runs the
+old firmware.
+
+The eRoT reads `PROT_CAP` twice. The first read checks device status
+capability (bit 4) before the first `DEVICE_STATUS` read. The second
+read checks push C-image support (bit 7) and FIFO CMS support (bit 12)
+after `DEVICE_STATUS` reports `RecoveryMode`, because a downstream
+device that reports a healthy or a failed state gets no image and can
+report both bits as 0. The second read comes before the first
+`RECOVERY_CTRL` write. A downstream device without either bit can keep
+`RECOVERY_STATUS` at a state other than `AwaitingRecoveryImage`, so the
+eRoT would wait for an image request until the caller stops the
+sequence. A downstream device without push C-image support can also
+refuse the write that selects the image from the CMS with the protocol
+error unsupported parameter. Section 8.2.5 lets the Recovery Agent
+access `INDIRECT_FIFO_CTRL`, `INDIRECT_FIFO_STATUS` and
+`INDIRECT_FIFO_DATA` only when the downstream device sets FIFO CMS
+support, so the eRoT checks bit 12 before the push. The FIFO can hold a
+log or vendor region next to the code region, so FIFO CMS support alone
+does not report that the downstream device takes a pushed image, and the
+eRoT checks bit 7 too. The spec does not tell the Recovery Agent to
+check bit 7.
 
 `RECOVERY_CTRL` holds the Component Memory Space (CMS) in byte 0, the
 recovery image selection in byte 1 and the activate value in byte 2. In
@@ -206,8 +238,8 @@ cases below. Each case ends the sequence in `Failed`:
   activation, so a second write could activate the image twice.
 - A failed `DEVICE_STATUS` read after a write. The downstream device
   clears the protocol error when the downstream device sends the
-  response, so a second read can report no error for a write that the
-  downstream device refused.
+  response (section 9.1), so a second read can report no error for a
+  write that the downstream device refused.
 
 A write that the downstream device refuses also ends the sequence in
 `Failed`. The eRoT reads the refusal as a protocol error in the
@@ -239,9 +271,10 @@ downstream device can make those requests.
 
 A downstream device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
-index in `RECOVERY_STATUS`. The transition from `Activate` back to
-`WaitForRecoveryStatus` serves that downstream device, and the eRoT
-pushes the image the index names. A Caliptra subsystem requests the
+index in `RECOVERY_STATUS`. The transition from
+`RecoveryImageActivation` back to `WaitForRecoveryStatus` in
+`RecoveryImagePush` serves that downstream device, and the eRoT pushes
+the image the index names. A Caliptra subsystem requests the
 Caliptra firmware at index 0, the SoC manifest at index 1 and the MCU
 firmware at index 2. At the end of cold boot, the MCU ROM in
 caliptra-mcu-sw writes a `RECOVERY_STATUS` of `RecoverySuccessful` by
@@ -250,8 +283,8 @@ default, which ends the sequence. With the ROM parameter
 `BootingRecoveryImage` and no `DEVICE_STATUS`, so the eRoT reports no
 end state, and the board reads the boot evidence from the count of
 activated images or from another signal, as for any downstream device
-without an end state. The eRoT then polls in `Activate` until a `Held`
-post or a `Stop` post.
+without an end state. The eRoT then polls in
+`RecoveryImageActivation` until a `Held` post or a `Stop` post.
 
 ## The image source
 
@@ -312,6 +345,11 @@ spec:
   `Stop` post of the same boot cycle?
 - What ends the polls of the Recovery Agent after a lost `Stop` post?
   `MaxImages` bounds the pushes, and no limit bounds the polls.
+- Which `BootStatus` does a `PROT_CAP` without device status capability,
+  push C-image support or FIFO CMS support report? `RecoverySequence` ends
+  with `MissingCapabilities`. `FailedRetriable` fits when a reset of the
+  downstream device can change the bits that `PROT_CAP` sets, and
+  `FailedFatal` when `PROT_CAP` sets the same bits after every reset.
 - How does the eRoT tell a refused image from a request for the next
   image? A downstream device can return to `RecoveryMode` after it
   refused an image. The eRoT as Device returns right after the failure
