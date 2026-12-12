@@ -34,11 +34,20 @@ enum Refusal {
     /// `UseRecoveryImageStoredOnDevice`, and a CMS at or above the CMS count
     /// of `PROT_CAP`.
     UnsupportedValue,
+    /// A FIFO command arrived while `DEVICE_STATUS` reads a state other than
+    /// `RecoveryMode` or `RecoveryPending`.
+    FifoCommandOutsideRecovery,
     /// A `DEVICE_RESET` write with a supported reset value arrived while
     /// `DEVICE_STATUS` reads `DeviceHealthy` or `RunningRecoveryImage`.
     ResetWhileRunning,
     /// An `INDIRECT_FIFO_DATA` write would run past the announced image size.
     PastAnnouncedSize,
+    /// An `INDIRECT_FIFO_DATA` write is larger than the FIFO Space Remaining
+    /// that `INDIRECT_FIFO_STATUS` reports.
+    AboveFifoSpaceRemaining,
+    /// An `INDIRECT_FIFO_DATA` write is larger than the max transfer size
+    /// that `INDIRECT_FIFO_STATUS` reports.
+    AboveMaxTransferSize,
     /// An `INDIRECT_FIFO_DATA` write arrived before an `INDIRECT_FIFO_CTRL`
     /// write announced an image size.
     NoImageAnnounced,
@@ -72,8 +81,14 @@ impl From<Refusal> for ProtocolError {
         match refusal {
             Refusal::Wire(error) => error.into(),
             Refusal::UnsupportedValue => Self::UnsupportedParameter,
-            Refusal::ResetWhileRunning
+            // The max transfer size is the byte limit of an
+            // `INDIRECT_FIFO_DATA` write, so a larger write sets the length
+            // write error, as a write larger than the transport cap does.
+            Refusal::AboveMaxTransferSize => Self::LengthWriteError,
+            Refusal::FifoCommandOutsideRecovery
+            | Refusal::ResetWhileRunning
             | Refusal::PastAnnouncedSize
+            | Refusal::AboveFifoSpaceRemaining
             | Refusal::NoImageAnnounced
             | Refusal::SinkCannotRestart
             | Refusal::ResponseBufferTooSmall => Self::GeneralProtocolError,
@@ -93,6 +108,13 @@ impl From<Refusal> for ProtocolError {
 /// recovery interface as active while byte 0 of `DEVICE_STATUS` holds a state
 /// other than status pending, and serve a command with
 /// [`Scope::InterfaceActive`] only in such a state.
+///
+/// Both functions serve the FIFO commands only in the states `RecoveryMode` and
+/// `RecoveryPending`, although the spec gives the FIFO commands scope R, like
+/// `HW_STATUS` and the indirect memory window. In every other state the FIFO
+/// registers keep the image size, the indices and the staged bytes of an
+/// earlier push, so a read would return stale values, and a write would change
+/// the staged image.
 ///
 /// A refused read or write changes no register except the protocol error byte,
 /// which is byte 1 of `DEVICE_STATUS`. `dispatch_read` and `dispatch_write` set
@@ -117,7 +139,7 @@ pub fn dispatch_read(
 /// Serves 1 write of the Recovery Agent.
 ///
 /// `command_byte` is the command of the transaction, and `bytes` is the
-/// payload. `transport` is the transport that carried the write.
+/// payload. `transport` sets the largest payload of `INDIRECT_FIFO_DATA`.
 /// `dispatch_write` runs the capability and scope checks and sets the
 /// protocol error of a refused write as [`dispatch_read`] describes.
 ///
@@ -131,8 +153,16 @@ pub fn dispatch_read(
 ///
 /// An `INDIRECT_FIFO_CTRL` write without the reset bit stores the new component
 /// memory space and image size, and the sink keeps the size of the earlier
-/// `begin_image`. `dispatch_write` refuses an `INDIRECT_FIFO_DATA` write with
-/// the unsupported command error.
+/// `begin_image`. `dispatch_write` sets the length write error for an
+/// `INDIRECT_FIFO_DATA` write larger than the max transfer size that
+/// `INDIRECT_FIFO_STATUS` reports, and the general protocol error for a write
+/// larger than the FIFO Space Remaining. The max transfer size comparison runs
+/// before the FIFO Space Remaining comparison, so a write larger than both
+/// limits sets the length write error. An `INDIRECT_FIFO_DATA` write whose
+/// length is not a multiple of [`FIFO_ENTRY_BYTES`] stages every byte, and the
+/// indices advance by the length rounded up to the next entry.
+///
+/// [`FIFO_ENTRY_BYTES`]: openprot_ocp_recovery_api::regs::FIFO_ENTRY_BYTES
 pub fn dispatch_write<S: FifoSink>(
     iface: &mut RecoveryInterface,
     sink: &mut S,
@@ -175,13 +205,32 @@ fn checked_command(
     Ok(command)
 }
 
+/// The doc comment of [`dispatch_read`] names the states in which both
+/// functions serve the FIFO commands, and the reason.
+const fn fifo_served(state: DeviceState) -> bool {
+    // The match names every state and has no `_` arm, so a patch that adds a
+    // state does not build until the match names the state.
+    match state {
+        DeviceState::RecoveryMode | DeviceState::RecoveryPending => true,
+        DeviceState::StatusPending
+        | DeviceState::DeviceHealthy
+        | DeviceState::DeviceError
+        | DeviceState::RunningRecoveryImage
+        | DeviceState::BootFailure
+        | DeviceState::FatalError => false,
+    }
+}
+
 /// Refuses `command` when `PROT_CAP` does not advertise the capability of the
 /// command, or when `DEVICE_STATUS` holds a state in which the eRoT does not
 /// serve the command.
 ///
-/// The capability check runs before the state check, so `serve` sets the
+/// The capability check runs before the state checks, so `serve` sets the
 /// unsupported command error in every state for a command that `PROT_CAP` does
-/// not advertise.
+/// not advertise. The FIFO state check runs before the scope check, so in
+/// `StatusPending` a FIFO command sets the general protocol error, as in every
+/// other state outside `RecoveryMode` and `RecoveryPending`, while `HW_STATUS`
+/// sets the unsupported command error.
 fn check_served(iface: &RecoveryInterface, command: RecoveryCommand) -> Result<(), Refusal> {
     let capability = command.required_capability();
     if let Some(bit) = capability
@@ -190,6 +239,10 @@ fn check_served(iface: &RecoveryInterface, command: RecoveryCommand) -> Result<(
         return Err(WireError::UnknownCommand(command as u8).into());
     }
     let state = iface.device_state();
+    let is_fifo_command = capability == Some(Capabilities::FIFO_CMS_SUPPORT);
+    if is_fifo_command && !fifo_served(state) {
+        return Err(Refusal::FifoCommandOutsideRecovery);
+    }
     match command.scope() {
         Scope::Always => Ok(()),
         Scope::InterfaceActive if state.interface_active() => Ok(()),
@@ -283,27 +336,42 @@ fn serve_write<S: FifoSink>(
             *iface.indirect_fifo_ctrl_mut() = ctrl;
             Ok(())
         }
+        RecoveryCommand::IndirectFifoData => {
+            command.check_write(bytes.len(), transport)?;
+            let len = bytes.len() as u64;
+            let indirect_fifo_status = iface.indirect_fifo_status();
+            if len
+                > indirect_fifo_status
+                    .max_transfer_size()
+                    .entry_count
+                    .size_in_bytes()
+            {
+                return Err(Refusal::AboveMaxTransferSize);
+            }
+            // `IndirectFifoStatus::code_region` keeps the max transfer size at
+            // or below the usable capacity, and the sink takes each chunk
+            // inside `append`, so the FIFO Space Remaining comparison refuses
+            // a write only when a `FifoSink` that takes chunks later leaves
+            // entries in the FIFO.
+            if len > indirect_fifo_status.space_remaining_bytes() {
+                return Err(Refusal::AboveFifoSpaceRemaining);
+            }
+            sink.append(bytes)?;
+            iface.indirect_fifo_status_mut().advance_indices(len);
+            Ok(())
+        }
         // The spec lets the Recovery Agent write these commands. The eRoT
-        // serves no indirect memory window, no vendor command and no
-        // `INDIRECT_FIFO_DATA` write.
-        RecoveryCommand::IndirectCtrl
-        | RecoveryCommand::IndirectData
-        | RecoveryCommand::Vendor
-        | RecoveryCommand::IndirectFifoData => Err(WireError::UnknownCommand(command as u8).into()),
-        // The command table marks these commands read-only, so `check_write`
-        // returns `WriteToReadOnly`. If a table row turns writable,
-        // `check_write` returns `Ok` for a write of the right length, and the
-        // `Err` after the call still refuses the write.
+        // serves no indirect memory window and no vendor command.
+        RecoveryCommand::IndirectCtrl | RecoveryCommand::IndirectData | RecoveryCommand::Vendor => {
+            Err(WireError::UnknownCommand(command as u8).into())
+        }
         RecoveryCommand::ProtCap
         | RecoveryCommand::DeviceId
         | RecoveryCommand::DeviceStatus
         | RecoveryCommand::RecoveryStatus
         | RecoveryCommand::HwStatus
         | RecoveryCommand::IndirectStatus
-        | RecoveryCommand::IndirectFifoStatus => {
-            command.check_write(bytes.len(), transport)?;
-            Err(WireError::WriteToReadOnly(command).into())
-        }
+        | RecoveryCommand::IndirectFifoStatus => Err(WireError::WriteToReadOnly(command).into()),
     }
 }
 
@@ -380,13 +448,15 @@ mod tests {
     use super::*;
     use crate::ram_staging::RamStaging;
     use crate::registers::{ActivationRequest, RecoveryDeviceConfig};
+    use core::ops::Range;
     use openprot_ocp_recovery_api::regs::{
         ComponentMemorySpace, DeviceRecoveryStatus, DeviceStatus, FifoEntryCount, FifoReset,
-        FifoSize, HeartbeatPeriod, HwStatus, IndirectFifoStatus, InterfaceControl, MaxResponseTime,
-        MaxTransferSize, ProtCap, RecoveryImageActivation, RecoveryImageIndex, RecoveryReason,
-        RecoveryReasonCode, RecoveryRegister, ReportedState, FIFO_ENTRY_BYTES,
+        FifoSize, FifoStatusBits, HeartbeatPeriod, HwStatus, IndirectFifoStatus, InterfaceControl,
+        MaxResponseTime, MaxTransferSize, ProtCap, RecoveryImageActivation, RecoveryImageIndex,
+        RecoveryReason, RecoveryReasonCode, RecoveryRegister, ReportedState, FIFO_ENTRY_BYTES,
     };
     use openprot_ocp_recovery_api::SMBUS_MAX_DATA_PAYLOAD;
+    use zerocopy::TryFromBytes;
 
     /// A `DEVICE_ID` of distinct non-zero bytes, so a missing or shifted copy
     /// in the response differs from the zeroed `resp`.
@@ -409,6 +479,10 @@ mod tests {
 
     /// The first component memory space that `PROT_CAP` does not advertise.
     const UNADVERTISED_CMS: ComponentMemorySpace = ComponentMemorySpace::new(CMS_COUNT);
+
+    /// A component memory space below `CMS_COUNT` that differs from
+    /// `IMAGE_CMS`.
+    const OTHER_CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
 
     /// The command byte just below `PROT_CAP`, the first command of the
     /// command set, so the byte names no command.
@@ -525,6 +599,35 @@ mod tests {
         iface.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, first_image());
     }
 
+    /// The usable capacity of the FIFO that `iface_with` builds, which equals
+    /// the SMBus cap.
+    const FIFO_CAPACITY: FifoEntryCount = MAX_TRANSFER;
+
+    /// The max transfer size of `recovery_mode_iface_reduced_max_transfer`,
+    /// below `FIFO_CAPACITY`, so that a write can be larger than the max
+    /// transfer size and still fit the SMBus cap.
+    const REDUCED_MAX_TRANSFER: FifoEntryCount = FifoEntryCount::new(FIFO_CAPACITY.get() - 1);
+
+    const REDUCED_MAX_TRANSFER_BYTES: usize = REDUCED_MAX_TRANSFER.size_in_bytes() as usize;
+
+    const ONE_BYTE_ABOVE_REDUCED_MAX_TRANSFER: usize = REDUCED_MAX_TRANSFER_BYTES + 1;
+
+    const _: () = assert!(ONE_BYTE_ABOVE_REDUCED_MAX_TRANSFER <= SMBUS_MAX_DATA_PAYLOAD);
+
+    /// An interface in recovery mode whose FIFO has a usable capacity of
+    /// `FIFO_CAPACITY` and whose max transfer size is `REDUCED_MAX_TRANSFER`.
+    fn recovery_mode_iface_reduced_max_transfer() -> RecoveryInterface {
+        let mut iface = iface_with_code_region(
+            FIFO_CAPABILITIES,
+            fifo_size_with_capacity(FIFO_CAPACITY),
+            MaxTransferSize {
+                entry_count: REDUCED_MAX_TRANSFER,
+            },
+        );
+        report_recovery_mode(&mut iface);
+        iface
+    }
+
     /// An `INDIRECT_FIFO_CTRL` write that resets the FIFO and announces an
     /// image of `entries` entries.
     fn announce(entries: u32) -> [u8; IndirectFifoCtrl::SIZE] {
@@ -547,6 +650,45 @@ mod tests {
             .as_bytes()
             .try_into()
             .expect("`INDIRECT_FIFO_STATUS` holds `IndirectFifoStatus::SIZE` bytes")
+    }
+
+    /// Byte 0 of `INDIRECT_FIFO_STATUS` in OCP Recovery 1.2: the status bits.
+    const FIFO_STATUS_BITS_BYTE: usize = 0;
+
+    /// Bytes 4 to 7 of `INDIRECT_FIFO_STATUS` in OCP Recovery 1.2: the write
+    /// index.
+    const FIFO_WRITE_INDEX_BYTES: Range<usize> = 4..8;
+
+    /// Writes `filled` as the write index, as if the sink had not yet taken
+    /// `filled` entries that the Recovery Agent wrote. The caller announces an
+    /// image first, so the `INDIRECT_FIFO_CTRL` reset sets the read index to
+    /// 0 and the FIFO then holds `filled` entries. `filled` lies between 1
+    /// entry and 1 entry below the usable capacity, so the status bits read
+    /// neither `EMPTY` nor `FULL`. `advance_indices` sets the read index to
+    /// the write index after each `INDIRECT_FIFO_DATA` write, so
+    /// `dispatch_write` leaves no entry in the FIFO and `fill_fifo` has to
+    /// write the `INDIRECT_FIFO_STATUS` bytes itself.
+    fn fill_fifo(iface: &mut RecoveryInterface, filled: FifoEntryCount) {
+        assert_eq!(
+            iface.indirect_fifo_status().read_index(),
+            0,
+            "announce before fill_fifo, so the read index is 0"
+        );
+        assert!(
+            filled.get() > 0
+                && filled.size_in_bytes() < iface.indirect_fifo_status().usable_capacity_bytes(),
+            "a FIFO with `filled` entries is neither empty nor full"
+        );
+        let neither_empty_nor_full = FifoStatusBits::empty();
+        let mut bytes = indirect_fifo_status_bytes(iface);
+        bytes[FIFO_STATUS_BITS_BYTE] = neither_empty_nor_full.bits();
+        bytes[FIFO_WRITE_INDEX_BYTES].copy_from_slice(&filled.get().to_le_bytes());
+        *iface.indirect_fifo_status_mut() = IndirectFifoStatus::try_read_from_bytes(&bytes)
+            .expect("the bytes hold a valid INDIRECT_FIFO_STATUS");
+        assert_eq!(
+            iface.indirect_fifo_status().occupancy_bytes(),
+            filled.size_in_bytes()
+        );
     }
 
     fn read(
@@ -769,6 +911,236 @@ mod tests {
     }
 
     #[test]
+    fn the_recovery_agent_announces_the_image_pushes_it_and_writes_the_activation_to_recovery_ctrl()
+    {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+
+        // The Recovery Agent reads PROT_CAP and finds the push capability.
+        let mut resp = [0u8; SMBUS_MAX_DATA_PAYLOAD];
+        let len = read(&mut iface, RecoveryCommand::ProtCap, &mut resp)
+            .expect("`PROT_CAP` needs no capability and has scope A");
+        let prot_cap =
+            ProtCap::parse(&resp[..len]).expect("the eRoT serves a `PROT_CAP` that parses");
+        assert!(prot_cap.advertises(Capabilities::PUSH_C_IMAGE_SUPPORT));
+
+        // The Recovery Agent resets the FIFO and announces an image of
+        // `IMAGE_ENTRIES` entries.
+        const IMAGE_ENTRIES: u32 = 2;
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(IMAGE_ENTRIES),
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+
+        // The reset ran, so the eRoT cleared the reset byte.
+        let len = read(&mut iface, RecoveryCommand::IndirectFifoCtrl, &mut resp)
+            .expect("the eRoT serves `INDIRECT_FIFO_CTRL` in recovery mode");
+        let ctrl = IndirectFifoCtrl::parse(&resp[..len])
+            .expect("the eRoT serves an `INDIRECT_FIFO_CTRL` that parses");
+        assert!(!ctrl.reset_requested());
+        assert_eq!(ctrl.image_size(), FifoEntryCount::new(IMAGE_ENTRIES));
+
+        // The image arrives in `IMAGE_ENTRIES` chunks and the indices follow.
+        let chunk = [0u8; FIFO_ENTRY_BYTES as usize];
+        for _ in 0..IMAGE_ENTRIES {
+            write(
+                &mut iface,
+                &mut sink,
+                RecoveryCommand::IndirectFifoData,
+                &chunk,
+            );
+        }
+        assert!(sink.is_complete());
+        assert_eq!(iface.indirect_fifo_status().write_index(), IMAGE_ENTRIES);
+        assert_eq!(iface.indirect_fifo_status().read_index(), IMAGE_ENTRIES);
+
+        // The Recovery Agent writes the activation to RECOVERY_CTRL. The
+        // recovery flow takes the request once, and the activation byte
+        // reads back cleared.
+        let activate = RecoveryCtrl::agent_write(
+            IMAGE_CMS,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::ActivateRecoveryImage,
+        );
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::RecoveryCtrl,
+            &activate,
+        );
+        let request = iface.take_activation().expect("activation pending");
+        assert_eq!(request.cms, IMAGE_CMS);
+        assert_eq!(
+            request.selection,
+            RecoveryImageSelection::UseRecoveryImageFromCms
+        );
+        assert!(iface.take_activation().is_none());
+        let len = read(&mut iface, RecoveryCommand::RecoveryCtrl, &mut resp)
+            .expect("`RECOVERY_CTRL` has scope A");
+        let cleared = RecoveryCtrl::agent_write(
+            IMAGE_CMS,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::DoNotActivateRecoveryImage,
+        );
+        assert_eq!(resp[..len], cleared);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_past_the_announced_size_sets_the_general_protocol_error_and_stages_no_byte(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(1),
+        );
+
+        let too_long = [0u8; FIFO_ENTRY_BYTES as usize + 1];
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &too_long,
+        );
+        assert_eq!(
+            protocol_error(&mut iface),
+            ProtocolError::GeneralProtocolError
+        );
+        assert!(sink.staged_is_empty());
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_before_any_indirect_fifo_ctrl_announce_sets_the_general_protocol_error_and_stages_no_byte(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        let status_before = indirect_fifo_status_bytes(&iface);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; FIFO_ENTRY_BYTES as usize],
+        );
+        assert_eq!(
+            protocol_error(&mut iface),
+            ProtocolError::GeneralProtocolError
+        );
+        assert!(sink.staged_is_empty());
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+    }
+
+    #[test]
+    fn an_empty_indirect_fifo_data_write_sets_the_length_write_error_stages_no_byte_and_keeps_indirect_fifo_status(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(1),
+        );
+        let status_before = indirect_fifo_status_bytes(&iface);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[],
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::LengthWriteError);
+        assert!(sink.staged_is_empty());
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_ctrl_announce_of_an_empty_image_completes_the_sink_and_the_next_indirect_fifo_data_write_sets_the_general_protocol_error(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(0),
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert!(sink.is_complete());
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; FIFO_ENTRY_BYTES as usize],
+        );
+        assert_eq!(
+            protocol_error(&mut iface),
+            ProtocolError::GeneralProtocolError
+        );
+        assert!(sink.staged_is_empty());
+    }
+
+    #[test]
+    fn a_recovery_ctrl_activate_write_before_the_image_is_complete_sets_no_protocol_error_and_a_later_indirect_fifo_data_write_completes_the_image(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        // An image of `IMAGE_ENTRIES` entries, so the first chunk leaves the
+        // image incomplete.
+        const IMAGE_ENTRIES: u32 = 2;
+        let chunk = [0u8; FIFO_ENTRY_BYTES as usize];
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(IMAGE_ENTRIES),
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &chunk,
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert!(!sink.is_complete());
+
+        // `dispatch_write` stores the `Activate` write without a check of the
+        // sink. The recovery flow refuses a short image when the recovery flow
+        // verifies the image after `take_activation`, as
+        // docs/src/design/ocp-recovery-device.md describes.
+        let activate = RecoveryCtrl::agent_write(
+            IMAGE_CMS,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::ActivateRecoveryImage,
+        );
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::RecoveryCtrl,
+            &activate,
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &chunk,
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert!(sink.is_complete());
+        assert_eq!(sink.staged_len(), IMAGE_ENTRIES as usize * chunk.len());
+        assert_eq!(
+            iface.take_activation(),
+            Some(ActivationRequest {
+                cms: IMAGE_CMS,
+                selection: RecoveryImageSelection::UseRecoveryImageFromCms,
+            })
+        );
+    }
+
+    #[test]
     fn an_indirect_fifo_ctrl_announce_above_the_staging_capacity_sets_unsupported_parameter_and_stores_no_byte(
     ) {
         let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
@@ -786,6 +1158,83 @@ mod tests {
             ProtocolError::UnsupportedParameter
         );
         assert_eq!(indirect_fifo_ctrl_bytes(&iface), ctrl_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_ctrl_announce_above_the_staging_capacity_after_a_push_sets_unsupported_parameter_and_keeps_indirect_fifo_ctrl_indirect_fifo_status_and_the_sink(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(2),
+        );
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; FIFO_ENTRY_BYTES as usize],
+        );
+        let (ctrl_before, status_before) = (
+            indirect_fifo_ctrl_bytes(&iface),
+            indirect_fifo_status_bytes(&iface),
+        );
+        let staged_before = sink.staged_len();
+        // The write index moved to 1, so a zeroed index would show.
+        assert_eq!(iface.indirect_fifo_status().write_index(), 1);
+
+        let above_capacity = (STAGING_CAPACITY as u64 / FIFO_ENTRY_BYTES) as u32 + 1;
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(above_capacity),
+        );
+
+        assert_eq!(
+            protocol_error(&mut iface),
+            ProtocolError::UnsupportedParameter
+        );
+        assert_eq!(indirect_fifo_ctrl_bytes(&iface), ctrl_before);
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+        assert_eq!(sink.staged_len(), staged_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_ctrl_write_without_the_reset_bit_stores_the_write_and_keeps_the_sink_and_indirect_fifo_status_as_they_were(
+    ) {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(2),
+        );
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; FIFO_ENTRY_BYTES as usize],
+        );
+        let status_before = indirect_fifo_status_bytes(&iface);
+
+        const NEW_SIZE: FifoEntryCount = FifoEntryCount::new(3);
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &IndirectFifoCtrl::agent_write(OTHER_CMS, FifoReset::Idle, NEW_SIZE),
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        // INDIRECT_FIFO_CTRL holds the write, and no reset ran, so the sink
+        // keeps the pushed chunk and INDIRECT_FIFO_STATUS keeps the indices.
+        assert_eq!(iface.indirect_fifo_ctrl().cms(), OTHER_CMS);
+        assert!(!iface.indirect_fifo_ctrl().reset_requested());
+        assert_eq!(iface.indirect_fifo_ctrl().image_size(), NEW_SIZE);
+        assert_eq!(sink.staged_len(), FIFO_ENTRY_BYTES as usize);
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
     }
 
     #[test]
@@ -810,6 +1259,113 @@ mod tests {
         );
         assert_eq!(indirect_fifo_ctrl_bytes(&iface), ctrl_before);
         assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_above_the_smbus_cap_is_refused_on_smbus_and_staged_on_a_negotiated_transport(
+    ) {
+        const ABOVE_SMBUS_CAP: usize = SMBUS_MAX_DATA_PAYLOAD + 1;
+        let announced = FifoEntryCount::from_bytes_rounded_up(ABOVE_SMBUS_CAP as u64)
+            .expect("`ABOVE_SMBUS_CAP` bytes fit a `FifoEntryCount`");
+        // The FIFO and the max transfer size hold the payload, so only the
+        // transport cap decides.
+        let mut iface = iface_with_fifo(FIFO_CAPABILITIES, announced);
+        report_recovery_mode(&mut iface);
+        let mut sink = Staging::new();
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Reset, announced),
+        );
+        let payload = [0u8; ABOVE_SMBUS_CAP];
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload,
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::LengthWriteError);
+        assert!(sink.staged_is_empty());
+
+        write_on(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload,
+            Transport::Negotiated(ABOVE_SMBUS_CAP),
+        );
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert_eq!(sink.staged_len(), ABOVE_SMBUS_CAP);
+    }
+
+    #[test]
+    fn the_fifo_commands_set_the_general_protocol_error_in_every_state_other_than_recovery_mode_and_recovery_pending(
+    ) {
+        let outside = [
+            ReportedState::StatusPending,
+            ReportedState::DeviceHealthy,
+            ReportedState::DeviceError,
+            ReportedState::RunningRecoveryImage,
+            ReportedState::BootFailure(REASON),
+            ReportedState::FatalError,
+        ];
+        let chunk = [0u8; FIFO_ENTRY_BYTES as usize];
+        for reported in outside {
+            let (mut iface, mut sink) = (iface(), Staging::new());
+            iface.set_device_state(reported);
+
+            write(
+                &mut iface,
+                &mut sink,
+                RecoveryCommand::IndirectFifoCtrl,
+                &announce(1),
+            );
+            assert_eq!(
+                protocol_error(&mut iface),
+                ProtocolError::GeneralProtocolError,
+                "{reported:?}"
+            );
+
+            write(
+                &mut iface,
+                &mut sink,
+                RecoveryCommand::IndirectFifoData,
+                &chunk,
+            );
+            assert_eq!(
+                protocol_error(&mut iface),
+                ProtocolError::GeneralProtocolError,
+                "{reported:?}"
+            );
+            assert!(sink.staged_is_empty(), "{reported:?}");
+
+            let mut resp = [0u8; IndirectFifoStatus::SIZE];
+            let len = read(&mut iface, RecoveryCommand::IndirectFifoStatus, &mut resp);
+            assert_eq!(len, None, "{reported:?}");
+            assert_eq!(
+                protocol_error(&mut iface),
+                ProtocolError::GeneralProtocolError,
+                "{reported:?}"
+            );
+
+            // The refused INDIRECT_FIFO_CTRL write announced no image: in
+            // recovery mode the sink still refuses an INDIRECT_FIFO_DATA
+            // write.
+            report_recovery_mode(&mut iface);
+            write(
+                &mut iface,
+                &mut sink,
+                RecoveryCommand::IndirectFifoData,
+                &chunk,
+            );
+            assert_eq!(
+                protocol_error(&mut iface),
+                ProtocolError::GeneralProtocolError,
+                "{reported:?}"
+            );
+        }
     }
 
     #[test]
@@ -1182,6 +1738,183 @@ mod tests {
     }
 
     #[test]
+    fn an_indirect_fifo_data_write_larger_than_the_fifo_space_remaining_sets_the_general_protocol_error_stages_no_byte_and_keeps_indirect_fifo_status(
+    ) {
+        // 1 entry that the sink has not taken.
+        const FILLED: FifoEntryCount = FifoEntryCount::new(1);
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(FIFO_CAPACITY.get()),
+        );
+        fill_fifo(&mut iface, FILLED);
+        // The filled entry makes the FIFO Space Remaining smaller than the
+        // max transfer size. The payload is 1 byte larger than the FIFO Space
+        // Remaining and not larger than the max transfer size, the SMBus cap
+        // or the announced image size, so only the comparison of the payload
+        // length with the FIFO Space Remaining refuses the write.
+        let status = iface.indirect_fifo_status();
+        let one_byte_above_fifo_space = status.space_remaining_bytes() + 1;
+        assert!(
+            one_byte_above_fifo_space <= status.max_transfer_size().entry_count.size_in_bytes()
+        );
+        assert!(one_byte_above_fifo_space <= SMBUS_MAX_DATA_PAYLOAD as u64);
+        assert!(
+            one_byte_above_fifo_space <= iface.indirect_fifo_ctrl().image_size().size_in_bytes()
+        );
+        let status_before = indirect_fifo_status_bytes(&iface);
+        let payload = [0u8; SMBUS_MAX_DATA_PAYLOAD];
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload[..one_byte_above_fifo_space as usize],
+        );
+
+        assert_eq!(
+            protocol_error(&mut iface),
+            ProtocolError::GeneralProtocolError
+        );
+        assert!(sink.staged_is_empty());
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_that_fills_the_fifo_space_remaining_is_staged() {
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        let space = iface.indirect_fifo_status().space_remaining_bytes() as usize;
+        assert_eq!(space, SMBUS_MAX_DATA_PAYLOAD);
+        let announced = FifoEntryCount::from_bytes_rounded_up(space as u64)
+            .expect("the FIFO Space Remaining fits a `FifoEntryCount`");
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Reset, announced),
+        );
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; SMBUS_MAX_DATA_PAYLOAD],
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert_eq!(sink.staged_len(), space);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_larger_than_the_max_transfer_size_sets_the_length_write_error_and_stages_no_byte_and_a_write_of_the_max_transfer_size_is_staged(
+    ) {
+        let mut iface = recovery_mode_iface_reduced_max_transfer();
+        let mut sink = Staging::new();
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(FIFO_CAPACITY.get()),
+        );
+        // The FIFO Space Remaining of the empty FIFO, the SMBus cap and the
+        // announced image size are each at least `FIFO_CAPACITY.size_in_bytes()`
+        // bytes, 1 entry more than the max transfer size. The payload of the
+        // first write is 1 byte larger than the max transfer size and not
+        // larger than the other limits, so only the comparison of the payload
+        // length with the max transfer size refuses the first write.
+        let payload = [0u8; ONE_BYTE_ABOVE_REDUCED_MAX_TRANSFER];
+        assert!(payload.len() as u64 <= iface.indirect_fifo_status().space_remaining_bytes());
+        assert!(payload.len() as u64 <= iface.indirect_fifo_ctrl().image_size().size_in_bytes());
+        let status_before = indirect_fifo_status_bytes(&iface);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload,
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::LengthWriteError);
+        assert!(sink.staged_is_empty());
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload[..REDUCED_MAX_TRANSFER_BYTES],
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert_eq!(sink.staged_len(), REDUCED_MAX_TRANSFER_BYTES);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_larger_than_the_max_transfer_size_and_the_fifo_space_remaining_sets_the_length_write_error_stages_no_byte_and_keeps_indirect_fifo_status(
+    ) {
+        // 1 entry that the sink has not taken.
+        const FILLED: FifoEntryCount = FifoEntryCount::new(1);
+        let mut iface = recovery_mode_iface_reduced_max_transfer();
+        let mut sink = Staging::new();
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(FIFO_CAPACITY.get()),
+        );
+        fill_fifo(&mut iface, FILLED);
+        // The payload is 1 byte larger than the max transfer size and larger
+        // than the FIFO Space Remaining, and not larger than the SMBus cap or
+        // the announced image size. The max transfer size refusal sets the
+        // length write error and the FIFO Space Remaining refusal the general
+        // error, so the protocol error shows which comparison ran first.
+        let payload = [0u8; ONE_BYTE_ABOVE_REDUCED_MAX_TRANSFER];
+        let status = iface.indirect_fifo_status();
+        assert!(payload.len() as u64 > status.max_transfer_size().entry_count.size_in_bytes());
+        assert!(payload.len() as u64 > status.space_remaining_bytes());
+        assert!(payload.len() as u64 <= iface.indirect_fifo_ctrl().image_size().size_in_bytes());
+        let status_before = indirect_fifo_status_bytes(&iface);
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &payload,
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::LengthWriteError);
+        assert!(sink.staged_is_empty());
+        assert_eq!(indirect_fifo_status_bytes(&iface), status_before);
+    }
+
+    #[test]
+    fn an_indirect_fifo_data_write_that_is_not_a_multiple_of_the_entry_size_stages_every_byte_and_advances_the_indices_by_the_rounded_up_entries(
+    ) {
+        const ODD_BYTES: usize = FIFO_ENTRY_BYTES as usize + 1;
+        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoCtrl,
+            &announce(2),
+        );
+
+        write(
+            &mut iface,
+            &mut sink,
+            RecoveryCommand::IndirectFifoData,
+            &[0u8; ODD_BYTES],
+        );
+
+        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
+        assert_eq!(sink.staged_len(), ODD_BYTES);
+        assert_eq!(iface.indirect_fifo_status().write_index(), 2);
+        assert_eq!(iface.indirect_fifo_status().read_index(), 2);
+    }
+
+    #[test]
     fn an_indirect_fifo_data_read_sets_unsupported_command_and_fills_no_byte() {
         let mut iface = recovery_mode_iface();
         let mut resp = [0u8; SMBUS_MAX_DATA_PAYLOAD];
@@ -1193,31 +1926,6 @@ mod tests {
             protocol_error(&mut iface),
             ProtocolError::UnsupportedCommand
         );
-    }
-
-    #[test]
-    fn an_indirect_fifo_data_write_sets_unsupported_command_and_stages_no_byte() {
-        let (mut iface, mut sink) = (recovery_mode_iface(), Staging::new());
-        write(
-            &mut iface,
-            &mut sink,
-            RecoveryCommand::IndirectFifoCtrl,
-            &announce(1),
-        );
-        assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
-
-        write(
-            &mut iface,
-            &mut sink,
-            RecoveryCommand::IndirectFifoData,
-            &[0u8; FIFO_ENTRY_BYTES as usize],
-        );
-
-        assert_eq!(
-            protocol_error(&mut iface),
-            ProtocolError::UnsupportedCommand
-        );
-        assert!(sink.staged_is_empty());
     }
 
     #[test]
