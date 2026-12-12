@@ -273,7 +273,11 @@ impl ReportedState {
         }
     }
 
-    const fn reason_code(self) -> ReasonCode {
+    /// The reason code the state carries: the code that
+    /// [`DeviceStatus::reported`] reads from the register and that
+    /// [`DeviceStatus::set_state`] writes, or [`ReasonCode::NO_FAILURE`] for a
+    /// state without a reason code.
+    pub const fn reason_code(self) -> ReasonCode {
         match self {
             Self::RecoveryModeReady(code)
             | Self::RecoveryPending(code)

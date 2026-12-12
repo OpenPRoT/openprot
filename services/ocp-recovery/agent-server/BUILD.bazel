@@ -1,0 +1,29 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "ocp_recovery_agent_server",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "openprot_ocp_recovery_agent_server",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//services/ocp-recovery/agent:ocp_recovery_agent",
+        "//services/ocp-recovery/agent-ipc-api:ocp_recovery_agent_ipc_api",
+        "//services/ocp-recovery/api:ocp_recovery_api",
+        "//util/transport",
+    ],
+)
+
+# Host tests against a fake device: build on the host platform, no
+# kernel/QEMU.
+rust_test(
+    name = "ocp_recovery_agent_server_test",
+    crate = ":ocp_recovery_agent_server",
+    deps = [
+        "//util/io",
+        "@rust_crates//:zerocopy",
+    ],
+)
