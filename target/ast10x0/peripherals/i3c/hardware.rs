@@ -844,6 +844,19 @@ pub enum PollError {
     Timeout,
 }
 
+/// The error for a private transfer whose response status is `ret`.
+///
+/// A target that does not take the address phase, such as one asked to send
+/// with nothing staged, answers with an address NACK. Any other failed response
+/// stays `RespError`.
+fn priv_xfer_error(ret: i32) -> I3cDrvError {
+    if ret == i32::try_from(RESPONSE_ERROR_ADDRESS_NACK).unwrap_or(-1) {
+        I3cDrvError::AddressNack
+    } else {
+        I3cDrvError::RespError
+    }
+}
+
 /// Bounded poll loop (Cooperative-Yield Bounded-Poll Device, Delta D2).
 ///
 /// The reference took a `&mut D: DelayNs`; here the wait policy is the
@@ -2208,7 +2221,7 @@ impl<Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<Y> {
             return match xfer.ret {
                 0 => Ok(()),
                 // Completion with a failed response.
-                _ => Err(I3cDrvError::RespError),
+                ret => Err(priv_xfer_error(ret)),
             };
         }
 
@@ -2248,7 +2261,7 @@ impl<Y: FnMut(u32)> HardwareTransfer for Ast1060I3c<Y> {
         match xfer.ret {
             0 => Ok(()),
             // Completion with a failed response.
-            _ => Err(I3cDrvError::RespError),
+            ret => Err(priv_xfer_error(ret)),
         }
     }
 
