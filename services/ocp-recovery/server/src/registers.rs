@@ -10,8 +10,8 @@ use openprot_ocp_recovery_api::command::{RecoveryCommand, Transport};
 use openprot_ocp_recovery_api::regs::{
     ComponentMemorySpace, DeviceRecoveryStatus, DeviceReset, DeviceResetControl, DeviceState,
     DeviceStatus, ForcedRecovery, HwStatus, IndirectFifoCtrl, IndirectFifoStatus, ProtCap,
-    RecoveryCtrl, RecoveryImageActivation, RecoveryImageIndex, RecoveryImageSelection,
-    RecoveryReasonCode, RecoveryStatus, ReportedState,
+    ProtocolError, RecoveryCtrl, RecoveryImageActivation, RecoveryImageIndex,
+    RecoveryImageSelection, RecoveryReasonCode, RecoveryStatus, ReportedState,
 };
 
 // ============================================================================
@@ -171,6 +171,16 @@ impl RecoveryInterface {
             .set(device_recovery_status, recovery_image_index);
     }
 
+    /// Writes `reported` into `DEVICE_STATUS`, and `RECOVERY_STATUS` keeps the
+    /// value it holds. The dispatch tests check the commands that
+    /// `DEVICE_STATUS` gates, so the tests step through lists of
+    /// `ReportedState`, `RecoveryMode` included, and set `DeviceHealthy`, which
+    /// `RecoveryReport` has no variant for.
+    #[cfg(test)]
+    pub(crate) fn set_device_state(&mut self, reported: ReportedState) {
+        self.device_status.set_device_status(reported);
+    }
+
     /// Advances the `DEVICE_STATUS` heartbeat counter.
     pub fn tick_heartbeat(&mut self) {
         self.device_status.tick_heartbeat();
@@ -179,6 +189,33 @@ impl RecoveryInterface {
     /// The `HW_STATUS` register, which the board fills.
     pub fn hw_status_mut(&mut self) -> &mut HwStatus {
         &mut self.hw_status
+    }
+}
+
+/// Writers for the register values. Through these writers `dispatch_write`
+/// stores the writes of the Recovery Agent, and `dispatch_read` and
+/// `dispatch_write` set the protocol error of a refused access. The writers
+/// stay inside the crate, so the recovery flow and the transport server
+/// change a register only through the public setters.
+impl RecoveryInterface {
+    pub(crate) fn device_status_mut(&mut self) -> &mut DeviceStatus {
+        &mut self.device_status
+    }
+
+    pub(crate) fn device_reset_mut(&mut self) -> &mut DeviceReset {
+        &mut self.device_reset
+    }
+
+    pub(crate) fn recovery_ctrl_mut(&mut self) -> &mut RecoveryCtrl {
+        &mut self.recovery_ctrl
+    }
+
+    pub(crate) fn indirect_fifo_ctrl_mut(&mut self) -> &mut IndirectFifoCtrl {
+        &mut self.indirect_fifo_ctrl
+    }
+
+    pub(crate) fn indirect_fifo_status_mut(&mut self) -> &mut IndirectFifoStatus {
+        &mut self.indirect_fifo_status
     }
 }
 
@@ -230,6 +267,21 @@ impl RecoveryInterface {
     }
 }
 
+/// Methods that the transport server calls.
+impl RecoveryInterface {
+    /// Sets [`ProtocolError::CrcError`] for the Recovery Agent to read. The
+    /// transport server calls `set_crc_error` for a transaction whose
+    /// integrity check failed, because the transport server runs the check,
+    /// and neither `dispatch_read` nor `dispatch_write` gets the PEC. The CRC
+    /// error replaces an error the Recovery Agent has not read, and a later
+    /// refusal replaces the CRC error, as
+    /// [`dispatch_read`](crate::dispatch_read) describes.
+    pub fn set_crc_error(&mut self) {
+        self.device_status
+            .set_protocol_error(ProtocolError::CrcError);
+    }
+}
+
 /// Readers of the register values.
 impl RecoveryInterface {
     /// The capabilities `new` stored from the board values. No setter changes
@@ -261,25 +313,29 @@ impl RecoveryInterface {
         &self.hw_status
     }
 
-    /// `RECOVERY_CTRL`, which holds the value `new` sets. `take_activation`
-    /// clears the activation byte of the register.
+    /// `RECOVERY_CTRL`, which holds the value `new` sets until `dispatch_write`
+    /// applies a write of the Recovery Agent. `take_activation` clears the
+    /// activation byte of the register.
     pub fn recovery_ctrl(&self) -> &RecoveryCtrl {
         &self.recovery_ctrl
     }
 
-    /// `DEVICE_RESET`, which holds the value `new` sets. `take_reset_request`
-    /// clears the reset control byte of the register.
+    /// `DEVICE_RESET`, which holds the value `new` sets until `dispatch_write`
+    /// applies a write of the Recovery Agent. `take_reset_request` clears the
+    /// reset control byte of the register.
     pub fn device_reset(&self) -> &DeviceReset {
         &self.device_reset
     }
 
-    /// `INDIRECT_FIFO_CTRL`, which holds the value `new` sets.
+    /// `INDIRECT_FIFO_CTRL`, which holds the value `new` sets until
+    /// `dispatch_write` applies a write of the Recovery Agent.
     pub fn indirect_fifo_ctrl(&self) -> &IndirectFifoCtrl {
         &self.indirect_fifo_ctrl
     }
 
-    /// The code region `new` stored from the board values. No setter changes
-    /// the code region.
+    /// The code region `new` stored from the board values. `dispatch_write`
+    /// changes only the indices, on each reset that the Recovery Agent writes
+    /// to `INDIRECT_FIFO_CTRL`.
     pub fn indirect_fifo_status(&self) -> &IndirectFifoStatus {
         &self.indirect_fifo_status
     }

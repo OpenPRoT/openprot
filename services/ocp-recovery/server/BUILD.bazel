@@ -6,6 +6,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "ocp_recovery_server",
     srcs = [
+        "src/dispatch.rs",
         "src/lib.rs",
         "src/registers.rs",
         "src/staging.rs",
@@ -16,6 +17,7 @@ rust_library(
     deps = [
         "//services/ocp-recovery/api:ocp_recovery_api",
         "//util/io",
+        "@rust_crates//:zerocopy",
     ],
 )
 

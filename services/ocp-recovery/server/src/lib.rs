@@ -5,10 +5,12 @@
 //! while a Recovery Agent recovers it.
 //!
 //! The crate follows OCP Secure Firmware Recovery, version 1.2. It holds
-//! the register values the Recovery Agent addresses ([`RecoveryInterface`])
-//! and the staging memory that receives the pushed image ([`FifoSink`],
-//! [`RamStaging`]). The crate does no bus I/O, so the host tests run it
-//! without hardware.
+//! the register values the Recovery Agent addresses ([`RecoveryInterface`]),
+//! the staging memory that receives the pushed image ([`FifoSink`],
+//! [`RamStaging`]) and the functions that serve 1 read or 1 write of the
+//! Recovery Agent ([`dispatch_read`], [`dispatch_write`]). The crate does no
+//! bus I/O, so the host tests run it without hardware, and a transport server
+//! calls `dispatch_read` or `dispatch_write` for each access it receives.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -24,8 +26,10 @@
 // A test unwraps the result of a call it set up, so a panic marks a test bug.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+mod dispatch;
 mod registers;
 mod staging;
 
+pub use dispatch::{dispatch_read, dispatch_write};
 pub use registers::{ActivationRequest, RecoveryInterface, RecoveryReport};
 pub use staging::{FifoSink, RamStaging, StagingError};
