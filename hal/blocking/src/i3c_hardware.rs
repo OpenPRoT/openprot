@@ -189,6 +189,22 @@ pub trait I3cTarget {
         None
     }
 
+    /// Whether another event is already waiting, so that calling
+    /// [`on_interrupt`](Self::on_interrupt) again would report it.
+    ///
+    /// One call to `on_interrupt` reports one event, and the runtime
+    /// acknowledges the interrupt after handling it. An event that the
+    /// controller raises again by itself, such as a level-triggered status,
+    /// needs no help: the interrupt fires again. A target that holds events in
+    /// its own queue, where nothing raises the interrupt again, returns `true`
+    /// while it holds more, and the runtime calls `on_interrupt` again before it
+    /// waits for the next interrupt.
+    ///
+    /// How a target holds and reports its events is up to the target. It
+    /// returns `false` once it has nothing more to report: while this returns
+    /// `true`, the runtime keeps calling `on_interrupt` without waiting.
+    fn has_pending_events(&self) -> bool;
+
     /// Send a message to the controller.
     ///
     /// Stages `data` as the response to the controller's next private read and
@@ -310,6 +326,10 @@ mod tests {
                 Some(_) => Err(FakeError),
                 None => Ok(None),
             }
+        }
+
+        fn has_pending_events(&self) -> bool {
+            false
         }
 
         fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {

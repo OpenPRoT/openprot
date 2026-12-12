@@ -421,6 +421,13 @@ impl<M: Mmio<Reg>> I3cTarget for CaliptraI3cTarget<M> {
         Ok(TargetEvent::None)
     }
 
+    fn has_pending_events(&self) -> bool {
+        // This target keeps no event queue of its own: `on_interrupt` reads the
+        // controller's status each time. A queued receive descriptor is found at
+        // the next wake-up, as `on_interrupt` describes.
+        false
+    }
+
     fn read_frame(&mut self, buf: &mut [u8]) -> Result<Option<usize>, Self::Error> {
         Ok(self.rx_read(buf))
     }

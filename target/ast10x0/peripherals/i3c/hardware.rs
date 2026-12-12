@@ -141,6 +141,11 @@ pub(crate) struct IsrEvents {
     pub(crate) target_ibi_done: Completion,
     /// Target mode: the pending-read data was fetched by the master.
     pub(crate) target_data_done: Completion,
+    /// Target mode: latched when the controller reads a staged response, for a
+    /// caller that stages without blocking (see
+    /// [`HardwareTarget::target_pending_read_stage`]). The blocking path waits on
+    /// `target_data_done` instead and leaves this alone.
+    target_read_done: AtomicBool,
 }
 
 impl IsrEvents {
@@ -153,6 +158,7 @@ impl IsrEvents {
             fault: AtomicBool::new(false),
             target_ibi_done: Completion::new(),
             target_data_done: Completion::new(),
+            target_read_done: AtomicBool::new(false),
         }
     }
 
@@ -197,6 +203,7 @@ impl IsrEvents {
         self.fault.store(false, Ordering::Release);
         self.target_ibi_done.reset();
         self.target_data_done.reset();
+        self.target_read_done.store(false, Ordering::Release);
     }
 }
 
@@ -212,6 +219,16 @@ static ISR_EVENTS: [IsrEvents; 4] = [
 #[inline]
 pub(crate) fn isr_events(bus: usize) -> &'static IsrEvents {
     ISR_EVENTS.get(bus).unwrap_or(&ISR_EVENTS[0])
+}
+
+/// Take (read and clear) the latch that says the controller has read a response
+/// staged with [`HardwareTarget::target_pending_read_stage`] since the last
+/// call. Returns `false` for a bus out of range.
+#[must_use]
+pub fn take_target_read_done(bus: usize) -> bool {
+    isr_events(bus)
+        .target_read_done
+        .swap(false, Ordering::AcqRel)
 }
 
 /// Register the ISR context for an I3C bus.
@@ -429,6 +446,7 @@ fn isr_target_responses(regs: &I3cRegisters, events: &IsrEvents, bus: usize) {
 
         if tid == Tid::TargetRdData as usize {
             events.target_data_done.complete();
+            events.target_read_done.store(true, Ordering::Release);
         }
     }
 }
@@ -705,6 +723,28 @@ pub trait HardwareTarget {
         buf: &[u8],
         notifier: &mut I3cIbi,
     ) -> Result<(), I3cError>;
+
+    /// Stage a response and raise the IBI for it, without waiting.
+    ///
+    /// Does what [`target_pending_read_notify`](Self::target_pending_read_notify)
+    /// does up to and including the SIR, and returns. Nothing waits for the
+    /// controller to take the IBI or read the data; the read is reported later
+    /// by [`take_target_read_done`]. For a caller whose own loop services the
+    /// interrupt and cannot sit in a wait the interrupt would have to end.
+    fn target_pending_read_stage(
+        &mut self,
+        config: &mut I3cConfig,
+        buf: &[u8],
+        notifier: &mut I3cIbi,
+    ) -> Result<(), I3cError>;
+
+    /// Discard a staged response and any IBI still being raised for it.
+    ///
+    /// Resets the transmit and response queues, which is the recovery the
+    /// blocking path runs when the controller never reads. Frames the interrupt
+    /// service already moved to the work queue are kept; only the hardware's
+    /// queues are reset.
+    fn target_cancel_pending(&mut self, config: &mut I3cConfig) -> Result<(), I3cError>;
 }
 
 // =============================================================================
@@ -2297,7 +2337,7 @@ impl<Y: FnMut(u32)> HardwareTarget for Ast1060I3c<Y> {
         Ok(())
     }
 
-    fn target_pending_read_notify(
+    fn target_pending_read_stage(
         &mut self,
         config: &mut I3cConfig,
         buf: &[u8],
@@ -2361,9 +2401,22 @@ impl<Y: FnMut(u32)> HardwareTarget for Ast1060I3c<Y> {
         self.regs.set_resp_buf_threshold(0);
 
         events.target_data_done.reset();
+        events.target_read_done.store(false, Ordering::Release);
         self.target_tx_write(config, buf)?;
 
         self.regs.raise_sir();
+
+        Ok(())
+    }
+
+    fn target_pending_read_notify(
+        &mut self,
+        config: &mut I3cConfig,
+        buf: &[u8],
+        notifier: &mut I3cIbi,
+    ) -> Result<(), I3cDrvError> {
+        self.target_pending_read_stage(config, buf, notifier)?;
+        let events = isr_events(self.bus() as usize);
 
         if !events
             .target_ibi_done
@@ -2399,6 +2452,27 @@ impl<Y: FnMut(u32)> HardwareTarget for Ast1060I3c<Y> {
             return Err(I3cDrvError::Timeout);
         }
 
+        Ok(())
+    }
+
+    fn target_cancel_pending(&mut self, config: &mut I3cConfig) -> Result<(), I3cDrvError> {
+        self.ensure_xfer_ready()?;
+        if !config.is_secondary {
+            return Err(I3cDrvError::Access);
+        }
+        // The recovery the blocking path runs when the controller never reads:
+        // take the engine off the bus, reset the queues, bring it back.
+        self.i3c_disable(config.is_secondary);
+        if self.reset_ctrl(RESET_CTRL_QUEUES).is_err() {
+            // Leave the engine disabled and faulted.
+            self.xfer_faulted.store(true, Ordering::Release);
+            return Err(I3cDrvError::IoError);
+        }
+        self.i3c_enable(config);
+        let events = isr_events(self.bus() as usize);
+        events.target_ibi_done.reset();
+        events.target_data_done.reset();
+        events.target_read_done.store(false, Ordering::Release);
         Ok(())
     }
 }
