@@ -93,7 +93,9 @@ mod tests {
     use zerocopy::IntoBytes;
 
     use super::*;
-    use crate::script::{prot_cap, BusFault, ExpectedRegisterAccess, ScriptedDevice};
+    use crate::script::{
+        prot_cap_with_test_defaults, BusFault, ExpectedRegisterAccess, ScriptedDevice,
+    };
 
     /// Runs `read_fn` against a scripted device that expects 1 read of
     /// `command` and returns `response` for that read. The test fails if
@@ -113,14 +115,14 @@ mod tests {
     #[test]
     fn read_prot_cap_returns_the_capabilities_the_device_advertises() {
         let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE;
-        let cap = prot_cap(capabilities);
+        let cap = prot_cap_with_test_defaults(capabilities);
         let result = read_scripted(RecoveryCommand::ProtCap, cap.as_bytes(), read_prot_cap);
         assert_eq!(result.unwrap().capabilities(), capabilities);
     }
 
     #[test]
     fn read_prot_cap_refuses_another_magic_string() {
-        let cap = prot_cap(Capabilities::PUSH_C_IMAGE);
+        let cap = prot_cap_with_test_defaults(Capabilities::PUSH_C_IMAGE);
         // `PROT_CAP_MAGIC` ("OCP RECV") with byte 0 changed to 'X' (0x58).
         let wrong_magic = *b"XCP RECV";
         let mut response = cap.as_bytes().to_vec();
