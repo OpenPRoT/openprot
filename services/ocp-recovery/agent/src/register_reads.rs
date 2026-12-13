@@ -95,7 +95,7 @@ mod tests {
     use zerocopy::IntoBytes;
 
     use super::*;
-    use crate::script::{BusFault, Expect, ScriptedDevice};
+    use crate::script::{BusFault, ExpectedRegisterAccess, ScriptedDevice};
 
     /// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any
     /// count works.
@@ -125,7 +125,8 @@ mod tests {
         response: &[u8],
         read_fn: impl FnOnce(&mut ScriptedDevice) -> T,
     ) -> T {
-        let mut device = ScriptedDevice::new([Expect::Read(command, response.to_vec())]);
+        let mut device =
+            ScriptedDevice::new([ExpectedRegisterAccess::Read(command, response.to_vec())]);
         let result = read_fn(&mut device);
         device.assert_done();
         result
@@ -248,7 +249,9 @@ mod tests {
 
     #[test]
     fn a_bus_fault_names_the_command_of_the_access() {
-        let mut device = ScriptedDevice::new([Expect::BusFault(RecoveryCommand::DeviceStatus)]);
+        let mut device = ScriptedDevice::new([ExpectedRegisterAccess::BusFault(
+            RecoveryCommand::DeviceStatus,
+        )]);
         assert_eq!(
             read_device_status(&mut device).unwrap_err(),
             AgentError::Access {

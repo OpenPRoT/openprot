@@ -22,7 +22,7 @@ impl core::fmt::Display for BusFault {
 
 /// An access the test expects from the Recovery Agent.
 #[derive(Debug)]
-pub enum Expect {
+pub enum ExpectedRegisterAccess {
     /// A read of the command, and the bytes of the response the device
     /// returns.
     Read(RecoveryCommand, Vec<u8>),
@@ -34,11 +34,11 @@ pub enum Expect {
 ///
 /// An access the test did not list next fails the test.
 pub struct ScriptedDevice {
-    expected: VecDeque<Expect>,
+    expected: VecDeque<ExpectedRegisterAccess>,
 }
 
 impl ScriptedDevice {
-    pub fn new(expected: impl IntoIterator<Item = Expect>) -> Self {
+    pub fn new(expected: impl IntoIterator<Item = ExpectedRegisterAccess>) -> Self {
         Self {
             expected: expected.into_iter().collect(),
         }
@@ -54,13 +54,15 @@ impl ScriptedDevice {
         );
     }
 
-    fn next(&mut self, command: RecoveryCommand) -> Expect {
+    fn next(&mut self, command: RecoveryCommand) -> ExpectedRegisterAccess {
         let expected = self
             .expected
             .pop_front()
             .expect("the test lists no further access");
         let listed = match &expected {
-            Expect::Read(listed, _) | Expect::BusFault(listed) => *listed,
+            ExpectedRegisterAccess::Read(listed, _) | ExpectedRegisterAccess::BusFault(listed) => {
+                *listed
+            }
         };
         assert_eq!(
             command, listed,
@@ -79,8 +81,8 @@ impl RegisterAccess for ScriptedDevice {
         parse: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, BusFault> {
         match self.next(command) {
-            Expect::Read(_, response) => Ok(parse(&response)),
-            Expect::BusFault(_) => Err(BusFault),
+            ExpectedRegisterAccess::Read(_, response) => Ok(parse(&response)),
+            ExpectedRegisterAccess::BusFault(_) => Err(BusFault),
         }
     }
 }
