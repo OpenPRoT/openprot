@@ -73,7 +73,7 @@ device booted:
 | `Successful` in `RECOVERY_STATUS`, or `Healthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
 | `AuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, an image the eRoT does not hold, an image size the eRoT refuses, the image limit | `FailedFatal` |
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
-| a read that the Recovery Agent repeats: a failed read from the image source, a `PROT_CAP` with bit 4 or bit 12 clear, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
+| a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -123,7 +123,8 @@ stateDiagram-v2
         every state returns to Idle
     end note
     note right of Failed
-        A failure state in DEVICE_STATUS, a
+        A PROT_CAP without a required bit, a
+        failure state in DEVICE_STATUS, a
         failure state in RECOVERY_STATUS after
         an activation, a write that the
         downstream device refuses, a failed
@@ -137,12 +138,13 @@ stateDiagram-v2
 
 The Recovery Agent starts every transfer, so the eRoT polls. A state
 repeats its read until the register value matches a transition, or until
-a `Held` post or a `Stop` post ends the recovery. A `PROT_CAP` with bit
-4 or bit 12 clear keeps the eRoT in `ReadProtCap`. The eRoT reports the
-missing capability and repeats the read until a `Held` post or a `Stop`
-post. Before the first activation, a failure state in `RECOVERY_STATUS`
-keeps the eRoT in `WaitForRecoveryStatus`, because the downstream device
-can still hold the failure state of an earlier sequence.
+a `Held` post or a `Stop` post ends the recovery. A `PROT_CAP` without
+bit 4, bit 7 or bit 12 ends the sequence in `Failed`, because a repeat
+of the read, with no reset of the downstream device between, reports the
+same missing bits. Before the first activation, a failure state in
+`RECOVERY_STATUS` keeps the eRoT in `WaitForRecoveryStatus`, because the
+downstream device can still hold the failure state of an earlier
+sequence.
 
 `RECOVERY_CTRL` holds the Component Memory Space (CMS) in byte 0, the
 recovery image selection in byte 1 and the activate value in byte 2. In
@@ -315,6 +317,12 @@ spec:
   `Stop` post of the same boot cycle?
 - What ends the polls of the Recovery Agent after a lost `Stop` post?
   `MaxImages` bounds the pushes, and no limit bounds the polls.
+- Which `BootStatus` does a `PROT_CAP` without bit 4, bit 7 or bit 12
+  report? `RecoverySequence` ends with `MissingCapabilities`, and no
+  code maps that error to a `BootStatus` yet. `FailedRetriable` fits
+  when a reset of the downstream device can change the bits that
+  `PROT_CAP` sets, and `FailedFatal` when `PROT_CAP` sets the same bits
+  after every reset.
 - How does the eRoT tell a refused image from a request for the next
   image? A downstream device can return to `RecoveryMode` after it
   refused an image. The eRoT as Device returns right after the failure
