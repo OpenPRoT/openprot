@@ -17,6 +17,7 @@
 - [ ] Untrusted IPC input is validated in the server, not in the hardware driver. Client-controlled address, size, and length meet the driver's documented preconditions (supported size, alignment, in-bounds range) before the handler calls into the HAL or driver
 - [ ] A new or changed image with a server and clients sets thread `priority` in `system.json5` per `docs/src/design/thread-priorities.md`: servers strictly above their clients, an interrupt-driven server highest, no `Level0`
 - [ ] New or changed public Rust APIs are reviewed by their contract (preconditions, failure and error semantics, concurrency, invariants), not only their implementation, per `docs/src/api-contract-review.md`
+- [ ] Added or changed Rust lines follow the conventions in `docs/src/coding-style.md`
 
 ## Quick Reference: Forbidden Patterns
 

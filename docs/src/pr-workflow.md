@@ -67,6 +67,8 @@ to `upstream` (or `tracking`, its old name), a push of such a branch goes to
 - `./pw ci` runs what the CI `Test` job runs: the host tests and the QEMU and
   Caliptra emulator tests.
 - Add tests for the error paths of the change as well as the success path.
+- A commit that fixes a bug adds a test that fails on the parent commit and
+  passes with the fix. Run the test on the parent commit to see it fail.
 - Firmware code is panic-free; see [Coding Style](coding-style.md). When adding
   a system image, add a `rust_binary_no_panics_test` for it in the same
   `BUILD.bazel`. `product/caliptra_mcu/tests/flash/BUILD.bazel` has an example.
@@ -138,6 +140,9 @@ messages and pull request descriptions.
 - Write short, plain and accurate sentences. Leave out hype, filler and
   sentences written to surprise the reader.
 - State what something is. Avoid "it is X, not Y" framing.
+- A comment states what the code does not show: why the code does what it
+  does, the side effects, and the spec section that a value or a rule comes
+  from. A comment does not restate the code.
 - A comment describes the code as it is. It does not mention earlier versions,
   the current commit or the pull request. The reason for a change goes in the
   commit message.
