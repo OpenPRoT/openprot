@@ -628,3 +628,972 @@ const fn is_failure(state: RecoveryState) -> bool {
         | RecoveryState::Successful => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use openprot_ocp_recovery_api::regs::{
+        FifoRegionType, FifoReset, ProtCap, ReasonCode, RecoveryReason, FIFO_ENTRY_BYTES,
+        PROT_CAP_MAGIC,
+    };
+    use openprot_ocp_recovery_api::ResponseError;
+    use zerocopy::IntoBytes;
+
+    use super::*;
+    use crate::script::{
+        device_status, fifo_ctrl_bytes, fifo_size, fifo_status_with, max_transfer_size,
+        prot_cap_with_response_time, prot_cap_with_test_defaults, BusFault, ExpectedRegisterAccess,
+        FifoFill, ScriptedDevice, VecImage, FIFO_SIZE_ENTRY_COUNT, TEST_MAX_RESPONSE_TIME,
+    };
+
+    /// The component memory space the tests push into.
+    const CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
+
+    /// The max transfer size the scripted device reports, so the push of
+    /// [`IMAGE`] writes 1 chunk.
+    const MAX_TRANSFER_ENTRY_COUNT: u32 = 1;
+
+    /// An image of 1 entry.
+    const IMAGE: [u8; FIFO_ENTRY_BYTES as usize] = [1, 2, 3, 4];
+
+    const IMAGE_ENTRY_COUNT: u32 = (IMAGE.len() as u64 / FIFO_ENTRY_BYTES) as u32;
+
+    /// Room for the whole of [`IMAGE`], so the scratch buffer caps no chunk.
+    const SCRATCH_BYTES: usize = IMAGE.len();
+
+    /// `RECOVERY_CTRL` byte 2 for "do not activate". The tests write the spec
+    /// value as a literal, so a wrong discriminant in
+    /// [`RecoveryImageActivation`] fails a test.
+    const DO_NOT_ACTIVATE_BYTE: u8 = 0x0;
+
+    /// `RECOVERY_CTRL` byte 2 for "activate recovery image", as a literal for
+    /// the reason [`DO_NOT_ACTIVATE_BYTE`] gives.
+    const ACTIVATE_BYTE: u8 = 0xf;
+
+    // The tests build each `PROT_CAP` read from a required set, so a
+    // script follows a change to a set and still passes. The asserts name
+    // each required bit, so a bit added to or removed from a set fails the
+    // test build until the asserts change too.
+    const _: () = assert!(
+        RecoverySequence::CAPABILITIES_FOR_STATUS.bits() == Capabilities::DEVICE_STATUS.bits()
+    );
+    const _: () = assert!(
+        RecoverySequence::CAPABILITIES_FOR_PUSH.bits()
+            == Capabilities::FIFO_CMS
+                .union(Capabilities::PUSH_C_IMAGE)
+                .bits()
+    );
+
+    /// The result of a step that makes the next access.
+    const CONTINUE: Result<SequenceProgress, SequenceError<BusFault>> =
+        Ok(SequenceProgress::Continue);
+
+    // ========================================================================
+    // Step results
+    // ========================================================================
+
+    /// The result of a step that reads a state the sequence waits to
+    /// change.
+    fn waiting(wait: SequenceWait) -> Result<SequenceProgress, SequenceError<BusFault>> {
+        Ok(SequenceProgress::Waiting(wait))
+    }
+
+    /// The result of a step at or after the end of the sequence with
+    /// `outcome`.
+    fn done(outcome: SequenceOutcome) -> Result<SequenceProgress, SequenceError<BusFault>> {
+        Ok(SequenceProgress::Done(outcome))
+    }
+
+    /// The result of a step that reads `state` from a Device that failed.
+    fn device_failed(state: ReportedState) -> Result<SequenceProgress, SequenceError<BusFault>> {
+        done(SequenceOutcome::DeviceFailed { state })
+    }
+
+    /// The result of a step after an error that ended the sequence.
+    fn ended() -> Result<SequenceProgress, SequenceError<BusFault>> {
+        Err(SequenceError::SequenceEnded)
+    }
+
+    /// The error of a step whose access to `command` fails with
+    /// [`BusFault`].
+    fn access_failed(command: RecoveryCommand) -> SequenceError<BusFault> {
+        SequenceError::Register(AgentError::Access {
+            command,
+            error: BusFault,
+        })
+    }
+
+    // ========================================================================
+    // Expected register accesses
+    // ========================================================================
+
+    /// The image index `value`, which the tests keep at or below
+    /// [`ImageIndex::MAX`].
+    fn index(value: u8) -> ImageIndex {
+        ImageIndex::new(value).unwrap()
+    }
+
+    /// A `PROT_CAP` read of `capabilities`.
+    fn prot_cap_read(capabilities: Capabilities) -> ExpectedRegisterAccess {
+        ExpectedRegisterAccess::Read(
+            RecoveryCommand::ProtCap,
+            prot_cap_with_test_defaults(capabilities)
+                .as_bytes()
+                .to_vec(),
+        )
+    }
+
+    /// A `PROT_CAP` read of `capabilities` and `max_response_time`.
+    fn prot_cap_read_with_time(
+        capabilities: Capabilities,
+        max_response_time: MaxResponseTime,
+    ) -> ExpectedRegisterAccess {
+        ExpectedRegisterAccess::Read(
+            RecoveryCommand::ProtCap,
+            prot_cap_with_response_time(capabilities, max_response_time)
+                .as_bytes()
+                .to_vec(),
+        )
+    }
+
+    /// [`device_status`] of `reported` without a protocol error.
+    fn device_status_no_error(reported: ReportedState) -> ExpectedRegisterAccess {
+        device_status(reported, ProtocolError::NoError)
+    }
+
+    /// A `RECOVERY_STATUS` read of `state` for the image at `index`.
+    fn recovery_status(state: RecoveryState, index: u8) -> ExpectedRegisterAccess {
+        ExpectedRegisterAccess::Read(
+            RecoveryCommand::RecoveryStatus,
+            // Byte 0 holds the image index in bits 4 to 7 and the state in
+            // bits 0 to 3. Byte 1 is the vendor status.
+            vec![(index << 4) | state as u8, 0],
+        )
+    }
+
+    /// The `RECOVERY_CTRL` write: the CMS in byte 0, the recovery image
+    /// selection 0x1 (the image in the CMS of byte 0) in byte 1, and
+    /// `activation` in byte 2.
+    fn recovery_ctrl_write(activation: u8) -> ExpectedRegisterAccess {
+        ExpectedRegisterAccess::Write(
+            RecoveryCommand::RecoveryCtrl,
+            vec![CMS.get(), 0x1, activation],
+        )
+    }
+
+    // ========================================================================
+    // Access scripts
+    // ========================================================================
+
+    /// 1 step of a test: the access the step makes, or `None` for a step
+    /// without access, and the result the step returns.
+    type ScriptedStep = (
+        Option<ExpectedRegisterAccess>,
+        Result<SequenceProgress, SequenceError<BusFault>>,
+    );
+
+    /// The steps from the first `PROT_CAP` read to the `DEVICE_STATUS` read
+    /// of `RecoveryModeReady`, before the read in `ReadProtCapForPush`. The
+    /// first read reports only the status bit, so the script fails if the
+    /// first read checks a push bit.
+    fn until_second_prot_cap_read() -> Vec<ScriptedStep> {
+        vec![
+            (
+                Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+        ]
+    }
+
+    /// The steps from the first `PROT_CAP` read to the second `PROT_CAP`
+    /// read, before the first `RECOVERY_CTRL` write. The second read reports
+    /// only the push bits, so the script fails if the second read checks bit
+    /// 4 again.
+    fn until_first_write() -> Vec<ScriptedStep> {
+        let mut steps = until_second_prot_cap_read();
+        steps.push((
+            Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_PUSH)),
+            CONTINUE,
+        ));
+        steps
+    }
+
+    /// The steps from the first `PROT_CAP` read to the `RECOVERY_STATUS` read
+    /// that requests the image at index 0.
+    fn until_request() -> Vec<ScriptedStep> {
+        let mut steps = until_first_write();
+        steps.extend([
+            (Some(recovery_ctrl_write(DO_NOT_ACTIVATE_BYTE)), CONTINUE),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (
+                Some(recovery_status(RecoveryState::AwaitingImage, 0)),
+                CONTINUE,
+            ),
+        ]);
+        steps
+    }
+
+    /// The steps of the push of [`IMAGE`]: the `INDIRECT_FIFO_CTRL` write,
+    /// the `DEVICE_STATUS` read, the readback, an `INDIRECT_FIFO_STATUS`
+    /// read of a FIFO that is not empty and 1 of an empty FIFO, the chunk
+    /// write and the `DEVICE_STATUS` read that confirms the chunk.
+    fn push() -> Vec<ScriptedStep> {
+        vec![
+            (
+                Some(ExpectedRegisterAccess::Write(
+                    RecoveryCommand::IndirectFifoCtrl,
+                    fifo_ctrl_bytes(CMS, FifoReset::Reset, IMAGE_ENTRY_COUNT),
+                )),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (
+                Some(ExpectedRegisterAccess::Read(
+                    RecoveryCommand::IndirectFifoCtrl,
+                    fifo_ctrl_bytes(CMS, FifoReset::Idle, IMAGE_ENTRY_COUNT),
+                )),
+                CONTINUE,
+            ),
+            (
+                Some(fifo_status_with(
+                    FifoFill::NotEmpty,
+                    FifoRegionType::Code,
+                    fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                )),
+                waiting(SequenceWait::PushImage(FifoPushWait::FifoNotEmpty)),
+            ),
+            (
+                Some(fifo_status_with(
+                    FifoFill::Empty,
+                    FifoRegionType::Code,
+                    fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                )),
+                CONTINUE,
+            ),
+            (
+                Some(ExpectedRegisterAccess::Write(
+                    RecoveryCommand::IndirectFifoData,
+                    IMAGE.to_vec(),
+                )),
+                Ok(SequenceProgress::ChunkWritten(FifoEntryCount::new(
+                    IMAGE_ENTRY_COUNT,
+                ))),
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+        ]
+    }
+
+    /// The steps from the `PROT_CAP` read to the `DEVICE_STATUS` read that
+    /// confirms the `RECOVERY_CTRL` write with the activation.
+    fn until_activation() -> Vec<ScriptedStep> {
+        let mut steps = until_activation_write();
+        steps.extend([
+            (Some(recovery_ctrl_write(ACTIVATE_BYTE)), CONTINUE),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryPending(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+        ]);
+        steps
+    }
+
+    /// The steps from the `PROT_CAP` read to the `DEVICE_STATUS` read of
+    /// `RecoveryPending`, before the `RECOVERY_CTRL` write with the
+    /// activation.
+    fn until_activation_write() -> Vec<ScriptedStep> {
+        let mut steps = until_request();
+        steps.extend(push());
+        steps.push((
+            Some(device_status_no_error(ReportedState::RecoveryPending(
+                ReasonCode::NO_FAILURE,
+            ))),
+            CONTINUE,
+        ));
+        steps
+    }
+
+    /// 1 tuple per `RECOVERY_CTRL` write: the `RecoveryImageActivation` that
+    /// the write carries, the steps before the write, and the write.
+    fn before_each_recovery_ctrl_write() -> [(
+        RecoveryImageActivation,
+        Vec<ScriptedStep>,
+        ExpectedRegisterAccess,
+    ); 2] {
+        [
+            (
+                RecoveryImageActivation::DoNotActivate,
+                until_first_write(),
+                recovery_ctrl_write(DO_NOT_ACTIVATE_BYTE),
+            ),
+            (
+                RecoveryImageActivation::Activate,
+                until_activation_write(),
+                recovery_ctrl_write(ACTIVATE_BYTE),
+            ),
+        ]
+    }
+
+    // ========================================================================
+    // Runners
+    // ========================================================================
+
+    /// [`run_with`] with [`FifoChunkCap::UsableCapacity`], the default cap. A
+    /// test calls [`run_with`] directly only to set another cap.
+    fn run(steps: impl IntoIterator<Item = ScriptedStep>) -> RecoverySequence<'static> {
+        run_with(FifoChunkCap::UsableCapacity, steps)
+    }
+
+    /// Runs each step of `steps` on a new sequence for [`IMAGE`] with `cap`,
+    /// checks the result of each step, fails the test on an access `steps`
+    /// does not list, and returns the sequence.
+    fn run_with(
+        cap: FifoChunkCap,
+        steps: impl IntoIterator<Item = ScriptedStep>,
+    ) -> RecoverySequence<'static> {
+        static IMAGE_SOURCE: std::sync::LazyLock<VecImage> =
+            std::sync::LazyLock::new(|| VecImage(IMAGE.to_vec()));
+        let mut sequence =
+            RecoverySequence::new(&*IMAGE_SOURCE, CMS, ImageSizeAlignment::ENTRY, cap).unwrap();
+        let (accesses, results): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+        let mut device = ScriptedDevice::new(accesses.into_iter().flatten());
+        let mut scratch = [0u8; SCRATCH_BYTES];
+        for (step, expected) in results.into_iter().enumerate() {
+            assert_eq!(
+                sequence.step(&mut device, &mut scratch),
+                expected,
+                "step {step}"
+            );
+        }
+        device.assert_done();
+        sequence
+    }
+
+    // ========================================================================
+    // Tests
+    // ========================================================================
+
+    #[test]
+    fn the_sequence_pushes_and_activates_the_image() {
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::StatusPending)),
+                waiting(SequenceWait::Activate(ReportedState::StatusPending)),
+            ),
+            (
+                Some(recovery_status(RecoveryState::Successful, 0)),
+                done(SequenceOutcome::Recovered),
+            ),
+            (None, done(SequenceOutcome::Recovered)),
+        ]);
+        let sequence = run(steps);
+        assert_eq!(sequence.activation_count().get(), 1);
+    }
+
+    #[test]
+    fn a_healthy_device_without_the_push_capabilities_ends_the_sequence_with_device_healthy() {
+        for state in [ReportedState::Healthy, ReportedState::RunningRecoveryImage] {
+            let sequence = run([
+                (
+                    Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
+                    CONTINUE,
+                ),
+                (
+                    Some(device_status_no_error(state)),
+                    done(SequenceOutcome::DeviceHealthy),
+                ),
+                (None, done(SequenceOutcome::DeviceHealthy)),
+            ]);
+            assert_eq!(sequence.activation_count().get(), 0);
+        }
+    }
+
+    #[test]
+    fn a_failed_device_with_only_the_status_capability_ends_the_sequence_with_device_failed() {
+        let boot_failure =
+            ReportedState::BootFailure(ReasonCode::spec(RecoveryReason::GenericHardwareError));
+        for state in [boot_failure, ReportedState::FatalError] {
+            run([
+                (
+                    Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
+                    CONTINUE,
+                ),
+                (Some(device_status_no_error(state)), device_failed(state)),
+                (None, device_failed(state)),
+            ]);
+        }
+    }
+
+    #[test]
+    fn a_first_prot_cap_without_the_status_bit_ends_the_sequence_with_missing_capabilities() {
+        // With or without bits 7 and 12, the first check reports only the
+        // status bit, because the second check covers bits 7 and 12.
+        for reported in [
+            RecoverySequence::CAPABILITIES_FOR_PUSH,
+            Capabilities::FIFO_CMS,
+            Capabilities::PUSH_C_IMAGE,
+            Capabilities::empty(),
+        ] {
+            run([
+                (
+                    Some(prot_cap_read(reported)),
+                    Err(SequenceError::MissingCapabilities(
+                        RecoverySequence::CAPABILITIES_FOR_STATUS,
+                    )),
+                ),
+                (None, ended()),
+            ]);
+        }
+    }
+
+    #[test]
+    fn a_second_prot_cap_without_a_push_bit_ends_the_sequence_with_missing_capabilities() {
+        for missing in [
+            Capabilities::PUSH_C_IMAGE,
+            Capabilities::FIFO_CMS,
+            // Bits 7 and 12: the error reports both missing bits.
+            RecoverySequence::CAPABILITIES_FOR_PUSH,
+        ] {
+            let mut steps = until_second_prot_cap_read();
+            steps.extend([
+                (
+                    Some(prot_cap_read(
+                        RecoverySequence::CAPABILITIES_FOR_PUSH.difference(missing),
+                    )),
+                    Err(SequenceError::MissingCapabilities(missing)),
+                ),
+                (None, ended()),
+            ]);
+            run(steps);
+        }
+    }
+
+    #[test]
+    fn max_response_time_holds_the_time_of_the_last_prot_cap_read() {
+        // The 2 reads report different times, so the test tells the time of
+        // the second read from the time of the first.
+        const FIRST: MaxResponseTime = MaxResponseTime { exponent: 10 };
+        const SECOND: MaxResponseTime = MaxResponseTime { exponent: 12 };
+        let image = VecImage(IMAGE.to_vec());
+        let mut sequence = RecoverySequence::new(
+            &image,
+            CMS,
+            ImageSizeAlignment::ENTRY,
+            FifoChunkCap::UsableCapacity,
+        )
+        .unwrap();
+        assert_eq!(
+            sequence.max_response_time(),
+            None,
+            "before the first PROT_CAP read"
+        );
+        let mut device = ScriptedDevice::new([
+            prot_cap_read_with_time(RecoverySequence::CAPABILITIES_FOR_STATUS, FIRST),
+            device_status_no_error(ReportedState::RecoveryModeReady(ReasonCode::NO_FAILURE)),
+            prot_cap_read_with_time(RecoverySequence::CAPABILITIES_FOR_PUSH, SECOND),
+        ]);
+        let mut scratch = [0u8; SCRATCH_BYTES];
+        // The time after each step: the `DEVICE_STATUS` read keeps the time
+        // of the first `PROT_CAP` read.
+        let expected = [FIRST, FIRST, SECOND];
+        for (step, time) in expected.into_iter().enumerate() {
+            assert_eq!(
+                sequence.step(&mut device, &mut scratch),
+                CONTINUE,
+                "step {step}"
+            );
+            assert_eq!(sequence.max_response_time(), Some(time), "step {step}");
+        }
+        device.assert_done();
+    }
+
+    #[test]
+    fn max_response_time_keeps_the_time_after_a_prot_cap_that_does_not_parse() {
+        let sequence = run([prot_cap_that_does_not_parse()]);
+        assert_eq!(sequence.max_response_time(), None);
+        let mut steps = until_second_prot_cap_read();
+        steps.push(prot_cap_that_does_not_parse());
+        let sequence = run(steps);
+        assert_eq!(sequence.max_response_time(), Some(TEST_MAX_RESPONSE_TIME));
+    }
+
+    #[test]
+    fn max_response_time_holds_the_time_of_a_prot_cap_with_a_missing_bit() {
+        // The sequence stores the time before the capability check, so a
+        // `PROT_CAP` that ends the sequence also sets the time.
+        const TIME: MaxResponseTime = MaxResponseTime { exponent: 10 };
+        let sequence = run([(
+            Some(prot_cap_read_with_time(Capabilities::empty(), TIME)),
+            Err(SequenceError::MissingCapabilities(
+                RecoverySequence::CAPABILITIES_FOR_STATUS,
+            )),
+        )]);
+        assert_eq!(sequence.max_response_time(), Some(TIME));
+    }
+
+    #[test]
+    fn a_prot_cap_with_the_caliptra_bits_in_both_reads_passes_both_checks() {
+        // The bits that Caliptra firmware writes to `PROT_CAP` in
+        // `request_image` in caliptra-sw drivers/src/dma.rs.
+        let caliptra = Capabilities::IDENTIFICATION
+            .union(Capabilities::DEVICE_STATUS)
+            .union(Capabilities::MEMORY_ACCESS)
+            .union(Capabilities::PUSH_C_IMAGE)
+            .union(Capabilities::HARDWARE_STATUS)
+            .union(Capabilities::FLASHLESS_BOOT)
+            .union(Capabilities::FIFO_CMS);
+        run([
+            (Some(prot_cap_read(caliptra)), CONTINUE),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (Some(prot_cap_read(caliptra)), CONTINUE),
+        ]);
+    }
+
+    /// Returns the step for a `PROT_CAP` read of zeros. The zeros do not open
+    /// with `PROT_CAP_MAGIC`, so `read_prot_cap` returns
+    /// `ProtCapMagicMismatch`.
+    fn prot_cap_that_does_not_parse() -> ScriptedStep {
+        let zeros = [0; ProtCap::SIZE];
+        (
+            Some(ExpectedRegisterAccess::Read(
+                RecoveryCommand::ProtCap,
+                zeros.to_vec(),
+            )),
+            Err(SequenceError::Register(AgentError::Response(
+                ResponseError::ProtCapMagicMismatch([0; PROT_CAP_MAGIC.len()]),
+            ))),
+        )
+    }
+
+    #[test]
+    fn first_prot_cap_magic_mismatch_then_the_read_repeats() {
+        run([
+            prot_cap_that_does_not_parse(),
+            (
+                Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
+                CONTINUE,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn second_prot_cap_magic_mismatch_then_the_read_repeats() {
+        let mut steps = until_second_prot_cap_read();
+        steps.extend([
+            prot_cap_that_does_not_parse(),
+            (
+                Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_PUSH)),
+                CONTINUE,
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_failure_state_before_the_first_activation_keeps_the_sequence_waiting() {
+        // `request` is the last step of `until_request`, the `RECOVERY_STATUS`
+        // read that requests the image. The test puts `request` back after
+        // the `Failed` read and a bus fault on the next `RECOVERY_STATUS`
+        // read, so the sequence waits on `Failed` and returns the bus fault
+        // as an error before the image request.
+        let mut steps = until_request();
+        let request = steps.pop().unwrap();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::Failed, 0)),
+                waiting(SequenceWait::WaitForRecoveryStatus {
+                    state: RecoveryState::Failed,
+                    image: index(0),
+                }),
+            ),
+            (
+                Some(ExpectedRegisterAccess::BusFault(
+                    RecoveryCommand::RecoveryStatus,
+                )),
+                Err(access_failed(RecoveryCommand::RecoveryStatus)),
+            ),
+            request,
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_failure_state_after_the_activation_ends_the_sequence_with_failed() {
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::AuthenticationError, 0)),
+                done(SequenceOutcome::Failed {
+                    state: RecoveryState::AuthenticationError,
+                    image: index(0),
+                }),
+            ),
+            (
+                None,
+                done(SequenceOutcome::Failed {
+                    state: RecoveryState::AuthenticationError,
+                    image: index(0),
+                }),
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_failure_state_after_a_return_to_recovery_mode_ends_the_sequence_with_failed() {
+        let failed = SequenceOutcome::Failed {
+            state: RecoveryState::Failed,
+            image: index(0),
+        };
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (
+                Some(recovery_status(RecoveryState::Failed, 0)),
+                done(failed),
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_request_after_the_activation_ends_the_sequence_with_image_not_held() {
+        // Index 0 is the index of the pushed image, index 1 a further image.
+        for requested in [0, 1] {
+            let mut steps = until_activation();
+            steps.extend([
+                (
+                    Some(recovery_status(RecoveryState::BootingImage, 0)),
+                    CONTINUE,
+                ),
+                (
+                    Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                        ReasonCode::NO_FAILURE,
+                    ))),
+                    CONTINUE,
+                ),
+                (
+                    Some(recovery_status(RecoveryState::AwaitingImage, requested)),
+                    Err(SequenceError::ImageNotHeld(index(requested))),
+                ),
+                (None, ended()),
+            ]);
+            let sequence = run(steps);
+            assert_eq!(sequence.activation_count().get(), 1);
+        }
+    }
+
+    #[test]
+    fn successful_after_a_return_to_recovery_mode_keeps_the_sequence_waiting() {
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryModeReady(
+                    ReasonCode::NO_FAILURE,
+                ))),
+                CONTINUE,
+            ),
+            (
+                Some(recovery_status(RecoveryState::Successful, 0)),
+                waiting(SequenceWait::WaitForRecoveryStatus {
+                    state: RecoveryState::Successful,
+                    image: index(0),
+                }),
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn successful_before_the_first_activation_keeps_the_sequence_waiting() {
+        // `request` is the last step of `until_request`, the `RECOVERY_STATUS`
+        // read that requests the image. The test puts `request` back after
+        // the `Successful` read, so the sequence waits on `Successful` before
+        // the image request.
+        let mut steps = until_request();
+        let request = steps.pop().unwrap();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::Successful, 0)),
+                waiting(SequenceWait::WaitForRecoveryStatus {
+                    state: RecoveryState::Successful,
+                    image: index(0),
+                }),
+            ),
+            request,
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_protocol_error_after_each_recovery_ctrl_write_ends_the_sequence_with_protocol() {
+        for (activation, mut steps, write) in before_each_recovery_ctrl_write() {
+            steps.extend([
+                (Some(write), CONTINUE),
+                (
+                    Some(device_status(
+                        ReportedState::RecoveryModeReady(ReasonCode::NO_FAILURE),
+                        ProtocolError::UnsupportedParameter,
+                    )),
+                    Err(SequenceError::Protocol {
+                        activation,
+                        error: ProtocolError::UnsupportedParameter,
+                    }),
+                ),
+                (None, ended()),
+            ]);
+            let sequence = run(steps);
+            assert_eq!(sequence.activation_count().get(), 0, "{activation:?}");
+        }
+    }
+
+    #[test]
+    fn device_status_bus_fault_after_each_recovery_ctrl_write_ends_the_sequence_with_access() {
+        for (activation, mut steps, write) in before_each_recovery_ctrl_write() {
+            steps.extend([
+                (Some(write), CONTINUE),
+                (
+                    Some(ExpectedRegisterAccess::BusFault(
+                        RecoveryCommand::DeviceStatus,
+                    )),
+                    Err(access_failed(RecoveryCommand::DeviceStatus)),
+                ),
+                (None, ended()),
+            ]);
+            let sequence = run(steps);
+            assert_eq!(sequence.activation_count().get(), 0, "{activation:?}");
+        }
+    }
+
+    #[test]
+    fn first_recovery_ctrl_write_bus_fault_then_the_write_repeats() {
+        let mut steps = until_first_write();
+        steps.push((
+            Some(ExpectedRegisterAccess::BusFault(
+                RecoveryCommand::RecoveryCtrl,
+            )),
+            Err(access_failed(RecoveryCommand::RecoveryCtrl)),
+        ));
+        // The repeated write and the steps after the write, as in
+        // `until_request`.
+        steps.extend(until_request().split_off(until_first_write().len()));
+        run(steps);
+    }
+
+    #[test]
+    fn activation_write_bus_fault_ends_the_sequence_with_access() {
+        let mut steps = until_activation_write();
+        steps.extend([
+            (
+                Some(ExpectedRegisterAccess::BusFault(
+                    RecoveryCommand::RecoveryCtrl,
+                )),
+                Err(access_failed(RecoveryCommand::RecoveryCtrl)),
+            ),
+            (None, ended()),
+        ]);
+        let sequence = run(steps);
+        assert_eq!(sequence.activation_count().get(), 0);
+    }
+
+    #[test]
+    fn new_refuses_an_image_size_that_is_not_a_multiple_of_the_alignment() {
+        // 1 entry more than `IMAGE` holds, so the alignment does not divide
+        // the image size.
+        const ALIGNMENT_ENTRY_COUNT: u32 = IMAGE_ENTRY_COUNT + 1;
+        let alignment =
+            ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT)).unwrap();
+        let image = VecImage(IMAGE.to_vec());
+        let refused =
+            RecoverySequence::new(&image, CMS, alignment, FifoChunkCap::UsableCapacity).err();
+        assert_eq!(
+            refused.map(ImageSizeError::bytes),
+            Some(u64::try_from(IMAGE.len()).unwrap())
+        );
+    }
+
+    #[test]
+    fn max_transfer_below_fifo_size_then_the_status_read_repeats() {
+        // The test needs a max transfer size below the FIFO size, so the push
+        // returns `MaxTransferSizeBelowFifoSize`.
+        const _: () = assert!(MAX_TRANSFER_ENTRY_COUNT < FIFO_SIZE_ENTRY_COUNT);
+        // With `FifoChunkCap::UsableCapacity`, the step that reads this empty
+        // FIFO returns `SequenceProgress::Continue`, as in `push`. The error
+        // below comes only from `FifoChunkCap::FifoSize`.
+        let fifo_status_step = || {
+            (
+                Some(fifo_status_with(
+                    FifoFill::Empty,
+                    FifoRegionType::Code,
+                    fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                )),
+                Err(SequenceError::Push(
+                    FifoPushError::MaxTransferSizeBelowFifoSize {
+                        max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                        fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    },
+                )),
+            )
+        };
+        let mut steps = until_request();
+        steps.extend(push().into_iter().take_while(|(access, _)| {
+            !matches!(
+                access,
+                Some(ExpectedRegisterAccess::Read(
+                    RecoveryCommand::IndirectFifoStatus,
+                    _
+                ))
+            )
+        }));
+        // The second read shows that the error does not end the sequence:
+        // the push stays in the phase that reads `INDIRECT_FIFO_STATUS`.
+        steps.extend([fifo_status_step(), fifo_status_step()]);
+        run_with(FifoChunkCap::FifoSize, steps);
+    }
+
+    #[test]
+    fn chunk_write_bus_fault_ends_the_sequence_with_push_access() {
+        let mut steps = until_request();
+        // The push up to the chunk write, which fails.
+        steps.extend(push().into_iter().take_while(|(access, _)| {
+            !matches!(
+                access,
+                Some(ExpectedRegisterAccess::Write(
+                    RecoveryCommand::IndirectFifoData,
+                    _
+                ))
+            )
+        }));
+        steps.extend([
+            (
+                Some(ExpectedRegisterAccess::BusFault(
+                    RecoveryCommand::IndirectFifoData,
+                )),
+                Err(SequenceError::Push(FifoPushError::Register(
+                    AgentError::Access {
+                        command: RecoveryCommand::IndirectFifoData,
+                        error: BusFault,
+                    },
+                ))),
+            ),
+            (None, ended()),
+            (None, ended()),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_device_failure_in_device_status_after_the_push_ends_the_sequence_with_device_failed() {
+        // A reason code other than `ReasonCode::NO_FAILURE`, so the outcome
+        // shows that the sequence keeps the code from the response.
+        let boot_failure =
+            ReportedState::BootFailure(ReasonCode::spec(RecoveryReason::GenericHardwareError));
+        let mut steps = until_request();
+        steps.extend(push());
+        steps.push((
+            Some(device_status_no_error(ReportedState::FatalError)),
+            device_failed(ReportedState::FatalError),
+        ));
+        run(steps);
+
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(boot_failure)),
+                device_failed(boot_failure),
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn a_healthy_device_after_the_activation_ends_the_sequence_with_recovered() {
+        let mut steps = until_activation();
+        steps.extend([
+            (
+                Some(recovery_status(RecoveryState::BootingImage, 0)),
+                CONTINUE,
+            ),
+            (
+                Some(device_status_no_error(ReportedState::Healthy)),
+                done(SequenceOutcome::Recovered),
+            ),
+        ]);
+        run(steps);
+    }
+
+    #[test]
+    fn display_names_the_cause() {
+        let protocol: SequenceError<BusFault> = SequenceError::Protocol {
+            activation: RecoveryImageActivation::Activate,
+            error: ProtocolError::General,
+        };
+        assert_eq!(
+            protocol.to_string(),
+            "RecoveryCtrl write with activation Activate reported protocol error General"
+        );
+        let missing: SequenceError<BusFault> =
+            SequenceError::MissingCapabilities(Capabilities::FIFO_CMS);
+        assert_eq!(
+            missing.to_string(),
+            "ProtCap lacks capabilities Capabilities(FIFO_CMS)"
+        );
+        let not_held: SequenceError<BusFault> = SequenceError::ImageNotHeld(index(1));
+        assert_eq!(not_held.to_string(), "no image held for index 1");
+        assert_eq!(
+            SequenceError::<BusFault>::SequenceEnded.to_string(),
+            "the sequence has ended"
+        );
+    }
+}
