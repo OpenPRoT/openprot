@@ -1,0 +1,40 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+
+# The Device of the OCP recovery tests: dispatch_read and dispatch_write
+# behind RegisterAccess, with no transport. The crate is no_std, so a test on
+# the target can link the crate.
+rust_library(
+    name = "ocp_recovery_loopback",
+    srcs = [
+        "src/error.rs",
+        "src/lib.rs",
+        "src/loopback_device.rs",
+        "src/tests.rs",
+    ],
+    crate_name = "openprot_ocp_recovery_loopback",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//services/ocp-recovery/agent:ocp_recovery_agent",
+        "//services/ocp-recovery/api:ocp_recovery_api",
+        "//services/ocp-recovery/server:ocp_recovery_server",
+    ],
+)
+
+rust_test(
+    name = "ocp_recovery_loopback_test",
+    crate = ":ocp_recovery_loopback",
+)
+
+rust_doc_test(
+    name = "ocp_recovery_loopback_doc_test",
+    crate = ":ocp_recovery_loopback",
+    deps = [
+        "//services/ocp-recovery/agent:ocp_recovery_agent",
+        "//services/ocp-recovery/api:ocp_recovery_api",
+        "//util/io",
+    ],
+)
