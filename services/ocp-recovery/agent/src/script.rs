@@ -6,7 +6,8 @@
 
 use std::collections::VecDeque;
 
-use openprot_ocp_recovery_api::RecoveryCommand;
+use openprot_ocp_recovery_api::regs::{HeartbeatPeriod, MaxResponseTime, ProtCap};
+use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
 
 use crate::RegisterAccess;
 
@@ -85,4 +86,24 @@ impl RegisterAccess for ScriptedDevice {
             ExpectedRegisterAccess::BusFault(_) => Err(BusFault),
         }
     }
+}
+
+/// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any
+/// count works.
+const TEST_CMS_COUNT: u8 = 1;
+
+/// The exponent of the maximum response time in the test `PROT_CAP`.
+/// No test reads the response time, so any exponent works.
+const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
+
+/// A `PROT_CAP` that advertises `capabilities`.
+pub fn prot_cap(capabilities: Capabilities) -> ProtCap {
+    ProtCap::new(
+        capabilities,
+        TEST_CMS_COUNT,
+        MaxResponseTime {
+            exponent: TEST_MAX_RESPONSE_TIME_EXPONENT,
+        },
+        HeartbeatPeriod::NOT_SUPPORTED,
+    )
 }
