@@ -5,7 +5,7 @@
 
 use ast1060_pac as device;
 
-use super::registers::ScuRegisters;
+use super::device::Scu;
 use super::types::{
     Result, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
 };
@@ -158,7 +158,7 @@ fn ast1060_spim_op_idx(scu0f0: u32) -> Option<usize> {
     }
 }
 
-impl ScuRegisters {
+impl Scu {
     fn set_spim_pin_function(&self, pin: SpimGpioInfo, enabled: bool) {
         let update = |bits: u32| {
             if enabled {

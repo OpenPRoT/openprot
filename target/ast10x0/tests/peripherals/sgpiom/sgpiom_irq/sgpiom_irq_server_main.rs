@@ -15,7 +15,10 @@
 #![no_std]
 
 use app_sgpiom_irq_server::{handle, signals};
-use ast10x0_peripherals::sgpiom::{Bank, BankDevice, Sgpiom, SgpiomBankPort, SgpiomMask};
+use ast10x0_peripherals::mmio::Mmio;
+use ast10x0_peripherals::sgpiom::{
+    Bank, BankDevice, Sgpiom, SgpiomBankPort, SgpiomMask, SgpiomRegisterBlock, SGPIOM_BASE,
+};
 use openprot_hal_blocking::gpio_port::{
     ActivePolarity, EdgeSensitivity, GpioInterrupt, GpioPort, InterruptOperation, PinConfig,
     PinDirection,
@@ -49,21 +52,22 @@ macro_rules! fail {
 #[entry]
 fn entry() {
     // SAFETY: this process exclusively owns the SGPIOM device region mapped in
-    // system.json5 (`sgpiom_regs`); `new_global` points at 0x7e780500.
-    let sgpiom = unsafe { Sgpiom::new_global() };
+    // system.json5 (`sgpiom_regs`), at `SGPIOM_BASE`. A userspace process cannot receive the
+    // kernel's SGPIOM token, so it wraps the block it was granted.
+    let block = unsafe {
+        Mmio::from_ptr(core::ptr::with_exposed_provenance::<SgpiomRegisterBlock>(
+            SGPIOM_BASE,
+        ))
+    };
+    let sgpiom = Sgpiom::from_block(block);
     if sgpiom.configure_global(NGPIOS, CLOCK_DIV).is_err() {
         fail!("configure_global failed");
     }
 
-    // Second handle (read-only register dumps / status reads).
-    // SAFETY: same device region; reads are side-effect free.
-    let monitor = unsafe { Sgpiom::new_global() };
-
     let Some(dev) = BankDevice::from_pin_offset(0, BANK_NGPIOS) else {
         fail!("invalid BankDevice descriptor");
     };
-    // SAFETY: same ownership contract as `Sgpiom::new`.
-    let mut port = unsafe { SgpiomBankPort::new(sgpiom, dev) };
+    let mut port = SgpiomBankPort::new(sgpiom, dev);
 
     // OUTPUT: mark the blink pins as outputs (direction is HW-managed; validates mask).
     if port
@@ -98,7 +102,7 @@ fn entry() {
     // early here, so it does not actually delay.)
     busy_wait_ms(50);
     // Decode each watched pin so it's human-readable, not just a hex word.
-    let data = monitor.port_get_raw(Bank::Ad);
+    let data = port.sgpiom().port_get_raw(Bank::Ad);
     pw_log::info!("SGPIO input: data=0x{:08x}", data as u32);
     let mut watch = WATCH_MASK;
     while watch != 0 {
@@ -112,7 +116,7 @@ fn entry() {
             ((data >> pin) & 1) as u32
         );
     }
-    let state = monitor.dump_state(Bank::Ad);
+    let state = port.sgpiom().dump_state(Bank::Ad);
     pw_log::info!(
         "SGPIO state: config=0x{:08x} data=0x{:08x} latch=0x{:08x} int_en=0x{:08x} int_status=0x{:08x}",
         state.config as u32,
@@ -159,7 +163,7 @@ fn entry() {
     // int_en must have every watched pin enabled; int_status should be clear
     // (no spurious edge before we've driven anything). This validates the full
     // IRQ configuration path without requiring an external signal source.
-    let armed = monitor.dump_state(Bank::Ad);
+    let armed = port.sgpiom().dump_state(Bank::Ad);
     pw_log::info!(
         "Armed state: int_en=0x{:08x} int_status=0x{:08x}",
         armed.int_en as u32,

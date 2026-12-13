@@ -19,13 +19,14 @@
 
 #![no_std]
 #![no_main]
-#[allow(unused_imports)]
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
 use ast10x0_peripherals::smc::{
-    FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
+    FlashConfig, FmcBlock, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
     TransferMode,
 };
+#[allow(unused_imports)]
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};
@@ -40,6 +41,7 @@ struct FmcInstance;
 
 impl SmcInstance for FmcInstance {
     const CONTROLLER: SmcController = SmcController::Fmc;
+    type Block = FmcBlock;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(FlashConfig { spi_clock_mhz: 50 }),
         cs1: Some(FlashConfig { spi_clock_mhz: 50 }),
@@ -61,13 +63,14 @@ static mut SMC_DMA_BUF: [u8; 256] = [0u8; 256];
 fn run_smc_read_test() -> Result<(), SmcError> {
     // --- 1. Init ---
     // TODO:: set pinctrl in board/src/lib.rs
-    let scu = unsafe { ScuRegisters::new_global() };
+    let p = Peripherals::take().ok_or(SmcError::HardwareError)?;
+    let scu = Scu::new(p.scu);
     scu.unlock_and_lock_after(|scu| {
         scu.apply_pinctrl_group(PINCTRL_FMC_QUAD);
     });
 
     pw_log::info!("=== AST10x0 smc  read test  ===");
-    let mut controller = unsafe { FmcUninit::<FmcInstance>::new()? }.init()?;
+    let mut controller = FmcUninit::<FmcInstance>::new(p.fmc).init()?;
 
     let mut id = [0u8; 3];
     controller

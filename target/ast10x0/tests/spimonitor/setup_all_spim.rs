@@ -16,17 +16,17 @@ use ast10x0_board::{
     enable_flash_power, release_spi_flash_resets, set_bmc_resets, spim_external_mux_state,
 };
 use ast10x0_peripherals::scu::{
-    pinctrl::PINCTRL_SPI1_QUAD, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorSource,
+    pinctrl::PINCTRL_SPI1_QUAD, Scu, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorSource,
 };
 use ast10x0_peripherals::smc::{
     ChipSelect, FlashConfig, FlashGeometry, Pinned, SmcConfig, SmcController, SmcError,
-    SmcInstance, SmcTopology, SpiReady, SpiUninit, TransferMode,
+    SmcInstance, SmcTopology, Spi1Block, SpiReady, SpiUninit, TransferMode,
 };
-use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
 use ast10x0_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockedSpiMonitor, PrivilegeDirection, PrivilegeOp, SpiMonitorController,
-    SpiMonitorPolicy, ViolationLogEntry,
+    SpiMonitorPolicy, SpiMonitorRegs, SpimRegisterBlock, ViolationLogEntry,
 };
+use ast10x0_peripherals::{tokens, Block, Peripherals};
 use target_common::{declare_target, TargetInterface};
 use test_common::TestConfig;
 use {console_backend as _, entry as _};
@@ -39,21 +39,25 @@ struct Spim4Config;
 impl test_common::TestConfig for Spim1Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim0;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim0;
+    type Token = tokens::SpipfToken;
 }
 
 impl test_common::TestConfig for Spim2Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim1;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim1;
+    type Token = tokens::Spipf1Token;
 }
 
 impl test_common::TestConfig for Spim3Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim2;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
+    type Token = tokens::Spipf2Token;
 }
 
 impl test_common::TestConfig for Spim4Config {
     const INSTANCE: SpiMonitorInstance = SpiMonitorInstance::Spim3;
     const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim3;
+    type Token = tokens::Spipf3Token;
 }
 
 #[repr(align(16))]
@@ -87,6 +91,7 @@ struct Spi1Instance;
 
 impl SmcInstance for Spi1Instance {
     const CONTROLLER: SmcController = SmcController::Spi1;
+    type Block = Spi1Block;
     const CONFIG: SmcConfig = SmcConfig {
         cs0: Some(BMC_FLASH_CONFIG),
         cs1: Some(BMC_FLASH_CONFIG),
@@ -155,7 +160,7 @@ fn log_violation_status(id: u32, status: u32) {
     );
 }
 
-fn acknowledge_violations(regs: &SpiMonitorRegisters) -> u32 {
+fn acknowledge_violations(regs: &impl SpiMonitorRegs) -> u32 {
     let pending = regs.read_ctrl2() & 0x7;
     if pending != 0 {
         regs.modify_ctrl2(|bits| *bits |= pending);
@@ -171,22 +176,23 @@ macro_rules! runtime_debug {
     };
 }
 
-fn recover_bmc_path(
-    scu: &ScuRegisters,
-    spim1: &ConfiguredSpiMonitor,
-    spim2: &ConfiguredSpiMonitor,
+fn recover_bmc_path<B1: Block<SpimRegisterBlock>, B2: Block<SpimRegisterBlock>>(
+    scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
+    spim1: &ConfiguredSpiMonitor<B1>,
+    spim2: &ConfiguredSpiMonitor<B2>,
 ) {
     runtime_debug!("BMC recovery: asserting BMC reset");
-    if !set_bmc_resets(true) {
+    if !set_bmc_resets(scu, true) {
         runtime_debug!("BMC recovery: reset assertion readback failed");
     }
 
     runtime_debug!("BMC recovery: routing SPIM1/2 flashes to RoT");
-    apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
+    apply_spim_external_mux(scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
     delay_us(1_000);
 
     loop {
-        if !set_bmc_resets(true) {
+        if !set_bmc_resets(scu, true) {
             runtime_debug!("BMC recovery: reset assertion readback failed");
         }
         if spim_external_mux_state(Spim1Config::INSTANCE) != Some(ScuExtMuxSelect::Mux1) {
@@ -194,7 +200,7 @@ fn recover_bmc_path(
                 "BMC recovery: RoT mux readback failed; retrying in {} us",
                 BMC_RECOVERY_RETRY_DELAY_US as u32
             );
-            apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
+            apply_spim_external_mux(scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
             delay_us(BMC_RECOVERY_RETRY_DELAY_US);
             continue;
         }
@@ -202,7 +208,7 @@ fn recover_bmc_path(
         spim2.reset_filter_state();
 
         runtime_debug!("BMC recovery: resetting and probing spi1@0 and spi1@1");
-        if reset_bmc_flashes(scu, false).is_err() {
+        if reset_bmc_flashes(scu, spi, false).is_err() {
             runtime_debug!(
                 "BMC recovery: flash reset/probe failed; retrying in {} us",
                 BMC_RECOVERY_RETRY_DELAY_US as u32
@@ -217,24 +223,24 @@ fn recover_bmc_path(
         acknowledge_violations(spim2.regs());
 
         runtime_debug!("BMC recovery: handing SPIM1/2 flashes back to BMC");
-        apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux0);
+        apply_spim_external_mux(scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux0);
         delay_us(60_000);
         if spim_external_mux_state(Spim1Config::INSTANCE) != Some(ScuExtMuxSelect::Mux0) {
             runtime_debug!(
                 "BMC recovery: BMC mux readback failed; retrying in {} us",
                 BMC_RECOVERY_RETRY_DELAY_US as u32
             );
-            apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
+            apply_spim_external_mux(scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
             delay_us(BMC_RECOVERY_RETRY_DELAY_US);
             continue;
         }
 
-        if !set_bmc_resets(false) {
+        if !set_bmc_resets(scu, false) {
             runtime_debug!(
                 "BMC recovery: reset release readback failed; retrying in {} us",
                 BMC_RECOVERY_RETRY_DELAY_US as u32
             );
-            apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
+            apply_spim_external_mux(scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux1);
             delay_us(BMC_RECOVERY_RETRY_DELAY_US);
             continue;
         }
@@ -244,11 +250,18 @@ fn recover_bmc_path(
     }
 }
 
-fn monitor_spim_violations(
-    spim1: &ConfiguredSpiMonitor,
-    spim2: &ConfiguredSpiMonitor,
-    spim3: &LockedSpiMonitor,
-    spim4: &LockedSpiMonitor,
+fn monitor_spim_violations<
+    B1: Block<SpimRegisterBlock>,
+    B2: Block<SpimRegisterBlock>,
+    B3: Block<SpimRegisterBlock>,
+    B4: Block<SpimRegisterBlock>,
+>(
+    scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
+    spim1: &ConfiguredSpiMonitor<B1>,
+    spim2: &ConfiguredSpiMonitor<B2>,
+    spim3: &LockedSpiMonitor<B3>,
+    spim4: &LockedSpiMonitor<B4>,
 ) -> ! {
     let monitors = [
         (1u32, spim1.regs(), &SPIM1_LOG),
@@ -296,7 +309,7 @@ fn monitor_spim_violations(
                     log_violation(*id, index, raw_log_word(log, index as usize));
                 }
 
-                let acknowledged = acknowledge_violations(regs);
+                let acknowledged = acknowledge_violations(*regs);
                 pw_log::info!(
                     "SPIM{} acknowledged status 0x{:08x}",
                     *id as u32,
@@ -315,9 +328,8 @@ fn monitor_spim_violations(
                     csin_levels as u32,
                     bmc_csin_low_us as u32
                 );
-                let scu = unsafe { ScuRegisters::new_global() };
                 scu.unlock_and_lock_after(|scu| {
-                    recover_bmc_path(scu, spim1, spim2);
+                    recover_bmc_path(scu, spi, spim1, spim2);
                 });
                 log_indices[0] = spim1.regs().read_log_idx_reg();
                 log_indices[1] = spim2.regs().read_log_idx_reg();
@@ -329,7 +341,6 @@ fn monitor_spim_violations(
 
         poll_count = poll_count.wrapping_add(1);
         if ENABLE_RUNTIME_DEBUG_LOGS && poll_count % 100 == 0 {
-            let scu = unsafe { ScuRegisters::new_global() };
             let mux = match spim_external_mux_state(Spim1Config::INSTANCE) {
                 Some(ScuExtMuxSelect::Mux0) => 0u32,
                 Some(ScuExtMuxSelect::Mux1) => 1u32,
@@ -382,7 +393,7 @@ fn monitor_spim_violations(
 }
 
 fn reset_one_bmc_flash(
-    scu: &ScuRegisters,
+    scu: &Scu,
     spi: &mut SpiReady<Spi1Instance>,
     monitor: SpiMonitorInstance,
     chip_select: ChipSelect,
@@ -414,15 +425,18 @@ fn reset_one_bmc_flash(
     result
 }
 
-fn reset_bmc_flashes(scu: &ScuRegisters, log_jedec: bool) -> Result<(), SmcError> {
+fn reset_bmc_flashes(
+    scu: &Scu,
+    spi: &mut SpiReady<Spi1Instance>,
+    log_jedec: bool,
+) -> Result<(), SmcError> {
     scu.apply_pinctrl_group(PINCTRL_SPI1_QUAD);
-    let mut spi = unsafe { SpiUninit::<Spi1Instance>::new()? }.init()?;
 
     for (index, monitor, chip_select) in [
         (0u32, SpiMonitorInstance::Spim0, ChipSelect::Cs0),
         (1u32, SpiMonitorInstance::Spim1, ChipSelect::Cs1),
     ] {
-        let jedec = reset_one_bmc_flash(scu, &mut spi, monitor, chip_select)?;
+        let jedec = reset_one_bmc_flash(scu, spi, monitor, chip_select)?;
         if log_jedec {
             pw_log::info!(
                 "spi1@{} reset complete, JEDEC ID: {:02x} {:02x} {:02x}",
@@ -453,7 +467,8 @@ fn production_policy() -> SpiMonitorPolicy {
 }
 
 fn setup_all_spim() -> Result<(), test_common::TestError> {
-    let scu = unsafe { ScuRegisters::new_global() };
+    let p = Peripherals::take().ok_or(test_common::TestError::Scu)?;
+    let scu = Scu::new(p.scu);
     let policy = production_policy();
     //let spim4_policy = spim4_test_policy();
 
@@ -472,7 +487,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("PASS: SGPIOM outputs 6 and 7 released high");
 
     pw_log::info!("=== Hold BMC in reset ===");
-    if !set_bmc_resets(true) {
+    if !set_bmc_resets(&scu, true) {
         pw_log::info!("FAIL: SGPIOM BMC reset outputs did not assert");
         return Err(test_common::TestError::Check);
     }
@@ -481,6 +496,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM1 ===");
     test_common::configure_wiring::<Spim1Config>(&scu)?;
     let spim1 = test_common::initialize_monitor_with_policy::<Spim1Config>(
+        p.spipf,
         log_buffer(&SPIM1_LOG),
         &policy,
     )?;
@@ -491,6 +507,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM2 ===");
     test_common::configure_wiring::<Spim2Config>(&scu)?;
     let spim2 = test_common::initialize_monitor_with_policy::<Spim2Config>(
+        p.spipf1,
         log_buffer(&SPIM2_LOG),
         &policy,
     )?;
@@ -501,6 +518,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM3 ===");
     test_common::configure_wiring::<Spim3Config>(&scu)?;
     let spim3 = test_common::initialize_monitor_with_policy::<Spim3Config>(
+        p.spipf2,
         log_buffer(&SPIM3_LOG),
         &policy,
     )?;
@@ -512,6 +530,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     pw_log::info!("=== SPIM4 ===");
     test_common::configure_wiring::<Spim4Config>(&scu)?;
     let spim4 = test_common::initialize_monitor_with_policy::<Spim4Config>(
+        p.spipf3,
         log_buffer(&SPIM4_LOG),
         &policy,
     )?;
@@ -535,7 +554,11 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     );
 
     pw_log::info!("=== Reset BMC flashes through internal SPI1 ===");
-    if reset_bmc_flashes(&scu, true).is_err() {
+    scu.apply_pinctrl_group(PINCTRL_SPI1_QUAD);
+    let mut spi = SpiUninit::<Spi1Instance>::new(p.spi)
+        .init()
+        .map_err(|_| test_common::TestError::Check)?;
+    if reset_bmc_flashes(&scu, &mut spi, true).is_err() {
         pw_log::info!("FAIL: BMC flash reset/readback through SPI1");
         return Err(test_common::TestError::Check);
     }
@@ -552,7 +575,7 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
         spim2.regs().read_ctrl() as u32
     );
 
-    apply_spim_external_mux(Spim1Config::INSTANCE, ScuExtMuxSelect::Mux0);
+    apply_spim_external_mux(&scu, Spim1Config::INSTANCE, ScuExtMuxSelect::Mux0);
     if spim_external_mux_state(Spim1Config::INSTANCE) != Some(ScuExtMuxSelect::Mux0) {
         pw_log::info!("FAIL: SPIM1/2 external BMC mux handoff");
         return Err(test_common::TestError::Check);
@@ -563,14 +586,14 @@ fn setup_all_spim() -> Result<(), test_common::TestError> {
     delay_us(60_000);
 
     pw_log::info!("=== Release BMC reset ===");
-    if !set_bmc_resets(false) {
+    if !set_bmc_resets(&scu, false) {
         pw_log::info!("FAIL: SGPIOM BMC reset outputs did not release");
         return Err(test_common::TestError::Check);
     }
     pw_log::info!("PASS: SGPIOM outputs 8 and 9 released high");
 
     pw_log::info!("Firmware will remain active until the user stops or resets it");
-    monitor_spim_violations(&spim1, &spim2, &spim3, &spim4)
+    monitor_spim_violations(&scu, &mut spi, &spim1, &spim2, &spim3, &spim4)
 }
 
 struct Target;

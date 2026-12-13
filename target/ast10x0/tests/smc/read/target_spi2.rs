@@ -6,15 +6,16 @@
 #![no_std]
 #![no_main]
 use ast10x0_board::{apply_spim_external_mux, enable_flash_power};
-#[allow(unused_imports)]
 use ast10x0_peripherals::scu::{
     pinctrl::{PINCTRL_SPI2_QUAD, PINCTRL_SPIM3_DEFAULT, PINCTRL_SPIM4_DEFAULT},
-    ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
+    Scu, ScuExtMuxSelect, SpiMonitorInstance, SpiMonitorPassthrough, SpiMonitorSource,
 };
 use ast10x0_peripherals::smc::{
     ChipSelect, FlashConfig, SmcConfig, SmcController, SmcError, SmcTopology, SpiTransaction,
     SpiUninit, TransferMode,
 };
+#[allow(unused_imports)]
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};
@@ -34,7 +35,7 @@ const SPI_FLASH_CONFIG: FlashConfig = FlashConfig {
 pub struct Target {}
 
 fn config_spi2_master_controller() -> Result<(), SmcError> {
-    let scu = unsafe { ScuRegisters::new_global() };
+    let scu = Scu::new(Peripherals::take().ok_or(SmcError::HardwareError)?.scu);
     scu.unlock_and_lock_after(|scu| {
         scu.apply_pinctrl_group(PINCTRL_SPIM3_DEFAULT);
         scu.apply_pinctrl_group(PINCTRL_SPIM4_DEFAULT);

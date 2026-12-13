@@ -16,5 +16,6 @@ rust_library(
         "//target/ast10x0/peripherals",
         "//util/error",
         "//util/types",
+        "@ast1060_pac",
     ],
 )

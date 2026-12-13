@@ -16,7 +16,8 @@
 #![no_main]
 
 use arch_arm_cortex_m::Arch;
-use ast10x0_peripherals::scu::{pinctrl, ScuRegisters};
+use ast10x0_peripherals::scu::{pinctrl, Scu};
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -27,8 +28,7 @@ impl TargetInterface for Target {
     const NAME: &'static str = "AST10x0 SGPIOM IRQ Bringup";
 
     fn main() -> ! {
-        // SAFETY: single call at boot with exclusive access to SCU global regs.
-        let scu = unsafe { ScuRegisters::new_global() };
+        let scu = Scu::new(Peripherals::take().unwrap_or_else(|| Self::shutdown(1)).scu);
         scu.unlock_and_lock_after(|scu| {
             scu.apply_pinctrl_group(pinctrl::PINCTRL_SGPIOM);
         });

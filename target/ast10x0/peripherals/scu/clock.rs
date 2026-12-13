@@ -3,14 +3,14 @@
 
 //! SCU clock gate helpers.
 
-use super::registers::ScuRegisters;
+use super::device::Scu;
 use super::types::ClockRegisterHalf;
 
-impl ScuRegisters {
+impl Scu {
     /// Gate clocks by setting bits in the selected clock-stop register half.
     ///
     /// Unlocks the SCU for the duration of the write; see
-    /// [`ScuRegisters::unlock_and_lock_after`].
+    /// [`Scu::unlock_and_lock_after`].
     pub fn gate_clock_mask(&self, half: ClockRegisterHalf, mask: u32) {
         self.unlock_and_lock_after(|scu| match half {
             ClockRegisterHalf::Lower => {
@@ -25,7 +25,7 @@ impl ScuRegisters {
     /// Ungate clocks by clearing bits in the selected clock-stop register half.
     ///
     /// Unlocks the SCU for the duration of the write; see
-    /// [`ScuRegisters::unlock_and_lock_after`].
+    /// [`Scu::unlock_and_lock_after`].
     pub fn ungate_clock_mask(&self, half: ClockRegisterHalf, mask: u32) {
         self.unlock_and_lock_after(|scu| match half {
             ClockRegisterHalf::Lower => {

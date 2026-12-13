@@ -10,7 +10,8 @@
 #![no_main]
 
 use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -24,9 +25,7 @@ impl TargetInterface for Target {
         // Static pinmux configuration, applied before any process starts so
         // no task ever needs SCU access (avoids cross-task RMW races on the
         // shared pinctrl registers).
-        // SAFETY: kernel main() runs once, single-threaded, with exclusive
-        // hardware ownership.
-        let scu = unsafe { ScuRegisters::new_global() };
+        let scu = Scu::new(Peripherals::take().unwrap_or_else(|| Self::shutdown(1)).scu);
         scu.apply_pinctrl_group(PINCTRL_FMC_QUAD);
 
         codegen::start();

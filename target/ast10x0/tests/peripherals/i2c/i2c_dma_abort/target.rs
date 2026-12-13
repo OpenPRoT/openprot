@@ -25,6 +25,9 @@
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
 use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode};
 use ast10x0_peripherals::scu::pinctrl;
+use ast10x0_peripherals::scu::Scu;
+use ast10x0_peripherals::take_i2c_buses;
+use ast10x0_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -67,6 +70,9 @@ fn i2c_error_str(error: I2cError) -> &'static str {
 fn setup_and_serve_one() -> Result<i2c_backend::BusDriver, &'static str> {
     pw_log::info!("=== AST10x0 I2C DMA-guard abort stretcher (Bus 2, addr 0x42) ===");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let mut i2c = take_i2c_buses!(p);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_I2C2],
         i2c_buses: &[I2cBusCfg {
@@ -74,8 +80,10 @@ fn setup_and_serve_one() -> Result<i2c_backend::BusDriver, &'static str> {
             config: SLAVE_CFG,
         }],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
+    board
+        .init_i2c(p.i2cglobal, &mut i2c)
+        .map_err(|_| "i2c init failed")?;
 
     // SAFETY: board.init() ran init_bus(2); we are the sole owner of Bus 2.
     let mut driver = unsafe { i2c_backend::open_bus(2, &SLAVE_CFG) }.map_err(|e| {

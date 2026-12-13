@@ -87,7 +87,7 @@ unsafe fn pre_init() {
     unsafe { init_cache() };
 
     // Re-lock the SCU. Later users unlock it only for the duration of their
-    // writes, via `ScuRegisters::unlock_and_lock_after`.
+    // writes, via `Scu::unlock_and_lock_after`.
     scu.scu000().write(|w| unsafe { w.bits(0) });
 }
 

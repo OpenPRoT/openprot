@@ -4,7 +4,7 @@
 //! AST10x0 backend for the i2c userspace driver server.
 //!
 //! This crate is a *thin adapter*, not a reimplementation. The in-tree
-//! `ast10x0_peripherals::i2c::Ast1060I2c` driver already implements
+//! `ast10x0_peripherals::i2c::I2c` driver already implements
 //! `embedded_hal::i2c::I2c<SevenBitAddress>` (see
 //! `target/ast10x0/peripherals/i2c/hal_impl.rs`), so the server can drive a
 //! decoded wire transaction straight through it with **no typestate shim**.
@@ -25,7 +25,7 @@
 //! does subsystem bring-up (pin-mux / SCU clock+reset / `init_i2c_global`)
 //! **and then eagerly calls [`init_bus`] for every wired bus** (DMA buses
 //! included — `init_hardware()` does not touch the DMA buffer). The server
-//! therefore opens each bus with the cheap no-init [`Ast1060I2c::from_initialized`]
+//! therefore opens each bus with the cheap no-init [`I2c::from_blocks`]
 //! path; `new()` is no longer used.
 //!
 //! DMA exception: the non-cached SRAM transfer buffer cannot live in a
@@ -40,14 +40,16 @@
 #![no_std]
 
 use ast1060_pac::{i2c::RegisterBlock, i2cbuff::RegisterBlock as BuffRegisterBlock};
-use embedded_hal::i2c::{ErrorType, I2c, Operation, SevenBitAddress};
+use embedded_hal::i2c::{ErrorType, I2c as I2cTrait, Operation, SevenBitAddress};
 use i2c_api::seam::I2cSlaveEvent;
 use openprot_hal_blocking::i2c_hardware::slave::{I2cIsrEvent, I2cSlaveBuffer, I2cSlaveCore};
 use openprot_hal_blocking::i2c_hardware::I2cBusRecovery;
 
-pub use ast10x0_peripherals::i2c::{
-    Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode,
-};
+pub use ast10x0_peripherals::i2c::{ClockConfig, I2c, I2cConfig, I2cError, I2cSpeed, I2cXferMode};
+use ast10x0_peripherals::mmio::Mmio;
+
+/// The driver type over raw-pointer register blocks that the backend builds per operation.
+type RawI2c<'a> = I2c<'a, Mmio<RegisterBlock>, Mmio<BuffRegisterBlock>, Yield>;
 
 /// The yield closure type stored in every bus driver.
 ///
@@ -67,14 +69,14 @@ fn spin(_ns: u32) {
 }
 
 /// AST10x0 I2C backend — owns MMIO pointers and DMA buffers for one bus,
-/// constructs a transient [`Ast1060I2c`] driver per HAL operation.
+/// constructs a transient [`I2c`] driver per HAL operation.
 ///
 /// This is the [`BusDriver`] held by the server. `make_driver()` re-creates
-/// a thin `Ast1060I2c` each call so no per-operation state survives across HAL
+/// a thin `I2c` each call so no per-operation state survives across HAL
 /// method boundaries. DMA buffers are reborrowed for each driver's lifetime
 /// and released when the transient driver is dropped at end of call.
 pub struct Ast1060I2cBackend {
-    regs: Ast1060I2cRegisters,
+    regs: (Mmio<RegisterBlock>, Mmio<BuffRegisterBlock>),
     config: I2cConfig,
     /// Master DMA staging buffer; `None` for buffer-mode (non-DMA) buses.
     master_dma_buf: Option<&'static mut [u8]>,
@@ -91,22 +93,22 @@ pub struct Ast1060I2cBackend {
 }
 
 impl Ast1060I2cBackend {
-    /// Construct a transient [`Ast1060I2c`] scoped to `&'_ mut self`.
+    /// Construct a transient [`I2c`] scoped to `&'_ mut self`.
     ///
     /// DMA buffers are reborrowed (`as_deref_mut`) so the transient driver's
     /// lifetime is bounded by the `&mut self` borrow — the driver cannot
     /// escape the HAL method that calls this. When both DMA buffers are
     /// present the DMA-capable constructor is used; otherwise the buffer-mode
     /// constructor is used.
-    fn make_driver(&mut self) -> Ast1060I2c<'_, Yield> {
-        let regs = self.regs;
+    fn make_driver(&mut self) -> RawI2c<'_> {
+        let (ctrl, buff) = self.regs;
         if let (Some(m), Some(s)) = (
             self.master_dma_buf.as_deref_mut(),
             self.slave_dma_buf.as_deref_mut(),
         ) {
-            Ast1060I2c::from_initialized_with_dma(regs, &self.config, m, s, spin as Yield)
+            I2c::from_blocks_with_dma(ctrl, buff, &self.config, m, s, spin as Yield)
         } else {
-            Ast1060I2c::from_initialized(regs, &self.config, spin as Yield)
+            I2c::from_blocks(ctrl, buff, &self.config, spin as Yield)
         }
     }
 }
@@ -115,7 +117,7 @@ impl ErrorType for Ast1060I2cBackend {
     type Error = I2cError;
 }
 
-impl I2c<SevenBitAddress> for Ast1060I2cBackend {
+impl I2cTrait<SevenBitAddress> for Ast1060I2cBackend {
     fn write(&mut self, address: SevenBitAddress, bytes: &[u8]) -> Result<(), Self::Error> {
         self.make_driver().write(address, bytes)
     }
@@ -214,7 +216,7 @@ impl I2cBusRecovery for Ast1060I2cBackend {
 
 /// Explicit impl so the server-runtime receives the actual hardware event kind
 /// (ReadRequest, Stop, etc.) rather than the default DataReceived from
-/// `poll_slave_data()`. The inner `Ast1060I2c::try_next_slave_event` is an
+/// `poll_slave_data()`. The inner `I2c::try_next_slave_event` is an
 /// inherent method; routing through this explicit trait impl is the only way
 /// to reach it via trait dispatch (a blanket on I2cSlaveBuffer would shadow it).
 impl I2cSlaveEvent for Ast1060I2cBackend {
@@ -275,19 +277,18 @@ fn regs_for(bus: u8) -> Option<(*const RegisterBlock, *const BuffRegisterBlock)>
 /// must be `<= MAX_BUS`.
 pub unsafe fn init_bus(bus: u8, config: &I2cConfig) -> Result<(), I2cError> {
     let (regs, buff) = regs_for(bus).ok_or(I2cError::Invalid)?;
-    // SAFETY: the single MMIO-pointer perimeter — PAC pointers for the same
-    // controller `bus`, valid for the program; caller upholds exclusive
-    // access and prior subsystem init.
-    let mmio = unsafe { Ast1060I2cRegisters::new(regs, buff) };
-    let mut i2c = Ast1060I2c::from_initialized(mmio, config, spin as Yield);
+    // SAFETY: PAC pointers for the same controller `bus`, valid for the program; caller
+    // upholds exclusive access and prior subsystem init.
+    let (ctrl, buff) = unsafe { (Mmio::from_ptr(regs), Mmio::from_ptr(buff)) };
+    let mut i2c = I2c::from_blocks(ctrl, buff, config, spin as Yield);
     i2c.init_hardware(config)
 }
 
 /// Open a BufferMode controller the board has already initialized.
 ///
-/// Cheap no-init wrap ([`Ast1060I2c::from_initialized`]): [`init_bus`] (called
+/// Cheap no-init wrap ([`I2c::from_blocks`]): [`init_bus`] (called
 /// by the board for this bus) already did the per-controller register
-/// config. Returns the bare [`Ast1060I2c`], which already satisfies
+/// config. Returns the bare [`I2c`], which already satisfies
 /// `embedded_hal::i2c::I2c<SevenBitAddress>` — the server is generic over that
 /// trait and never names this type.
 ///
@@ -308,9 +309,8 @@ pub unsafe fn init_bus(bus: u8, config: &I2cConfig) -> Result<(), I2cError> {
 /// must be `<= MAX_BUS`.
 pub unsafe fn open_bus(bus: u8, config: &I2cConfig) -> Result<BusDriver, I2cError> {
     let (regs, buff) = regs_for(bus).ok_or(I2cError::Invalid)?;
-    // SAFETY: single MMIO-pointer perimeter; caller upholds exclusive
-    // ownership and prior board init (incl. `init_bus`).
-    let mmio = unsafe { Ast1060I2cRegisters::new(regs, buff) };
+    // SAFETY: caller upholds exclusive ownership and prior board init (incl. `init_bus`).
+    let mmio = unsafe { (Mmio::from_ptr(regs), Mmio::from_ptr(buff)) };
     Ok(Ast1060I2cBackend {
         regs: mmio,
         config: *config,
@@ -325,7 +325,7 @@ pub unsafe fn open_bus(bus: u8, config: &I2cConfig) -> Result<BusDriver, I2cErro
 /// Open a DmaMode controller the board has already initialized, attaching a
 /// caller-owned non-cached SRAM transfer buffer.
 ///
-/// Same no-init wrap as [`open_bus`] ([`Ast1060I2c::from_initialized_with_dma`]);
+/// Same no-init wrap as [`open_bus`] ([`I2c::from_blocks_with_dma`]);
 /// the only addition is the DMA buffer, which **cannot** live in the
 /// `&'static` board descriptor and so is owned by the server binary (one
 /// `#[link_section = ".ram_nc"]` buffer per DMA bus).
@@ -342,9 +342,8 @@ pub unsafe fn open_bus_dma(
     slave_dma_buf: &'static mut [u8],
 ) -> Result<BusDriver, I2cError> {
     let (regs, buff) = regs_for(bus).ok_or(I2cError::Invalid)?;
-    // SAFETY: single MMIO-pointer perimeter; both buffers are non-cached +
-    // uniquely owned per the contract.
-    let mmio = unsafe { Ast1060I2cRegisters::new(regs, buff) };
+    // SAFETY: both buffers are non-cached + uniquely owned per the contract.
+    let mmio = unsafe { (Mmio::from_ptr(regs), Mmio::from_ptr(buff)) };
     Ok(Ast1060I2cBackend {
         regs: mmio,
         config: *config,

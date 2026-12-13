@@ -17,8 +17,9 @@
 //! For BootSpi (FMC), use the [`crate::smc::fmc`] wrapper.
 //! For HostSpi/NormalSpi (SPI1/SPI2), use this wrapper.
 
-use crate::smc::controller::{Cs, ReadySmc, UninitSmc};
+use crate::smc::controller::{Cs, ReadySmc, SmcToken, UninitSmc};
 use crate::smc::types::{SmcController, SmcError, SmcInstance};
+use crate::tokens::Owned;
 
 /// SPI handle before hardware initialization.
 pub struct SpiUninit<I: SmcInstance> {
@@ -49,9 +50,13 @@ impl<I: SmcInstance> SpiUninit<I> {
     /// The SPI wrapper is for HostSpi and NormalSpi topologies only.
     /// BootSpi (FMC) should use the [`crate::smc::fmc`] wrapper.
     ///
-    /// # Safety
-    /// Caller must ensure unique ownership of the selected SPI hardware block.
-    pub unsafe fn new() -> Result<Self, SmcError> {
+    /// Takes ownership of the controller, proven by its token (`Peripherals::spi` for SPI1,
+    /// `Peripherals::spi1` for SPI2).
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: SmcToken + Owned<Pac = I::Block>,
+    {
         // The SPI wrapper is specialized for HostSpi and NormalSpi topologies.
         // FMC (BootSpi topology) uses the FMC wrapper. Enforce that here.
         const {
@@ -61,9 +66,25 @@ impl<I: SmcInstance> SpiUninit<I> {
             );
         }
 
-        // SAFETY: Caller upholds controller ownership requirements.
-        let inner = unsafe { UninitSmc::<I>::new()? };
-        Ok(Self { inner })
+        Self {
+            inner: UninitSmc::<I>::new(token),
+        }
+    }
+
+    /// Build the controller over register blocks that are not reached through a token.
+    /// Kernel code should use [`new`](Self::new).
+    #[must_use]
+    pub fn from_block(block: I::Block) -> Self {
+        const {
+            assert!(
+                !matches!(I::CONTROLLER, SmcController::Fmc),
+                "SpiUninit requires an SmcInstance whose CONTROLLER is Spi1 or Spi2"
+            );
+        }
+
+        Self {
+            inner: UninitSmc::<I>::from_block(block),
+        }
     }
 
     /// Initialize SPI hardware and transition to ready state.
