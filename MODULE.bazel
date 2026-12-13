@@ -29,6 +29,9 @@ local_path_override(
 # multi_process_app_entry.patch looks up the process entry point with `get`
 # in the entry point generated for a `multi_process_app`, so the app has no
 # panic path.
+# channel_respond_after_read.patch has `channel_respond` return Unavailable
+# for a transaction the handler has not read, so a response to a transaction
+# that the initiator cancelled does not land in the next transaction.
 git_override(
     module_name = "pigweed",
     commit = "e21bf7763475a456efdcc49dafb651ef952b3be1",
@@ -37,6 +40,7 @@ git_override(
         "//third_party/pigweed:veer_pic_gateways.patch",
         "//third_party/pigweed:veer_pic_claim.patch",
         "//third_party/pigweed:multi_process_app_entry.patch",
+        "//third_party/pigweed:channel_respond_after_read.patch",
     ],
     remote = "https://pigweed.googlesource.com/pigweed/pigweed",
 )
