@@ -22,7 +22,7 @@
 //! | transport not ready| `poll` before the response          | `Ok(None)`        |
 //! | transport too large| request past the send buffer        | `TooLarge`        |
 //! | transport cancel   | `cancel` then reuse                 | channel freed     |
-//! | late response      | `cancel`, `start`, late `respond`   | stale response    |
+//! | late response      | `cancel`, `start`, late `respond`   | `Unavailable`     |
 
 #![no_main]
 #![no_std]
@@ -254,19 +254,17 @@ fn test_try_recv_before_response() -> Result<()> {
     Ok(())
 }
 
-/// The kernel channel holds 1 transaction slot and the frames carry no id,
-/// so a response that the handler sends after a cancel lands in the next
-/// transaction the initiator starts. The handler parks on `SEND_GATED`, the
-/// initiator cancels and starts `SEND_BUF2`, and the handler then answers
-/// the cancelled request with 0x41. `try_recv` returns 0x41 in `RECV_BUF2`,
-/// where the response to `SEND_BUF2` would be 0x11.
+/// The kernel refuses a response that the handler sends after the initiator
+/// cancelled the request. The handler parks on `SEND_GATED`, the initiator
+/// cancels and starts `SEND_BUF2`, and the handler then responds to the
+/// cancelled request with 0x41. `channel_respond` returns Unavailable,
+/// because the handler has not read `SEND_BUF2`, and READABLE stays set on
+/// the handler. The handler reads `SEND_BUF2` next and responds with 0x11,
+/// which `try_recv` returns in `RECV_BUF2`.
 ///
-/// `channel_respond` also clears READABLE on the handler, so the handler
-/// does not read `SEND_BUF2`, and the channel is idle when the case returns.
-///
-/// The case pins the kernel behaviour at the pigweed commit in MODULE.bazel.
-/// A kernel change that refuses the late response makes the case fail.
-fn test_late_response_lands_in_the_next_transaction() -> Result<()> {
+/// A kernel whose `channel_respond` does not check that the handler read the
+/// request writes the late 0x41 into `RECV_BUF2`, and the case fails.
+fn test_kernel_refuses_a_late_response() -> Result<()> {
     let ipc = IpcHandle::new(handle::IPC);
 
     // USER is clear on entry, as in `test_try_recv_before_response`.
@@ -297,10 +295,10 @@ fn test_late_response_lands_in_the_next_transaction() -> Result<()> {
     };
     ipc.set_peer_user_signal(false)?;
 
-    if completion.len != 1 || completion.recv[0] != 0x41 {
-        // pw_log prints the byte in decimal, and 0x41 is 65.
+    if completion.len != 1 || completion.recv[0] != 0x11 {
+        // pw_log prints the byte in decimal, and 0x11 is 17.
         pw_log::error!(
-            "late response: got {} where the response to the cancelled request is 65",
+            "late response: got {} where the response to SEND_BUF2 is 17",
             completion.recv[0] as u32
         );
         return Err(Error::Internal);
@@ -484,7 +482,7 @@ fn run_all() -> Result<()> {
             .and_then(|_| test_transport_not_ready_then_ready())
             .and_then(|_| test_transport_request_too_large())
             .and_then(|_| test_transport_cancel())
-            .and_then(|_| test_late_response_lands_in_the_next_transaction());
+            .and_then(|_| test_kernel_refuses_a_late_response());
 
         if ret.is_err() {
             pw_log::error!("failed in round {}", round as u32);

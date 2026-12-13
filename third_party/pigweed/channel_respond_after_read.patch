@@ -1,0 +1,97 @@
+diff --git a/pw_kernel/kernel/object/channel.rs b/pw_kernel/kernel/object/channel.rs
+index 2ef607f..f367de1 100644
+--- a/pw_kernel/kernel/object/channel.rs
++++ b/pw_kernel/kernel/object/channel.rs
+@@ -23,6 +23,12 @@ use crate::{Arch, Kernel};
+ struct Transaction {
+     send_buffer: SyscallBuffer,
+     recv_buffer: SyscallBuffer,
++    /// `channel_respond` refuses a transaction the handler has not read,
++    /// because a handler that responds to an unread transaction responds to
++    /// an earlier transaction that the initiator cancelled. A handler that
++    /// reads the next transaction before it responds to the cancelled one
++    /// still writes the response into the next transaction.
++    read_by_handler: bool,
+ }
+ 
+ /// The shared state of a channel.
+@@ -85,11 +91,14 @@ impl<K: Kernel> KernelObject<K> for ChannelHandlerObject<K> {
+         offset: usize,
+         mut read_buffer: SyscallBuffer,
+     ) -> Result<usize> {
+-        let active_transaction = self.channel.active_transaction.lock();
+-        let Some(ref transaction) = *active_transaction else {
++        let mut active_transaction = self.channel.active_transaction.lock();
++        let Some(ref mut transaction) = *active_transaction else {
+             return Err(Error::Unavailable);
+         };
+ 
++        // Set before the copy, so a handler that answers a failed read with
++        // an error response can still respond.
++        transaction.read_by_handler = true;
+         transaction.send_buffer.copy_into(offset, &mut read_buffer)
+     }
+ 
+@@ -98,6 +107,12 @@ impl<K: Kernel> KernelObject<K> for ChannelHandlerObject<K> {
+         let Some(ref mut transaction) = *active_transaction else {
+             return Err(Error::Unavailable);
+         };
++        // The response belongs to an earlier transaction that the initiator
++        // cancelled. Handler READABLE stays set, so the handler reads this
++        // transaction next.
++        if !transaction.read_by_handler {
++            return Err(Error::Unavailable);
++        }
+         if response_buffer.size() > transaction.recv_buffer.size() {
+             return Err(Error::OutOfRange);
+         }
+@@ -266,6 +281,7 @@ impl<K: Kernel> ChannelInitiatorObject<K> {
+         *active_transaction = Some(Transaction {
+             send_buffer,
+             recv_buffer,
++            read_by_handler: false,
+         });
+ 
+         drop(active_transaction);
+diff --git a/pw_kernel/syscall/syscall_defs.rs b/pw_kernel/syscall/syscall_defs.rs
+index beb5f93..972648d 100644
+--- a/pw_kernel/syscall/syscall_defs.rs
++++ b/pw_kernel/syscall/syscall_defs.rs
+@@ -74,6 +74,8 @@
+ //! - The handler can now read the message in multiple calls to
+ //!   [`channel_read()`] causing the kernel to copy the data from the
+ //!   initiator's send buffer to the buffer provided to [`channel_read()`].
++//!   The handler calls [`channel_read()`] on a transaction before it
++//!   responds to that transaction.
+ //! - The handler completes the transaction by calling [`channel_respond()`]
+ //!   and providing a response.  The kernel will immediately copy the response
+ //!   from the handler's buffer to the initiator's receive buffer.
+@@ -102,9 +104,9 @@
+ //!
+ //! #### Handler Signals
+ //! - `Signals::READABLE` indicates there is a pending transaction.  Cleared when
+-//!   the handler calls [`channel_respond()`].
++//!   [`channel_respond()`] succeeds.
+ //! - `Signals::WRITABLE` indicates there is a pending transaction.  Cleared when
+-//!   the handler calls [`channel_respond()`].
++//!   [`channel_respond()`] succeeds.
+ //! - `Signals::ERROR` indicates a pending transaction error.  No error states
+ //!   are defined at the moment.  In the future an error may be raised when
+ //!   the remote peer closes.
+@@ -607,9 +609,13 @@ unsafe extern "C" {
+     /// - `0`: On success.
+     /// - [`Error::OutOfRange`]: The initiator's `recv_buffer` is not large enough
+     ///   to fit the provided `buffer`.
+-    /// - [`Error::Unavailable`]: No transaction was pending on the channel.
+-    ///   This can happen in the middle of handling a transaction if the initiator
+-    ///   cancels the transaction.
++    /// - [`Error::Unavailable`]: No transaction was pending on the channel, or
++    ///   the handler has not called [`channel_read()`] on the pending
++    ///   transaction. The second case happens when the initiator cancels a
++    ///   transaction that the handler read and starts the next one before the
++    ///   handler responds. The kernel refuses the response, so the response
++    ///   does not land in the next transaction, and `Signals::READABLE` stays
++    ///   set on the handler.
+     /// - [`Error::PermissionDenied`]: `buffer` does not reference a valid memory
+     ///   region in this processes' address space.
+     pub fn channel_respond(object_handle: u32, buffer: *mut u8, buffer_len: usize) -> isize;

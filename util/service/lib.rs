@@ -209,11 +209,12 @@ impl<'a> ServiceLoop<'a> {
 
     /// Answer the reply deferred under `key` and serve its channel again.
     ///
-    /// Fails with `NotFound` if nothing is deferred under `key`. The
-    /// channel is put back in the WaitGroup even if the respond fails: that
-    /// only happens when the transaction is already gone (the peer reset),
-    /// and the channel is then idle and must be served again. The respond
-    /// error, if any, is returned after that.
+    /// Fails with `NotFound` if nothing is deferred under `key`. `complete`
+    /// puts the channel back in the WaitGroup even if `channel_respond`
+    /// fails. The kernel refuses `channel_respond` when the initiator reset
+    /// or cancelled the deferred request, and `next` then reads the request
+    /// that the initiator started after the cancel. `complete` returns the
+    /// `channel_respond` error, if any, after it puts the channel back.
     pub fn complete(&mut self, key: u32, response: &[u8]) -> Result<()> {
         let ch = channels::position_parked(self.channels, key)
             .and_then(|i| self.channels.get_mut(i))
