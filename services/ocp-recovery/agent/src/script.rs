@@ -96,8 +96,9 @@ const TEST_CMS_COUNT: u8 = 1;
 /// No test reads the response time, so any exponent works.
 const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
 
-/// A `PROT_CAP` that advertises `capabilities`.
-pub fn prot_cap(capabilities: Capabilities) -> ProtCap {
+/// A `PROT_CAP` that advertises `capabilities` and holds a fixed test value
+/// in every other field.
+pub fn prot_cap_with_test_defaults(capabilities: Capabilities) -> ProtCap {
     ProtCap::new(
         capabilities,
         TEST_CMS_COUNT,
