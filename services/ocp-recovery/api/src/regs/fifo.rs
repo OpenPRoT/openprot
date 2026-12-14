@@ -385,10 +385,10 @@ bitflags::bitflags! {
 
 /// The region types of the `INDIRECT_FIFO_STATUS` region type byte.
 ///
-/// `INDIRECT_STATUS` gives the [`Self::VendorReadOnly`] code the meaning
-/// read/write and adds a read-only code that `INDIRECT_FIFO_STATUS` does not
-/// list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS` region
-/// type byte.
+/// `INDIRECT_STATUS` gives the [`Self::VendorDefinedRegionReadOnly`] code the
+/// meaning read/write and adds a read-only code that `INDIRECT_FIFO_STATUS`
+/// does not list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS`
+/// region type byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(u8)]
 pub enum FifoRegionType {
@@ -397,11 +397,11 @@ pub enum FifoRegionType {
     /// A log in the debug format, which the Recovery Agent reads.
     Log = 0b001,
     /// A vendor-defined region the Recovery Agent writes.
-    VendorWriteOnly = 0b100,
+    VendorDefinedRegionWriteOnly = 0b100,
     /// A vendor-defined region the Recovery Agent reads.
-    VendorReadOnly = 0b101,
+    VendorDefinedRegionReadOnly = 0b101,
     /// The address space is out of range.
-    Unsupported = 0b111,
+    UnsupportedRegion = 0b111,
 }
 
 /// The access the Recovery Agent has to a FIFO region, from the access type
@@ -421,9 +421,9 @@ impl FifoRegionType {
     /// The access that section 9.2 lists for the region type.
     pub const fn access(self) -> FifoRegionAccess {
         match self {
-            Self::Code | Self::VendorWriteOnly => FifoRegionAccess::WriteOnly,
-            Self::Log | Self::VendorReadOnly => FifoRegionAccess::ReadOnly,
-            Self::Unsupported => FifoRegionAccess::Unsupported,
+            Self::Code | Self::VendorDefinedRegionWriteOnly => FifoRegionAccess::WriteOnly,
+            Self::Log | Self::VendorDefinedRegionReadOnly => FifoRegionAccess::ReadOnly,
+            Self::UnsupportedRegion => FifoRegionAccess::Unsupported,
         }
     }
 }
@@ -439,15 +439,15 @@ const _: () = {
         FifoRegionAccess::ReadOnly
     ));
     assert!(matches!(
-        FifoRegionType::VendorWriteOnly.access(),
+        FifoRegionType::VendorDefinedRegionWriteOnly.access(),
         FifoRegionAccess::WriteOnly
     ));
     assert!(matches!(
-        FifoRegionType::VendorReadOnly.access(),
+        FifoRegionType::VendorDefinedRegionReadOnly.access(),
         FifoRegionAccess::ReadOnly
     ));
     assert!(matches!(
-        FifoRegionType::Unsupported.access(),
+        FifoRegionType::UnsupportedRegion.access(),
         FifoRegionAccess::Unsupported
     ));
 };
@@ -619,14 +619,14 @@ impl IndirectFifoStatus {
 
     /// The status the device serves while the CMS index in
     /// `INDIRECT_FIFO_CTRL` does not support the access type. Section 8.2.5
-    /// requires [`FifoRegionType::Unsupported`] for that CMS index.
+    /// requires [`FifoRegionType::UnsupportedRegion`] for that CMS index.
     ///
     /// Both sizes are 0, so the status byte reads `EMPTY` and `FULL`, and a
     /// Recovery Agent that checks `FULL` before a write does not write.
     pub const fn unsupported_region() -> Self {
         let mut region = Self {
             status: FifoStatusBits::empty().bits(),
-            region_type: FifoRegionType::Unsupported,
+            region_type: FifoRegionType::UnsupportedRegion,
             reserved: U16::ZERO,
             write_index: U32::ZERO,
             read_index: U32::ZERO,
@@ -967,7 +967,7 @@ mod tests {
         // Section 9.2 values, stated again to pin `FifoStatusBits::EMPTY` and
         // `FifoStatusBits::FULL`: bits 0 and 1.
         assert_eq!(region.status().bits(), 0b11);
-        assert_eq!(region.region_type(), FifoRegionType::Unsupported);
+        assert_eq!(region.region_type(), FifoRegionType::UnsupportedRegion);
         let after_region_type = offset_of!(IndirectFifoStatus, reserved);
         assert!(region.as_bytes()[after_region_type..]
             .iter()
@@ -980,9 +980,9 @@ mod tests {
         let defined = [
             (0b000, FifoRegionType::Code),
             (0b001, FifoRegionType::Log),
-            (0b100, FifoRegionType::VendorWriteOnly),
-            (0b101, FifoRegionType::VendorReadOnly),
-            (0b111, FifoRegionType::Unsupported),
+            (0b100, FifoRegionType::VendorDefinedRegionWriteOnly),
+            (0b101, FifoRegionType::VendorDefinedRegionReadOnly),
+            (0b111, FifoRegionType::UnsupportedRegion),
         ];
         let mut bytes = [0u8; IndirectFifoStatus::SIZE];
         for value in 0..=u8::MAX {

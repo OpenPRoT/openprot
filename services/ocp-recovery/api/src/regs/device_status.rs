@@ -11,11 +11,11 @@
 //! ```text
 //! DEVICE_STATUS (DeviceStatus)
 //!          +-------------------------+
-//! byte 0   | state                   |  DeviceState
+//! byte 0   | device_status           |  DeviceState
 //!          +-------------------------+
 //! byte 1   | protocol_error          |  ProtocolError, cleared on read
 //!          +-------------------------+
-//! 2 to 3   | reason_code             |  ReasonCode: a RecoveryReason or
+//! 2 to 3   | recovery_reason_code    |  RecoveryReasonCode: a RecoveryReason or
 //!          |                         |  a vendor code
 //!          +-------------------------+
 //! 4 to 5   | heartbeat               |  Heartbeat
@@ -46,11 +46,11 @@ pub enum DeviceState {
     /// The device has not determined its state yet.
     StatusPending = 0x0,
     /// The device is running its operational firmware.
-    Healthy = 0x1,
+    DeviceHealthy = 0x1,
     /// The device reports a soft error or another error state.
     DeviceError = 0x2,
     /// The device is in recovery mode and will accept an image.
-    RecoveryModeReady = 0x3,
+    RecoveryMode = 0x3,
     /// The device holds an image and waits for the Recovery Agent to activate
     /// it.
     RecoveryPending = 0x4,
@@ -73,9 +73,9 @@ impl DeviceState {
         // a state does not build until the match names the state.
         match self {
             Self::StatusPending => false,
-            Self::Healthy
+            Self::DeviceHealthy
             | Self::DeviceError
-            | Self::RecoveryModeReady
+            | Self::RecoveryMode
             | Self::RecoveryPending
             | Self::RunningRecoveryImage
             | Self::BootFailure
@@ -88,8 +88,9 @@ impl DeviceState {
 ///
 /// The names spell out the abbreviations of Table 3 (Recovery Reason Codes),
 /// which each variant doc gives in parentheses. Vendor codes from
-/// [`ReasonCode::VENDOR_FIRST`] to `u8::MAX` are legal and `RecoveryReason`
-/// does not name them, see [`ReasonCode::vendor`].
+/// [`RecoveryReasonCode::VENDOR_UNIQUE_FIRST`] to `u8::MAX` are legal and
+/// `RecoveryReason` does not name them, see
+/// [`RecoveryReasonCode::vendor_unique`].
 ///
 /// Every code `RecoveryReason` names fits in the low byte of the reason code
 /// field, and the high byte is 0, so `RecoveryReason` is 1 byte and has no
@@ -98,40 +99,40 @@ impl DeviceState {
 #[repr(u8)]
 pub enum RecoveryReason {
     /// No boot failure detected (BFNF).
-    NoFailure = 0x0,
+    NoBootFailureDetected = 0x0,
     /// Generic hardware error (BFGHWE).
     GenericHardwareError = 0x1,
     /// Generic hardware soft error, which may be recoverable (BFGSE).
-    GenericSoftError = 0x2,
+    GenericHardwareSoftError = 0x2,
     /// A self-test failed (BFSTF).
     SelfTestFailure = 0x3,
     /// Critical data is missing or corrupt (BFCD).
-    CorruptedCriticalData = 0x4,
+    CorruptedOrMissingCriticalData = 0x4,
     /// The key manifest is missing or corrupt (BFKMMC).
-    KeyManifestMissing = 0x5,
+    MissingOrCorruptKeyManifest = 0x5,
     /// The key manifest failed authentication (BFKMAF).
-    KeyManifestAuthFailure = 0x6,
+    AuthenticationFailureKeyManifest = 0x6,
     /// The key manifest failed the anti-rollback check (BFKIAR, as Table 3
     /// prints it).
-    KeyManifestRollback = 0x7,
+    AntiRollbackFailureKeyManifest = 0x7,
     /// The boot loader image is missing or corrupt (BFFIMC).
-    BootLoaderMissing = 0x8,
+    MissingOrCorruptBootLoader = 0x8,
     /// The boot loader image failed authentication (BFFIAF).
-    BootLoaderAuthFailure = 0x9,
+    AuthenticationFailureBootLoader = 0x9,
     /// The boot loader image failed the anti-rollback check (BFFIAR).
-    BootLoaderRollback = 0xa,
+    AntiRollbackFailureBootLoader = 0xa,
     /// The main firmware image is missing or corrupt (BFMFMC).
-    MainFirmwareMissing = 0xb,
+    MissingOrCorruptMainFirmware = 0xb,
     /// The main firmware image failed authentication (BFMFAF).
-    MainFirmwareAuthFailure = 0xc,
+    AuthenticationFailureMainFirmware = 0xc,
     /// The main firmware image failed the anti-rollback check (BFMFAR).
-    MainFirmwareRollback = 0xd,
+    AntiRollbackFailureMainFirmware = 0xd,
     /// The recovery firmware is missing or corrupt (BFRFMC).
-    RecoveryFirmwareMissing = 0xe,
+    MissingOrCorruptRecoveryFirmware = 0xe,
     /// The recovery firmware failed authentication (BFRFAF).
-    RecoveryFirmwareAuthFailure = 0xf,
+    AuthenticationFailureRecoveryFirmware = 0xf,
     /// The recovery firmware failed the anti-rollback check (BFRFAR).
-    RecoveryFirmwareRollback = 0x10,
+    AntiRollbackFailureRecoveryFirmware = 0x10,
     /// The Recovery Agent commanded forced recovery (FR).
     ForcedRecovery = 0x11,
     /// The device boots with no local image and streams one over the
@@ -141,44 +142,47 @@ pub enum RecoveryReason {
 
 /// The reason code field of `DEVICE_STATUS`, the recovery reason code.
 ///
-/// [`ReasonCode::spec`] and [`ReasonCode::vendor`] build only the codes
-/// [`RecoveryReason`] names and vendor codes. A code parsed from a device can
-/// hold any value, which [`ReasonCode::decode`] returns as `Spec`, `Vendor` or
-/// `Reserved`.
+/// [`RecoveryReasonCode::spec`] and [`RecoveryReasonCode::vendor_unique`] build
+/// only the codes [`RecoveryReason`] names and vendor codes. A code parsed from
+/// a device can hold any value, which [`RecoveryReasonCode::decode`] returns as
+/// `Spec`, `VendorUnique` or `Reserved`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-pub struct ReasonCode(U16);
+pub struct RecoveryReasonCode(U16);
 
-/// A [`ReasonCode`] classified as a code [`RecoveryReason`] names, a vendor
-/// code or a reserved code.
+/// A [`RecoveryReasonCode`] classified as a code [`RecoveryReason`] names, a
+/// vendor code or a reserved code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodedReason {
     /// A code [`RecoveryReason`] names.
     Spec(RecoveryReason),
-    /// A vendor code, from [`ReasonCode::VENDOR_FIRST`] to `u8::MAX`.
-    Vendor(u8),
+    /// A vendor code, from [`RecoveryReasonCode::VENDOR_UNIQUE_FIRST`] to
+    /// `u8::MAX`.
+    VendorUnique(u8),
     /// A code Table 3 marks "Reserved" and gives no meaning: a code between
     /// [`RecoveryReason::FlashlessStreamingBoot`] and
-    /// [`ReasonCode::VENDOR_FIRST`], or a code above `u8::MAX`.
+    /// [`RecoveryReasonCode::VENDOR_UNIQUE_FIRST`], or a code above `u8::MAX`.
     Reserved(u16),
 }
 
-impl ReasonCode {
+impl RecoveryReasonCode {
     /// The first vendor code of Table 3. The vendor codes run to `u8::MAX`.
-    pub const VENDOR_FIRST: u8 = 0x80;
+    pub const VENDOR_UNIQUE_FIRST: u8 = 0x80;
 
     /// Code 0, which a state without a reason code reports.
-    pub const NO_FAILURE: Self = Self::spec(RecoveryReason::NoFailure);
+    pub const NO_BOOT_FAILURE_DETECTED: Self = Self::spec(RecoveryReason::NoBootFailureDetected);
 
     /// Every `RecoveryReason` variant is a code Table 3 defines, so `spec`
-    /// returns `Self` where [`ReasonCode::vendor`] returns an `Option`.
+    /// returns `Self` where [`RecoveryReasonCode::vendor_unique`] returns an
+    /// `Option`.
     pub const fn spec(reason: RecoveryReason) -> Self {
         Self(U16::new(reason as u16))
     }
 
-    /// A vendor code, or `None` if `code` is below [`Self::VENDOR_FIRST`].
-    pub const fn vendor(code: u8) -> Option<Self> {
-        if code < Self::VENDOR_FIRST {
+    /// A vendor code, or `None` if `code` is below
+    /// [`Self::VENDOR_UNIQUE_FIRST`].
+    pub const fn vendor_unique(code: u8) -> Option<Self> {
+        if code < Self::VENDOR_UNIQUE_FIRST {
             return None;
         }
         Some(Self(U16::new(code as u16)))
@@ -194,8 +198,8 @@ impl ReasonCode {
         if let Some(reason) = decode_byte::<RecoveryReason>(code) {
             return DecodedReason::Spec(reason);
         }
-        if code >= Self::VENDOR_FIRST {
-            return DecodedReason::Vendor(code);
+        if code >= Self::VENDOR_UNIQUE_FIRST {
+            return DecodedReason::VendorUnique(code);
         }
         DecodedReason::Reserved(raw)
     }
@@ -233,13 +237,13 @@ impl Heartbeat {
 
 /// A [`DeviceState`] the device reports, with the reason code for the states
 /// that section 9.2 and Table 2 (Recovery Reason Code Population) give a
-/// reason code: [`ReportedState::RecoveryModeReady`],
+/// reason code: [`ReportedState::RecoveryMode`],
 /// [`ReportedState::RecoveryPending`] and [`ReportedState::BootFailure`].
 ///
 /// The other states hold no reason code, so a caller cannot pair a reason
-/// code with `Healthy`. [`DeviceStatus::set_state`] writes
-/// [`ReasonCode::NO_FAILURE`] for a state without a reason code, which
-/// replaces the code of an earlier state.
+/// code with `DeviceHealthy`. [`DeviceStatus::set_device_status`] writes
+/// [`RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED`] for a state without a
+/// reason code, which replaces the code of an earlier state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     missing_docs,
@@ -247,25 +251,25 @@ impl Heartbeat {
 )]
 pub enum ReportedState {
     StatusPending,
-    Healthy,
+    DeviceHealthy,
     DeviceError,
-    RecoveryModeReady(ReasonCode),
-    RecoveryPending(ReasonCode),
+    RecoveryMode(RecoveryReasonCode),
+    RecoveryPending(RecoveryReasonCode),
     RunningRecoveryImage,
-    BootFailure(ReasonCode),
+    BootFailure(RecoveryReasonCode),
     FatalError,
 }
 
 impl ReportedState {
-    /// The [`DeviceState`] that [`DeviceStatus::set_state`] writes into the
-    /// state field, without the reason code.
-    pub const fn state(self) -> DeviceState {
+    /// The [`DeviceState`] that [`DeviceStatus::set_device_status`] writes into
+    /// the state field, without the reason code.
+    pub const fn device_status(self) -> DeviceState {
         use DeviceState as D;
         match self {
             Self::StatusPending => D::StatusPending,
-            Self::Healthy => D::Healthy,
+            Self::DeviceHealthy => D::DeviceHealthy,
             Self::DeviceError => D::DeviceError,
-            Self::RecoveryModeReady(_) => D::RecoveryModeReady,
+            Self::RecoveryMode(_) => D::RecoveryMode,
             Self::RecoveryPending(_) => D::RecoveryPending,
             Self::RunningRecoveryImage => D::RunningRecoveryImage,
             Self::BootFailure(_) => D::BootFailure,
@@ -273,29 +277,29 @@ impl ReportedState {
         }
     }
 
-    const fn reason_code(self) -> ReasonCode {
+    const fn recovery_reason_code(self) -> RecoveryReasonCode {
         match self {
-            Self::RecoveryModeReady(code)
-            | Self::RecoveryPending(code)
-            | Self::BootFailure(code) => code,
+            Self::RecoveryMode(code) | Self::RecoveryPending(code) | Self::BootFailure(code) => {
+                code
+            }
             Self::StatusPending
-            | Self::Healthy
+            | Self::DeviceHealthy
             | Self::DeviceError
             | Self::RunningRecoveryImage
-            | Self::FatalError => ReasonCode::NO_FAILURE,
+            | Self::FatalError => RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
         }
     }
 }
 
 // The asserts pin the Table 2 states that carry a reason code, and the
-// `interface_active` result for StatusPending and Healthy.
+// `interface_active` result for StatusPending and DeviceHealthy.
 const _: () = {
-    let code = ReasonCode::NO_FAILURE;
-    assert!(ReportedState::RecoveryModeReady(code).state() as u8 == 0x3);
-    assert!(ReportedState::RecoveryPending(code).state() as u8 == 0x4);
-    assert!(ReportedState::BootFailure(code).state() as u8 == 0xe);
+    let code = RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED;
+    assert!(ReportedState::RecoveryMode(code).device_status() as u8 == 0x3);
+    assert!(ReportedState::RecoveryPending(code).device_status() as u8 == 0x4);
+    assert!(ReportedState::BootFailure(code).device_status() as u8 == 0xe);
     assert!(!DeviceState::StatusPending.interface_active());
-    assert!(DeviceState::Healthy.interface_active());
+    assert!(DeviceState::DeviceHealthy.interface_active());
 };
 
 // Section 9.2 gives the heartbeat a range of 0 to 4095.
@@ -312,11 +316,11 @@ const _: () = {
 
 // Table 3 starts the vendor codes at 0x80.
 const _: () = {
-    let first = ReasonCode::VENDOR_FIRST;
+    let first = RecoveryReasonCode::VENDOR_UNIQUE_FIRST;
     assert!(first == 0x80);
-    assert!(ReasonCode::vendor(first - 1).is_none());
-    assert!(ReasonCode::vendor(first).is_some());
-    assert!(ReasonCode::vendor(u8::MAX).is_some());
+    assert!(RecoveryReasonCode::vendor_unique(first - 1).is_none());
+    assert!(RecoveryReasonCode::vendor_unique(first).is_some());
+    assert!(RecoveryReasonCode::vendor_unique(u8::MAX).is_some());
 };
 
 // ============================================================================
@@ -330,9 +334,9 @@ const _: () = {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct DeviceStatus {
-    state: DeviceState,
+    device_status: DeviceState,
     protocol_error: ProtocolError,
-    reason_code: ReasonCode,
+    recovery_reason_code: RecoveryReasonCode,
     heartbeat: Heartbeat,
     vendor_status_len: u8,
 }
@@ -344,19 +348,19 @@ impl DeviceStatus {
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// The state, with its reason code for a state that carries one. A
-    /// caller classifies the code with [`ReasonCode::decode`]. For a state
-    /// without a reason code, `reported` ignores the reason code field.
+    /// caller classifies the code with [`RecoveryReasonCode::decode`]. For a
+    /// state without a reason code, `reported` ignores the reason code field.
     pub fn reported(&self) -> ReportedState {
         use DeviceState as D;
         use ReportedState as R;
-        let code = self.reason_code;
+        let code = self.recovery_reason_code;
         // The match names every state and has no `_` arm, so a patch that
         // adds a state does not build until ReportedState covers it.
-        match self.state {
+        match self.device_status {
             D::StatusPending => R::StatusPending,
-            D::Healthy => R::Healthy,
+            D::DeviceHealthy => R::DeviceHealthy,
             D::DeviceError => R::DeviceError,
-            D::RecoveryModeReady => R::RecoveryModeReady(code),
+            D::RecoveryMode => R::RecoveryMode(code),
             D::RecoveryPending => R::RecoveryPending(code),
             D::RunningRecoveryImage => R::RunningRecoveryImage,
             D::BootFailure => R::BootFailure(code),
@@ -374,20 +378,20 @@ impl DeviceStatus {
 impl DeviceStatus {
     /// `DEVICE_STATUS` as the device reports it at init, before the first
     /// state change.
-    pub const fn pending() -> Self {
+    pub const fn status_pending() -> Self {
         Self {
-            state: DeviceState::StatusPending,
-            protocol_error: ProtocolError::NoError,
-            reason_code: ReasonCode::NO_FAILURE,
+            device_status: DeviceState::StatusPending,
+            protocol_error: ProtocolError::NoProtocolError,
+            recovery_reason_code: RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
             heartbeat: Heartbeat::ZERO,
             vendor_status_len: 0,
         }
     }
 
     /// Reports a state and its reason code, see [`ReportedState`].
-    pub fn set_state(&mut self, reported: ReportedState) {
-        self.state = reported.state();
-        self.reason_code = reported.reason_code();
+    pub fn set_device_status(&mut self, reported: ReportedState) {
+        self.device_status = reported.device_status();
+        self.recovery_reason_code = reported.recovery_reason_code();
     }
 
     /// Latches a protocol error for the Recovery Agent to read.
@@ -435,7 +439,7 @@ const _: () = assert!(struct_matches_command_table::<DeviceStatus>(
 // The byte numbers of section 9.2 are the truth for the field order.
 const _: () = {
     assert!(offset_of!(DeviceStatus, protocol_error) == 1);
-    assert!(offset_of!(DeviceStatus, reason_code) == 2);
+    assert!(offset_of!(DeviceStatus, recovery_reason_code) == 2);
     assert!(offset_of!(DeviceStatus, heartbeat) == 4);
     assert!(offset_of!(DeviceStatus, vendor_status_len) == 6);
 };
@@ -451,16 +455,17 @@ mod tests {
     /// number of [`RecoveryReason::FlashlessStreamingBoot`].
     const LAST_TABLE_3_CODE: u16 = 0x12;
 
-    /// The code of [`RecoveryReason::MainFirmwareAuthFailure`], stated again
-    /// from Table 3 to pin the number.
-    const MAIN_FIRMWARE_AUTH_FAILURE: u16 = 0x0c;
+    /// The code of [`RecoveryReason::AuthenticationFailureMainFirmware`],
+    /// stated again from Table 3 to pin the number.
+    const AUTHENTICATION_FAILURE_MAIN_FIRMWARE: u16 = 0x0c;
 
     /// The value above [`DeviceState::RunningRecoveryImage`], which section
     /// 9.2 marks "Reserved" and gives no meaning.
     const RESERVED_STATE: u8 = DeviceState::RunningRecoveryImage as u8 + 1;
 
-    /// A vendor code other than [`ReasonCode::VENDOR_FIRST`] and `u8::MAX`.
-    const VENDOR_CODE: u8 = 0xa5;
+    /// A vendor code other than [`RecoveryReasonCode::VENDOR_UNIQUE_FIRST`] and
+    /// `u8::MAX`.
+    const VENDOR_UNIQUE_CODE: u8 = 0xa5;
 
     /// The lowest reason code above `u8::MAX`, which Table 3 marks
     /// "Reserved". `HIGH_BYTE_REASON` sets only the high byte of the reason
@@ -471,31 +476,32 @@ mod tests {
     const TICKS: u16 = 0x102;
 
     fn reason_bytes(status: &DeviceStatus) -> &[u8] {
-        &status.as_bytes()[offset_of!(DeviceStatus, reason_code)..][..size_of::<ReasonCode>()]
+        &status.as_bytes()[offset_of!(DeviceStatus, recovery_reason_code)..]
+            [..size_of::<RecoveryReasonCode>()]
     }
 
     /// Builds the bytes by hand, so a test of [`DeviceStatus::reported`] does
-    /// not depend on [`DeviceStatus::set_state`].
+    /// not depend on [`DeviceStatus::set_device_status`].
     fn status_bytes(state: u8, raw: u16) -> [u8; DeviceStatus::SIZE] {
         let mut bytes = [0u8; DeviceStatus::SIZE];
-        bytes[offset_of!(DeviceStatus, state)] = state;
-        bytes[offset_of!(DeviceStatus, reason_code)..][..size_of::<ReasonCode>()]
+        bytes[offset_of!(DeviceStatus, device_status)] = state;
+        bytes[offset_of!(DeviceStatus, recovery_reason_code)..][..size_of::<RecoveryReasonCode>()]
             .copy_from_slice(&raw.to_le_bytes());
         bytes
     }
 
     #[test]
     fn reading_the_protocol_error_clears_it() {
-        let mut status = DeviceStatus::pending();
+        let mut status = DeviceStatus::status_pending();
         status.set_protocol_error(ProtocolError::LengthWriteError);
         assert_eq!(
             status.take_protocol_error(),
             ProtocolError::LengthWriteError
         );
-        assert_eq!(status.take_protocol_error(), ProtocolError::NoError);
+        assert_eq!(status.take_protocol_error(), ProtocolError::NoProtocolError);
         assert_eq!(
             status.as_bytes()[offset_of!(DeviceStatus, protocol_error)],
-            ProtocolError::NoError as u8
+            ProtocolError::NoProtocolError as u8
         );
     }
 
@@ -509,58 +515,65 @@ mod tests {
 
     #[test]
     fn a_state_that_carries_no_reason_code_reports_zero() {
-        let mut status = DeviceStatus::pending();
-        let reason = RecoveryReason::MainFirmwareAuthFailure;
-        let code = ReasonCode::spec(reason);
-        status.set_state(ReportedState::BootFailure(code));
+        let mut status = DeviceStatus::status_pending();
+        let reason = RecoveryReason::AuthenticationFailureMainFirmware;
+        let code = RecoveryReasonCode::spec(reason);
+        status.set_device_status(ReportedState::BootFailure(code));
         assert_eq!(status.reported(), ReportedState::BootFailure(code));
-        assert_eq!(reason as u16, MAIN_FIRMWARE_AUTH_FAILURE);
+        assert_eq!(reason as u16, AUTHENTICATION_FAILURE_MAIN_FIRMWARE);
         assert_eq!(
             reason_bytes(&status),
-            MAIN_FIRMWARE_AUTH_FAILURE.to_le_bytes()
+            AUTHENTICATION_FAILURE_MAIN_FIRMWARE.to_le_bytes()
         );
 
-        // Healthy carries no reason code, so set_state writes 0.
-        status.set_state(ReportedState::Healthy);
-        assert_eq!(reason_bytes(&status), [0u8; size_of::<ReasonCode>()]);
+        // DeviceHealthy carries no reason code, so set_device_status writes 0.
+        status.set_device_status(ReportedState::DeviceHealthy);
+        assert_eq!(
+            reason_bytes(&status),
+            [0u8; size_of::<RecoveryReasonCode>()]
+        );
     }
 
     #[test]
-    fn set_state_and_reported_agree_on_every_state() {
-        let code = ReasonCode::vendor(ReasonCode::VENDOR_FIRST).unwrap();
+    fn set_device_status_and_reported_agree_on_every_state() {
+        let code =
+            RecoveryReasonCode::vendor_unique(RecoveryReasonCode::VENDOR_UNIQUE_FIRST).unwrap();
         // Section 9.2: each state and the value of its state field.
         let cases = [
             (ReportedState::StatusPending, 0x0),
-            (ReportedState::Healthy, 0x1),
+            (ReportedState::DeviceHealthy, 0x1),
             (ReportedState::DeviceError, 0x2),
-            (ReportedState::RecoveryModeReady(code), 0x3),
+            (ReportedState::RecoveryMode(code), 0x3),
             (ReportedState::RecoveryPending(code), 0x4),
             (ReportedState::RunningRecoveryImage, 0x5),
             (ReportedState::BootFailure(code), 0xe),
             (ReportedState::FatalError, 0xf),
         ];
         for (reported, value) in cases {
-            let mut status = DeviceStatus::pending();
-            status.set_state(reported);
-            assert_eq!(status.as_bytes()[offset_of!(DeviceStatus, state)], value);
+            let mut status = DeviceStatus::status_pending();
+            status.set_device_status(reported);
+            assert_eq!(
+                status.as_bytes()[offset_of!(DeviceStatus, device_status)],
+                value
+            );
             assert_eq!(status.reported(), reported);
         }
     }
 
     #[test]
     fn reported_returns_no_reason_code_for_a_state_that_carries_none() {
-        // A reason code that Healthy does not carry.
+        // A reason code that DeviceHealthy does not carry.
         let bytes = status_bytes(
-            DeviceState::Healthy as u8,
-            RecoveryReason::KeyManifestMissing as u16,
+            DeviceState::DeviceHealthy as u8,
+            RecoveryReason::MissingOrCorruptKeyManifest as u16,
         );
         let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
-        assert_eq!(status.reported(), ReportedState::Healthy);
+        assert_eq!(status.reported(), ReportedState::DeviceHealthy);
     }
 
     #[test]
     fn tick_heartbeat_stores_the_counter_low_byte_first() {
-        let mut status = DeviceStatus::pending();
+        let mut status = DeviceStatus::status_pending();
         for _ in 0..TICKS {
             status.tick_heartbeat();
         }
@@ -593,13 +606,19 @@ mod tests {
     }
 
     #[test]
-    fn set_state_stores_a_vendor_reason_code_low_byte_first() {
-        let mut status = DeviceStatus::pending();
-        let code = ReasonCode::vendor(VENDOR_CODE).unwrap();
-        status.set_state(ReportedState::BootFailure(code));
-        assert_eq!(reason_bytes(&status), u16::from(VENDOR_CODE).to_le_bytes());
+    fn set_device_status_stores_a_vendor_reason_code_low_byte_first() {
+        let mut status = DeviceStatus::status_pending();
+        let code = RecoveryReasonCode::vendor_unique(VENDOR_UNIQUE_CODE).unwrap();
+        status.set_device_status(ReportedState::BootFailure(code));
+        assert_eq!(
+            reason_bytes(&status),
+            u16::from(VENDOR_UNIQUE_CODE).to_le_bytes()
+        );
         assert_eq!(status.reported(), ReportedState::BootFailure(code));
-        assert_eq!(code.decode(), DecodedReason::Vendor(VENDOR_CODE));
+        assert_eq!(
+            code.decode(),
+            DecodedReason::VendorUnique(VENDOR_UNIQUE_CODE)
+        );
     }
 
     #[test]
@@ -608,14 +627,14 @@ mod tests {
         let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
         assert_eq!(
             status.reported(),
-            ReportedState::BootFailure(ReasonCode(U16::new(HIGH_BYTE_REASON)))
+            ReportedState::BootFailure(RecoveryReasonCode(U16::new(HIGH_BYTE_REASON)))
         );
     }
 
     #[test]
     fn every_table_3_code_decodes_to_the_variant_with_that_number() {
         for raw in 0..=LAST_TABLE_3_CODE {
-            let decoded = ReasonCode(U16::new(raw)).decode();
+            let decoded = RecoveryReasonCode(U16::new(raw)).decode();
             assert!(
                 matches!(decoded, DecodedReason::Spec(reason) if reason as u16 == raw),
                 "{raw:#x} decodes to {decoded:?}"
@@ -625,9 +644,9 @@ mod tests {
 
     #[test]
     fn reason_code_decodes_the_table_3_boundaries() {
-        let decode = |raw| ReasonCode(U16::new(raw)).decode();
+        let decode = |raw| RecoveryReasonCode(U16::new(raw)).decode();
         let first_reserved = LAST_TABLE_3_CODE + 1;
-        let last_reserved = u16::from(ReasonCode::VENDOR_FIRST) - 1;
+        let last_reserved = u16::from(RecoveryReasonCode::VENDOR_UNIQUE_FIRST) - 1;
         assert_eq!(
             decode(LAST_TABLE_3_CODE),
             DecodedReason::Spec(RecoveryReason::FlashlessStreamingBoot)
@@ -641,10 +660,10 @@ mod tests {
             DecodedReason::Reserved(last_reserved)
         );
         assert_eq!(
-            decode(ReasonCode::VENDOR_FIRST.into()),
-            DecodedReason::Vendor(ReasonCode::VENDOR_FIRST)
+            decode(RecoveryReasonCode::VENDOR_UNIQUE_FIRST.into()),
+            DecodedReason::VendorUnique(RecoveryReasonCode::VENDOR_UNIQUE_FIRST)
         );
-        assert_eq!(decode(u8::MAX.into()), DecodedReason::Vendor(u8::MAX));
+        assert_eq!(decode(u8::MAX.into()), DecodedReason::VendorUnique(u8::MAX));
         assert_eq!(
             decode(HIGH_BYTE_REASON),
             DecodedReason::Reserved(HIGH_BYTE_REASON)
@@ -662,7 +681,7 @@ mod tests {
         let status = DeviceStatus::parse(&bytes).unwrap();
         assert_eq!(
             status.reported(),
-            ReportedState::RecoveryModeReady(ReasonCode::spec(
+            ReportedState::RecoveryMode(RecoveryReasonCode::spec(
                 RecoveryReason::FlashlessStreamingBoot
             ))
         );

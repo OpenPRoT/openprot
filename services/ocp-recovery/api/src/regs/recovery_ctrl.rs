@@ -8,14 +8,14 @@
 //!
 //! ```text
 //! RECOVERY_CTRL (RecoveryCtrl)
-//!          +----------------------+
-//! byte 0   | cms                  |  ComponentMemorySpace
-//!          +----------------------+
-//! byte 1   | image_selection      |  ImageSelection
-//!          +----------------------+
-//! byte 2   | activation           |  RecoveryImageActivation, the device
-//!          |                      |  clears the field after activation
-//!          +----------------------+
+//!          +--------------------------+
+//! byte 0   | cms                      |  ComponentMemorySpace
+//!          +--------------------------+
+//! byte 1   | recovery_image_selection |  RecoveryImageSelection
+//!          +--------------------------+
+//! byte 2   | activation               |  RecoveryImageActivation, the device
+//!          |                          |  clears the field after activation
+//!          +--------------------------+
 //! ```
 
 use core::mem::offset_of;
@@ -38,15 +38,15 @@ use crate::error::WireError;
     Debug, Clone, Copy, PartialEq, Eq, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout,
 )]
 #[repr(u8)]
-pub enum ImageSelection {
+pub enum RecoveryImageSelection {
     /// No operation.
     #[default]
     NoOperation = 0x0,
     /// Use the image in the [`ComponentMemorySpace`] the write selects, which
     /// the Recovery Agent filled through the memory window or the FIFO.
-    FromCms = 0x1,
+    UseRecoveryImageFromCms = 0x1,
     /// Use the image the device holds.
-    FromDevice = 0x2,
+    UseRecoveryImageStoredOnDevice = 0x2,
 }
 
 /// The values of the `RECOVERY_CTRL` activation byte.
@@ -58,10 +58,10 @@ pub enum RecoveryImageActivation {
     /// Do not activate the recovery image. The device writes this value back
     /// after the activation the Recovery Agent requested.
     #[default]
-    DoNotActivate = 0x0,
+    DoNotActivateRecoveryImage = 0x0,
     /// The Recovery Agent requests that the device activate the selected
     /// image.
-    Activate = 0xf,
+    ActivateRecoveryImage = 0xf,
 }
 
 // ============================================================================
@@ -74,7 +74,7 @@ pub enum RecoveryImageActivation {
 #[derive(Debug, Clone, Copy, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct RecoveryCtrl {
     cms: ComponentMemorySpace,
-    image_selection: ImageSelection,
+    recovery_image_selection: RecoveryImageSelection,
     activation: RecoveryImageActivation,
 }
 
@@ -89,13 +89,13 @@ impl RecoveryCtrl {
     }
 
     /// Where the Recovery Agent pointed the device for the image.
-    pub fn image_selection(&self) -> ImageSelection {
-        self.image_selection
+    pub fn recovery_image_selection(&self) -> RecoveryImageSelection {
+        self.recovery_image_selection
     }
 
-    /// Returns [`RecoveryImageActivation::Activate`] after the Recovery Agent
-    /// requested an activation, until [`Self::clear_activation`] or a later
-    /// write replaces the value.
+    /// Returns [`RecoveryImageActivation::ActivateRecoveryImage`] after the
+    /// Recovery Agent requested an activation, until [`Self::clear_activation`]
+    /// or a later write replaces the value.
     pub fn activation(&self) -> RecoveryImageActivation {
         self.activation
     }
@@ -118,49 +118,55 @@ impl RecoveryCtrl {
     ///
     /// The activation byte accepts only the [`RecoveryImageActivation`]
     /// values. If the device cleared only the bits the Recovery Agent writes,
-    /// a write of 1 bit of [`RecoveryImageActivation::Activate`] would clear
-    /// that bit of a stored `Activate` and turn the stored value into a value
-    /// the spec does not define, so `apply_agent_write` refuses the write
-    /// instead.
+    /// a write of 1 bit of [`RecoveryImageActivation::ActivateRecoveryImage`]
+    /// would clear that bit of a stored `ActivateRecoveryImage` and turn the
+    /// stored value into a value the spec does not define, so
+    /// `apply_agent_write` refuses the write instead.
     ///
     /// # Errors
     ///
     /// `apply_agent_write` returns [`WireError::UnsupportedParameter`] when
-    /// the image selection byte holds a value that [`ImageSelection`] does
-    /// not define, or when the activation byte holds a value that
+    /// the image selection byte holds a value that [`RecoveryImageSelection`]
+    /// does not define, or when the activation byte holds a value that
     /// [`RecoveryImageActivation`] does not define. A refused write stores no
     /// byte.
     pub fn apply_agent_write(&mut self, bytes: &[u8; Self::SIZE]) -> Result<(), WireError> {
         let command = RecoveryCommand::RecoveryCtrl;
         *self = Self {
             cms: FieldAt::<{ offset_of!(Self, cms) }>::read(bytes),
-            image_selection: decode_field(command, bytes, offset_of!(Self, image_selection))?,
+            recovery_image_selection: decode_field(
+                command,
+                bytes,
+                offset_of!(Self, recovery_image_selection),
+            )?,
             activation: decode_field(command, bytes, offset_of!(Self, activation))?,
         };
         Ok(())
     }
 
-    /// Writes [`RecoveryImageActivation::DoNotActivate`] to the activation
-    /// byte after the device activated the image, so the Recovery Agent reads
-    /// [`RecoveryImageActivation::DoNotActivate`] until it writes
-    /// [`RecoveryImageActivation::Activate`] again.
+    /// Writes [`RecoveryImageActivation::DoNotActivateRecoveryImage`] to the
+    /// activation byte after the device activated the image, so the Recovery
+    /// Agent reads [`RecoveryImageActivation::DoNotActivateRecoveryImage`]
+    /// until it writes [`RecoveryImageActivation::ActivateRecoveryImage`]
+    /// again.
     pub fn clear_activation(&mut self) {
-        self.activation = RecoveryImageActivation::DoNotActivate;
+        self.activation = RecoveryImageActivation::DoNotActivateRecoveryImage;
     }
 }
 
 /// Operations only the Recovery Agent performs.
 impl RecoveryCtrl {
     /// The bytes a Recovery Agent writes to select an image and, with
-    /// [`RecoveryImageActivation::Activate`], to request its activation.
+    /// [`RecoveryImageActivation::ActivateRecoveryImage`], to request its
+    /// activation.
     pub fn agent_write(
         cms: ComponentMemorySpace,
-        selection: ImageSelection,
+        selection: RecoveryImageSelection,
         activation: RecoveryImageActivation,
     ) -> [u8; Self::SIZE] {
         zerocopy::transmute!(Self {
             cms,
-            image_selection: selection,
+            recovery_image_selection: selection,
             activation,
         })
     }
@@ -178,7 +184,7 @@ const _: () = assert!(matches!(
 
 // The byte numbers of section 9.2 are the truth for the field order.
 const _: () = {
-    assert!(offset_of!(RecoveryCtrl, image_selection) == 1);
+    assert!(offset_of!(RecoveryCtrl, recovery_image_selection) == 1);
     assert!(offset_of!(RecoveryCtrl, activation) == 2);
 };
 
@@ -190,28 +196,30 @@ mod tests {
         IMAGE_CMS, OTHER_CMS,
     };
 
-    /// The lowest bit of [`RecoveryImageActivation::Activate`], which the
-    /// spec does not define for the activation byte. See
+    /// The lowest bit of [`RecoveryImageActivation::ActivateRecoveryImage`],
+    /// which the spec does not define for the activation byte. See
     /// [`RecoveryCtrl::apply_agent_write`] for why the device refuses the
     /// write.
-    const UNDEFINED_ACTIVATION: u8 = RecoveryImageActivation::Activate as u8 & 1;
+    const UNDEFINED_ACTIVATION: u8 = RecoveryImageActivation::ActivateRecoveryImage as u8 & 1;
 
-    /// The value above [`ImageSelection::FromDevice`], which the spec marks
-    /// "reserved" for the image selection byte.
-    const RESERVED_IMAGE_SELECTION: u8 = ImageSelection::FromDevice as u8 + 1;
+    /// The value above
+    /// [`RecoveryImageSelection::UseRecoveryImageStoredOnDevice`], which the
+    /// spec marks "reserved" for the image selection byte.
+    const RESERVED_RECOVERY_IMAGE_SELECTION: u8 =
+        RecoveryImageSelection::UseRecoveryImageStoredOnDevice as u8 + 1;
 
     #[test]
     fn agent_write_puts_each_field_in_its_byte() {
         assert_eq!(
             RecoveryCtrl::agent_write(
                 IMAGE_CMS,
-                ImageSelection::FromCms,
-                RecoveryImageActivation::Activate,
+                RecoveryImageSelection::UseRecoveryImageFromCms,
+                RecoveryImageActivation::ActivateRecoveryImage,
             ),
             [
                 IMAGE_CMS.get(),
-                ImageSelection::FromCms as u8,
-                RecoveryImageActivation::Activate as u8,
+                RecoveryImageSelection::UseRecoveryImageFromCms as u8,
+                RecoveryImageActivation::ActivateRecoveryImage as u8,
             ]
         );
     }
@@ -229,21 +237,22 @@ mod tests {
         let mut ctrl = RecoveryCtrl::default();
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
             ComponentMemorySpace::default(),
-            ImageSelection::FromCms,
-            RecoveryImageActivation::DoNotActivate,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
         .unwrap();
 
-        // `IMAGE_CMS` and FromDevice differ from the stored default CMS and
-        // FromCms, so a partial store would show.
+        // `IMAGE_CMS` and UseRecoveryImageStoredOnDevice differ from the stored
+        // default CMS and UseRecoveryImageFromCms, so a partial store would
+        // show.
         let err = assert_write_refused(
             &mut ctrl,
             RecoveryCtrl::apply_agent_write,
             RecoveryCommand::RecoveryCtrl,
             RecoveryCtrl::agent_write(
                 IMAGE_CMS,
-                ImageSelection::FromDevice,
-                RecoveryImageActivation::DoNotActivate,
+                RecoveryImageSelection::UseRecoveryImageStoredOnDevice,
+                RecoveryImageActivation::DoNotActivateRecoveryImage,
             ),
             offset_of!(RecoveryCtrl, activation),
             UNDEFINED_ACTIVATION,
@@ -259,19 +268,28 @@ mod tests {
         let mut ctrl = RecoveryCtrl::default();
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
             IMAGE_CMS,
-            ImageSelection::FromCms,
-            RecoveryImageActivation::Activate,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::ActivateRecoveryImage,
         ))
         .unwrap();
-        assert_eq!(ctrl.activation(), RecoveryImageActivation::Activate);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::ActivateRecoveryImage
+        );
         assert_eq!(ctrl.cms(), IMAGE_CMS);
-        assert_eq!(ctrl.image_selection(), ImageSelection::FromCms);
+        assert_eq!(
+            ctrl.recovery_image_selection(),
+            RecoveryImageSelection::UseRecoveryImageFromCms
+        );
 
         ctrl.clear_activation();
-        assert_eq!(ctrl.activation(), RecoveryImageActivation::DoNotActivate);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::DoNotActivateRecoveryImage
+        );
         assert_eq!(
             ctrl.as_bytes()[offset_of!(RecoveryCtrl, activation)],
-            RecoveryImageActivation::DoNotActivate as u8
+            RecoveryImageActivation::DoNotActivateRecoveryImage as u8
         );
     }
 
@@ -280,20 +298,23 @@ mod tests {
         let mut ctrl = RecoveryCtrl::default();
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
             IMAGE_CMS,
-            ImageSelection::FromCms,
-            RecoveryImageActivation::Activate,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::ActivateRecoveryImage,
         ))
         .unwrap();
 
         // The Recovery Agent writes again before the device activates.
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
             OTHER_CMS,
-            ImageSelection::FromCms,
-            RecoveryImageActivation::DoNotActivate,
+            RecoveryImageSelection::UseRecoveryImageFromCms,
+            RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
         .unwrap();
         assert_eq!(ctrl.cms(), OTHER_CMS);
-        assert_eq!(ctrl.activation(), RecoveryImageActivation::DoNotActivate);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::DoNotActivateRecoveryImage
+        );
     }
 
     #[test]
@@ -301,24 +322,25 @@ mod tests {
         let mut ctrl = RecoveryCtrl::default();
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
             IMAGE_CMS,
-            ImageSelection::FromDevice,
-            RecoveryImageActivation::DoNotActivate,
+            RecoveryImageSelection::UseRecoveryImageStoredOnDevice,
+            RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
         .unwrap();
 
-        // `OTHER_CMS` and Activate differ from the stored `IMAGE_CMS` and
-        // DoNotActivate, so a partial store would show.
+        // `OTHER_CMS` and ActivateRecoveryImage differ from the stored
+        // `IMAGE_CMS` and DoNotActivateRecoveryImage, so a partial store would
+        // show.
         assert_write_refused(
             &mut ctrl,
             RecoveryCtrl::apply_agent_write,
             RecoveryCommand::RecoveryCtrl,
             RecoveryCtrl::agent_write(
                 OTHER_CMS,
-                ImageSelection::NoOperation,
-                RecoveryImageActivation::Activate,
+                RecoveryImageSelection::NoOperation,
+                RecoveryImageActivation::ActivateRecoveryImage,
             ),
-            offset_of!(RecoveryCtrl, image_selection),
-            RESERVED_IMAGE_SELECTION,
+            offset_of!(RecoveryCtrl, recovery_image_selection),
+            RESERVED_RECOVERY_IMAGE_SELECTION,
         );
     }
 }

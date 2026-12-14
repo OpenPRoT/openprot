@@ -3,7 +3,7 @@
 
 //! The error type [`AgentError`] that the Recovery Agent returns.
 
-use openprot_ocp_recovery_api::regs::UndefinedRecoveryState;
+use openprot_ocp_recovery_api::regs::UndefinedDeviceRecoveryStatus;
 use openprot_ocp_recovery_api::{RecoveryCommand, ResponseError};
 
 /// Why a register access of the Recovery Agent fails: the transport fails
@@ -33,11 +33,11 @@ impl<E> From<ResponseError> for AgentError<E> {
 
 /// `?` applies 1 `From` conversion, so `AgentError` needs a `From` impl for
 /// the error of
-/// [`RecoveryStatus::state`](openprot_ocp_recovery_api::regs::RecoveryStatus::state).
+/// [`RecoveryStatus::device_recovery_status`](openprot_ocp_recovery_api::regs::RecoveryStatus::device_recovery_status).
 /// `from` converts through [`ResponseError`], so the api crate keeps the
-/// mapping from `UndefinedRecoveryState` to the `ResponseError` variant.
-impl<E> From<UndefinedRecoveryState> for AgentError<E> {
-    fn from(state: UndefinedRecoveryState) -> Self {
+/// mapping from `UndefinedDeviceRecoveryStatus` to the `ResponseError` variant.
+impl<E> From<UndefinedDeviceRecoveryStatus> for AgentError<E> {
+    fn from(state: UndefinedDeviceRecoveryStatus) -> Self {
         Self::Response(state.into())
     }
 }

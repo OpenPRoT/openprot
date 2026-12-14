@@ -166,7 +166,7 @@ impl RecoveryCommand {
     /// spec, the scope from Table 1, and the `PROT_CAP` bit the device checks.
     #[rustfmt::skip]
     const fn row(self) -> Row {
-        const FIFO_CMS: Capabilities = Capabilities::FIFO_CMS;
+        const FIFO_CMS_SUPPORT: Capabilities = Capabilities::FIFO_CMS_SUPPORT;
         const HARDWARE_STATUS: Capabilities = Capabilities::HARDWARE_STATUS;
         use Access::{ReadOnly, ReadWrite};
         use Length::Fixed;
@@ -186,9 +186,9 @@ impl RecoveryCommand {
             Self::IndirectStatus     => Row::new(ReadOnly,  Fixed(6),          R, None),
             Self::IndirectData       => Row::new(ReadWrite, DATA,              R, None),
             Self::Vendor             => Row::new(ReadWrite, VENDOR,            R, None),
-            Self::IndirectFifoCtrl   => Row::new(ReadWrite, Fixed(6),          R, Some(FIFO_CMS)),
-            Self::IndirectFifoStatus => Row::new(ReadOnly,  Fixed(20),         R, Some(FIFO_CMS)),
-            Self::IndirectFifoData   => Row::new(ReadWrite, DATA,              R, Some(FIFO_CMS)),
+            Self::IndirectFifoCtrl   => Row::new(ReadWrite, Fixed(6),          R, Some(FIFO_CMS_SUPPORT)),
+            Self::IndirectFifoStatus => Row::new(ReadOnly,  Fixed(20),         R, Some(FIFO_CMS_SUPPORT)),
+            Self::IndirectFifoData   => Row::new(ReadWrite, DATA,              R, Some(FIFO_CMS_SUPPORT)),
         }
     }
 

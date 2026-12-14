@@ -9,7 +9,7 @@
 //! ```text
 //! DEVICE_RESET (DeviceReset)
 //!          +----------------------+
-//! byte 0   | reset_control        |  ResetControl, the device clears
+//! byte 0   | reset_control        |  DeviceResetControl, the device clears
 //!          |                      |  the field after the reset
 //!          +----------------------+
 //! byte 1   | forced_recovery      |  ForcedRecovery
@@ -36,7 +36,7 @@ use crate::error::WireError;
     Debug, Clone, Copy, PartialEq, Eq, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout,
 )]
 #[repr(u8)]
-pub enum ResetControl {
+pub enum DeviceResetControl {
     /// No reset.
     #[default]
     NoReset = 0x0,
@@ -60,9 +60,9 @@ pub enum ForcedRecovery {
     #[default]
     NoForcedRecovery = 0x0,
     /// Boot with no local image and stream one over the recovery interface.
-    FlashlessBoot = 0xe,
+    EnterFlashlessBootMode = 0xe,
     /// Enter recovery mode.
-    RecoveryMode = 0xf,
+    EnterRecoveryMode = 0xf,
 }
 
 /// The values of the `DEVICE_RESET` interface control byte.
@@ -73,9 +73,9 @@ pub enum ForcedRecovery {
 pub enum InterfaceControl {
     /// Interface mastering is off, the state at power-on.
     #[default]
-    Disabled = 0x0,
+    DisableInterfaceMastering = 0x0,
     /// The Recovery Agent enables interface mastering.
-    Enabled = 0x1,
+    EnableInterfaceMastering = 0x1,
 }
 
 // ============================================================================
@@ -86,7 +86,7 @@ pub enum InterfaceControl {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct DeviceReset {
-    reset_control: ResetControl,
+    reset_control: DeviceResetControl,
     forced_recovery: ForcedRecovery,
     interface_control: InterfaceControl,
 }
@@ -97,7 +97,7 @@ impl DeviceReset {
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// The reset the Recovery Agent commanded.
-    pub fn reset_control(&self) -> ResetControl {
+    pub fn reset_control(&self) -> DeviceResetControl {
         self.reset_control
     }
 
@@ -132,7 +132,7 @@ impl DeviceReset {
     /// `apply_agent_write` returns [`WireError::UnsupportedParameter`] when a
     /// byte holds a value that the field enum does not define:
     ///
-    /// - [`ResetControl`]: the reset control byte.
+    /// - [`DeviceResetControl`]: the reset control byte.
     /// - [`ForcedRecovery`]: the forced-recovery byte.
     /// - [`InterfaceControl`]: the interface control byte.
     ///
@@ -148,12 +148,12 @@ impl DeviceReset {
         Ok(())
     }
 
-    /// Writes [`ResetControl::NoReset`] to the reset control byte after the
-    /// device performed the reset the Recovery Agent requested. The
+    /// Writes [`DeviceResetControl::NoReset`] to the reset control byte after
+    /// the device performed the reset the Recovery Agent requested. The
     /// forced-recovery and interface bytes keep their values: the spec has
     /// the device clear only the reset control.
     pub fn clear_reset_control(&mut self) {
-        self.reset_control = ResetControl::NoReset;
+        self.reset_control = DeviceResetControl::NoReset;
     }
 }
 
@@ -162,7 +162,7 @@ impl DeviceReset {
     /// The bytes a Recovery Agent writes to request a reset, a forced
     /// recovery mode and the interface mastering state.
     pub fn agent_write(
-        reset: ResetControl,
+        reset: DeviceResetControl,
         forced: ForcedRecovery,
         interface: InterfaceControl,
     ) -> [u8; Self::SIZE] {
@@ -199,9 +199,9 @@ mod tests {
     /// marks "Reserved" for the forced recovery byte.
     const RESERVED_FORCED_RECOVERY: u8 = ForcedRecovery::NoForcedRecovery as u8 + 1;
 
-    /// The value above [`InterfaceControl::Enabled`], which the spec does not
-    /// define for the interface control byte.
-    const UNDEFINED_INTERFACE_CONTROL: u8 = InterfaceControl::Enabled as u8 + 1;
+    /// The value above [`InterfaceControl::EnableInterfaceMastering`], which
+    /// the spec does not define for the interface control byte.
+    const UNDEFINED_INTERFACE_CONTROL: u8 = InterfaceControl::EnableInterfaceMastering as u8 + 1;
 
     #[test]
     fn from_wire_accepts_only_the_exact_length() {
@@ -217,14 +217,14 @@ mod tests {
         // reset.
         assert_eq!(
             DeviceReset::agent_write(
-                ResetControl::ResetManagement,
-                ForcedRecovery::RecoveryMode,
-                InterfaceControl::Disabled,
+                DeviceResetControl::ResetManagement,
+                ForcedRecovery::EnterRecoveryMode,
+                InterfaceControl::DisableInterfaceMastering,
             ),
             [
-                ResetControl::ResetManagement as u8,
-                ForcedRecovery::RecoveryMode as u8,
-                InterfaceControl::Disabled as u8,
+                DeviceResetControl::ResetManagement as u8,
+                ForcedRecovery::EnterRecoveryMode as u8,
+                InterfaceControl::DisableInterfaceMastering as u8,
             ]
         );
     }
@@ -234,19 +234,25 @@ mod tests {
         let mut reset = DeviceReset::default();
         reset
             .apply_agent_write(&DeviceReset::agent_write(
-                ResetControl::ResetManagement,
-                ForcedRecovery::RecoveryMode,
-                InterfaceControl::Enabled,
+                DeviceResetControl::ResetManagement,
+                ForcedRecovery::EnterRecoveryMode,
+                InterfaceControl::EnableInterfaceMastering,
             ))
             .unwrap();
-        assert_eq!(reset.reset_control(), ResetControl::ResetManagement);
-        assert_eq!(reset.forced_recovery(), ForcedRecovery::RecoveryMode);
-        assert_eq!(reset.interface_control(), InterfaceControl::Enabled);
+        assert_eq!(reset.reset_control(), DeviceResetControl::ResetManagement);
+        assert_eq!(reset.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
+        assert_eq!(
+            reset.interface_control(),
+            InterfaceControl::EnableInterfaceMastering
+        );
 
         reset.clear_reset_control();
-        assert_eq!(reset.reset_control(), ResetControl::NoReset);
-        assert_eq!(reset.forced_recovery(), ForcedRecovery::RecoveryMode);
-        assert_eq!(reset.interface_control(), InterfaceControl::Enabled);
+        assert_eq!(reset.reset_control(), DeviceResetControl::NoReset);
+        assert_eq!(reset.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
+        assert_eq!(
+            reset.interface_control(),
+            InterfaceControl::EnableInterfaceMastering
+        );
     }
 
     #[test]
@@ -254,22 +260,22 @@ mod tests {
         let mut reset = DeviceReset::default();
         reset
             .apply_agent_write(&DeviceReset::agent_write(
-                ResetControl::ResetDevice,
+                DeviceResetControl::ResetDevice,
                 ForcedRecovery::NoForcedRecovery,
-                InterfaceControl::Disabled,
+                InterfaceControl::DisableInterfaceMastering,
             ))
             .unwrap();
 
         // The Recovery Agent writes again before the device resets.
         reset
             .apply_agent_write(&DeviceReset::agent_write(
-                ResetControl::NoReset,
-                ForcedRecovery::RecoveryMode,
-                InterfaceControl::Disabled,
+                DeviceResetControl::NoReset,
+                ForcedRecovery::EnterRecoveryMode,
+                InterfaceControl::DisableInterfaceMastering,
             ))
             .unwrap();
-        assert_eq!(reset.reset_control(), ResetControl::NoReset);
-        assert_eq!(reset.forced_recovery(), ForcedRecovery::RecoveryMode);
+        assert_eq!(reset.reset_control(), DeviceResetControl::NoReset);
+        assert_eq!(reset.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
     }
 
     #[test]
@@ -281,9 +287,9 @@ mod tests {
             DeviceReset::apply_agent_write,
             RecoveryCommand::DeviceReset,
             DeviceReset::agent_write(
-                ResetControl::ResetDevice,
+                DeviceResetControl::ResetDevice,
                 ForcedRecovery::NoForcedRecovery,
-                InterfaceControl::Enabled,
+                InterfaceControl::EnableInterfaceMastering,
             ),
             offset_of!(DeviceReset, forced_recovery),
             RESERVED_FORCED_RECOVERY,
@@ -299,9 +305,9 @@ mod tests {
             DeviceReset::apply_agent_write,
             RecoveryCommand::DeviceReset,
             DeviceReset::agent_write(
-                ResetControl::ResetDevice,
-                ForcedRecovery::RecoveryMode,
-                InterfaceControl::Disabled,
+                DeviceResetControl::ResetDevice,
+                ForcedRecovery::EnterRecoveryMode,
+                InterfaceControl::DisableInterfaceMastering,
             ),
             offset_of!(DeviceReset, interface_control),
             UNDEFINED_INTERFACE_CONTROL,
