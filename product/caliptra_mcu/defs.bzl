@@ -17,7 +17,8 @@ def veer_system_config(name, src, **kwargs):
     """Renders a pw_kernel system config for the selected target type.
 
     `src` is a system config template containing `@KERNEL_FLASH_START@`,
-    `@KERNEL_RAM_START@`, `@MCI_BASE@`, `@MBOX_BASE@`, `@SOC_IFC_BASE@`,
+    `@KERNEL_RAM_START@`, `@LARGE_KERNEL_RAM_START@`, `@MCI_BASE@`,
+    `@MBOX_BASE@`, `@SOC_IFC_BASE@`,
     `@I3C_BASE@`, `@HANDOFF_BASE@`, `@STAGING_BASE@`, `@PRIMARY_FLASH_CTRL@`,
     `@SECONDARY_FLASH_CTRL@` and/or the
     placeholders for the MCU mailboxes (`@MCU_MBOX0_BASE@`,
