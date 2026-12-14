@@ -9,9 +9,9 @@
 //!
 //! A Recovery Agent drives the registers over SMBus, I3C or USB. The side
 //! being recovered answers, and the recovery spec calls that side the
-//! Device. The Recovery Agent code and the device code both use this crate.
+//! Device. The Recovery Agent code and the Device code both use this crate.
 //! The crate holds the command codes, the byte layouts, the field
-//! encodings, the payload caps and the rules for which accesses the device
+//! encodings, the payload caps and the rules for which accesses the Device
 //! refuses. The transport framing, such as the
 //! SMBus PEC, and the storage of the register values stay outside, so the
 //! crate builds on the host and needs no kernel.

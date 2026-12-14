@@ -1,0 +1,20 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_test")
+
+# RecoverySequence of the Recovery Agent makes each register access through
+# dispatch_read or dispatch_write of the Recovery Device, which stages the
+# image in RamStaging. The test runs on the host, without a bus, a kernel or
+# QEMU.
+rust_test(
+    name = "ocp_recovery_image_push_test",
+    srcs = ["image_push.rs"],
+    edition = "2024",
+    deps = [
+        "//services/ocp-recovery/agent:ocp_recovery_agent",
+        "//services/ocp-recovery/api:ocp_recovery_api",
+        "//services/ocp-recovery/loopback:ocp_recovery_loopback",
+        "//util/io",
+    ],
+)
