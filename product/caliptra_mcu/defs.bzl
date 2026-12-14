@@ -50,7 +50,7 @@ def veer_system_config(name, src, **kwargs):
         outs = [name + ".json5"],
         cmd = "$(execpath {}) $(execpath {}) $(execpath {}) $@".format(tool, values, src),
         tools = [tool],
-        **kwargs
+        **kwargs,
     )
 
 def veer_system_image(name, visibility = None, tags = None, soc_images = None, **kwargs):
@@ -86,7 +86,7 @@ def _veer_images(image_rule, name, visibility, tags, soc_images = None, **kwargs
             # Those of the other products are built when something names them.
             tags = (tags or []) + ([] if product == _DEFAULT_PRODUCT else ["manual"]),
             visibility = visibility,
-            **kwargs
+            **kwargs,
         )
 
     def by_product(suffix = ""):

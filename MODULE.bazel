@@ -6,13 +6,26 @@ module(
     version = "0.0.1",
 )
 
-bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "pigweed")
-bazel_dep(name = "platforms", version = "1.0.0")
-bazel_dep(name = "rules_rust", version = "0.70.0")
-bazel_dep(name = "rules_rust_mdbook", version = "0.70.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_rust_mdbook", version = "0.75.0")
+
+# Pigweed's host clang toolchain enables `-Wundef -Werror`, which rejects the
+# `#if` on undefined CFG_TARGET_OS_* macros when rules_rust_mdbook's bundled
+# `psm` crate preprocesses its assembly (same workaround as `rust_mdbook_plugins`
+# below).
+single_version_override(
+    module_name = "rules_rust_mdbook",
+    patch_strip = 1,
+    patches = [
+        "//third_party/rules_rust_mdbook:psm_no_undef.patch",
+    ],
+)
+
 bazel_dep(name = "rules_platform", version = "0.1.0")
-bazel_dep(name = "rules_python", version = "1.8.3")
+bazel_dep(name = "rules_python", version = "2.4.6")
 bazel_dep(name = "ureg")
 bazel_dep(name = "caliptra_deps", version = "0.0.0")
 local_path_override(
@@ -27,7 +40,7 @@ local_path_override(
 # has Pigweed's IPC test handler read the request before it responds.
 git_override(
     module_name = "pigweed",
-    commit = "33d735794671e427fdb7aca620519180009cb0a9",
+    commit = "85c24d3190133090b7a94f245c6b5036f39fb885",
     patch_strip = 1,
     patches = [
         "//third_party/pigweed:channel_respond_after_read.patch",
@@ -52,7 +65,7 @@ register_toolchains(
     "@pw_rust_toolchains//:all",
 )
 
-crate = use_extension("@rules_rust//crate_universe:extension.bzl", "crate")
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 crate.from_cargo(
     name = "rust_crates",
     cargo_lockfile = "//third_party/crates_io:Cargo.lock",

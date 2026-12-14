@@ -79,5 +79,5 @@ def app_no_panics_test(name, image, **kwargs):
         name = name,
         # `system_image` compiles its apps in a private `<name>.apps` target.
         apps = image + ".apps",
-        **kwargs
+        **kwargs,
     )

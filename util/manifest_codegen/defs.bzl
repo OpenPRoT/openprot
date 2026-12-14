@@ -115,5 +115,5 @@ def manifest_codegen(name, template, codegen_mnemonic, progress_message, deps, a
         name = name,
         srcs = [":{}.src".format(name)],
         deps = deps,
-        **kwargs
+        **kwargs,
     )

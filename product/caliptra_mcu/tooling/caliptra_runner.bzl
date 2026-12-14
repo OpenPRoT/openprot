@@ -91,7 +91,7 @@ def caliptra_boot_artifact(name, interface = "emulator", tags = None, target_com
         interface = interface,
         tags = _interface_tags(tags, interface),
         target_compatible_with = target_compatible_with,
-        **kwargs
+        **kwargs,
     )
 
 def _caliptra_mcu_image_impl(ctx):
@@ -227,7 +227,7 @@ def caliptra_mcu_image(
         mcu_rom = mcu_rom.format(interface),
         tags = _interface_tags(tags, interface),
         target_compatible_with = target_compatible_with,
-        **kwargs
+        **kwargs,
     )
 
 def _mcu_image_label(mcu_image, interface):
@@ -309,7 +309,7 @@ def caliptra_test(
             env = test_env,
             tags = iface_tags,
             target_compatible_with = _INTERFACE_COMPAT[iface],
-            **kwargs
+            **kwargs,
         )
 
 def caliptra_on_device_test(
@@ -324,5 +324,5 @@ def caliptra_on_device_test(
         crate_root = "//product/caliptra_mcu/tooling:on_device_test.rs",
         interfaces = interfaces,
         mcu_image = mcu_image,
-        **kwargs
+        **kwargs,
     )
