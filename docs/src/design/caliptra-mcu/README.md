@@ -31,7 +31,9 @@ Interface), the block that holds the MCU's control and status registers. The
 kernel then restarts the watchdog that the ROM started once a second.
 
 The services of the runtime image carry MCTP over I3C: an I3C server, an MCTP
-server and an MCTP control responder.
+server and an MCTP control responder. A system info server answers requests
+for the version of the ROM's handoff table, the firmware boot type and the ROM
+capabilities.
 [`system.json5.tmpl`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/runtime/system.json5.tmpl)
 lists them.
 

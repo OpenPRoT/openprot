@@ -1,0 +1,45 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# The wire format, server and client of the system info service. It builds
+# and tests on the host.
+rust_library(
+    name = "system_info",
+    srcs = ["lib.rs"],
+    crate_name = "veer_system_info",
+    edition = "2024",
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:handoff",
+        "//util/transport",
+    ],
+)
+
+rust_test(
+    name = "system_info_test",
+    crate = ":system_info",
+)
+
+# The server process. Its system config maps the ROM table and gives it a
+# wait group `wg` and a channel handler `system_info`.
+rust_process(
+    name = "system_info_server",
+    srcs = ["server_main.rs"],
+    codegen_crate_name = "system_info_server_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        ":system_info",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:handoff",
+        "//util/service",
+        "//util/transport",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
