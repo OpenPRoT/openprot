@@ -171,10 +171,10 @@ pub fn prot_cap_with_test_defaults(capabilities: Capabilities) -> ProtCap {
 
 /// A read of `DEVICE_STATUS` with the state and the reason code of
 /// `reported`, `error` in the protocol error field, and the other fields of
-/// [`DeviceStatus::pending`].
+/// [`DeviceStatus::status_pending`].
 pub fn device_status(reported: ReportedState, error: ProtocolError) -> ExpectedRegisterAccess {
-    let mut status = DeviceStatus::pending();
-    status.set_state(reported);
+    let mut status = DeviceStatus::status_pending();
+    status.set_device_status(reported);
     status.set_protocol_error(error);
     ExpectedRegisterAccess::Read(RecoveryCommand::DeviceStatus, status.as_bytes().to_vec())
 }
@@ -226,8 +226,8 @@ pub const fn max_transfer_size(entry_count: u32) -> MaxTransferSize {
 /// The push refusal tests need region types other than code and a max
 /// transfer size of 0 or above the usable capacity.
 /// `IndirectFifoStatus::code_region` builds only a code region and refuses
-/// those sizes, so `fifo_status_with` writes the bytes itself.
-pub fn fifo_status_with(
+/// those sizes, so `indirect_fifo_status_with` writes the bytes itself.
+pub fn indirect_fifo_status_with(
     fill: FifoFill,
     region: FifoRegionType,
     fifo_size: FifoSize,
@@ -252,7 +252,11 @@ pub fn fifo_status_with(
 
 /// `INDIRECT_FIFO_CTRL` bytes: the CMS in byte 0, the reset byte, then the
 /// image size in entries, little endian.
-pub fn fifo_ctrl_bytes(cms: ComponentMemorySpace, reset: FifoReset, image_size: u32) -> Vec<u8> {
+pub fn indirect_fifo_ctrl_bytes(
+    cms: ComponentMemorySpace,
+    reset: FifoReset,
+    image_size: u32,
+) -> Vec<u8> {
     let mut bytes = vec![cms.get(), reset as u8];
     bytes.extend_from_slice(&image_size.to_le_bytes());
     bytes

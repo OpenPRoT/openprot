@@ -59,11 +59,11 @@ bitflags::bitflags! {
         const DEVICE_STATUS = 1 << 4;
         /// The device serves `INDIRECT_CTRL`, `INDIRECT_STATUS` and
         /// `INDIRECT_DATA`.
-        const MEMORY_ACCESS = 1 << 5;
+        const RECOVERY_MEMORY_ACCESS = 1 << 5;
         /// The device can use a recovery image it stores (C-image).
-        const LOCAL_C_IMAGE = 1 << 6;
+        const LOCAL_C_IMAGE_SUPPORT = 1 << 6;
         /// The Recovery Agent may push a recovery image to the device.
-        const PUSH_C_IMAGE = 1 << 7;
+        const PUSH_C_IMAGE_SUPPORT = 1 << 7;
         /// The device disables bus mastering at power-on, so device firmware
         /// cannot block the recovery interface (section 8.3.3).
         const INTERFACE_ISOLATION = 1 << 8;
@@ -75,7 +75,7 @@ bitflags::bitflags! {
         const FLASHLESS_BOOT = 1 << 11;
         /// The device serves `INDIRECT_FIFO_CTRL`, `INDIRECT_FIFO_STATUS` and
         /// `INDIRECT_FIFO_DATA`.
-        const FIFO_CMS = 1 << 12;
+        const FIFO_CMS_SUPPORT = 1 << 12;
     }
 }
 
@@ -83,6 +83,9 @@ bitflags::bitflags! {
 ///
 /// The device latches the code and clears it when the Recovery Agent reads
 /// `DEVICE_STATUS`.
+// The spec names the values 0x0 "No Protocol Error" and 0xFF
+// "General Protocol Error", so the variant names end with the enum name.
+#[allow(clippy::enum_variant_names)]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, TryFromBytes, IntoBytes, Immutable, KnownLayout,
 )]
@@ -90,7 +93,7 @@ bitflags::bitflags! {
 pub enum ProtocolError {
     /// No protocol error.
     #[default]
-    NoError = 0x0,
+    NoProtocolError = 0x0,
     /// The command is not supported, or the Recovery Agent wrote a read-only
     /// command.
     UnsupportedCommand = 0x1,
@@ -101,7 +104,7 @@ pub enum ProtocolError {
     /// The PEC of the transaction did not match.
     CrcError = 0x4,
     /// Catch-all for errors the other codes do not classify.
-    General = 0xff,
+    GeneralProtocolError = 0xff,
 }
 
 /// The component memory space (CMS) index, which the CMS field of
@@ -305,7 +308,7 @@ mod tests {
 
     #[test]
     fn image_cms_is_no_valid_byte_of_the_enum_fields() {
-        assert!(decode_byte::<ImageSelection>(IMAGE_CMS.get()).is_none());
+        assert!(decode_byte::<RecoveryImageSelection>(IMAGE_CMS.get()).is_none());
         assert!(decode_byte::<RecoveryImageActivation>(IMAGE_CMS.get()).is_none());
         assert!(decode_byte::<FifoReset>(IMAGE_CMS.get()).is_none());
     }

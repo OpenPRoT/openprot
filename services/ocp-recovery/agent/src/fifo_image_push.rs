@@ -264,7 +264,8 @@ pub enum FifoPushProgress {
     /// The downstream device may still hold the last chunk in the FIFO. After
     /// the caller writes the activation to `RECOVERY_CTRL`,
     /// [`read_recovery_status`](crate::read_recovery_status) reports the
-    /// recovery state, such as `Successful` or `AuthenticationError`.
+    /// recovery state, such as `RecoverySuccessful` or
+    /// `RecoveryImageAuthenticationError`.
     Pushed,
 }
 
@@ -284,7 +285,7 @@ pub enum FifoPushWait {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingWrite {
     /// `INDIRECT_FIFO_CTRL` with the FIFO reset and the image size.
-    FifoCtrl,
+    IndirectFifoCtrl,
     /// A chunk of `entry_count` FIFO entries to `INDIRECT_FIFO_DATA`.
     Chunk { entry_count: FifoEntryCount },
 }
@@ -292,7 +293,7 @@ enum PendingWrite {
 impl PendingWrite {
     const fn command(self) -> RecoveryCommand {
         match self {
-            Self::FifoCtrl => RecoveryCommand::IndirectFifoCtrl,
+            Self::IndirectFifoCtrl => RecoveryCommand::IndirectFifoCtrl,
             Self::Chunk { .. } => RecoveryCommand::IndirectFifoData,
         }
     }
@@ -326,9 +327,9 @@ impl ChunkLimit {
 /// The access the next [`FifoImagePush::step`] makes, or the end of the push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    WriteFifoCtrl,
-    ReadFifoCtrl,
-    ReadFifoStatus,
+    WriteIndirectFifoCtrl,
+    ReadIndirectFifoCtrl,
+    ReadIndirectFifoStatus,
     WriteChunk { chunk_limit: ChunkLimit },
     ReadDeviceStatus(PendingWrite),
     Failed,
@@ -465,7 +466,7 @@ impl<'a> FifoImagePush<'a> {
             cms,
             size,
             cap,
-            phase: Phase::WriteFifoCtrl,
+            phase: Phase::WriteIndirectFifoCtrl,
             pushed_entry_count: FifoEntryCount::new(0),
         })
     }
@@ -473,7 +474,7 @@ impl<'a> FifoImagePush<'a> {
     /// The count of FIFO entries that the downstream device took so far.
     /// After each chunk write, `FifoImagePush` reads `DEVICE_STATUS` and adds
     /// the entries of the chunk only when the read reports
-    /// [`ProtocolError::NoError`].
+    /// [`ProtocolError::NoProtocolError`].
     ///
     /// After an error that ends the push, the device may hold more entries
     /// than `pushed_entry_count`, so the caller cannot resume the push at
@@ -541,9 +542,9 @@ impl<'a> FifoImagePush<'a> {
         scratch: &mut [u8],
     ) -> Result<FifoPushProgress, FifoPushError<R::Error>> {
         match self.phase {
-            Phase::WriteFifoCtrl => self.write_fifo_ctrl(regs),
-            Phase::ReadFifoCtrl => self.read_fifo_ctrl(regs),
-            Phase::ReadFifoStatus => self.read_fifo_status(regs),
+            Phase::WriteIndirectFifoCtrl => self.write_indirect_fifo_ctrl(regs),
+            Phase::ReadIndirectFifoCtrl => self.read_indirect_fifo_ctrl(regs),
+            Phase::ReadIndirectFifoStatus => self.read_indirect_fifo_status(regs),
             Phase::WriteChunk { chunk_limit } => self.write_chunk(regs, scratch, chunk_limit),
             Phase::ReadDeviceStatus(pending) => self.check_device_status(regs, pending),
             Phase::Failed => Err(FifoPushError::PushFailed),
@@ -551,16 +552,16 @@ impl<'a> FifoImagePush<'a> {
         }
     }
 
-    fn write_fifo_ctrl<R: RegisterAccess>(
+    fn write_indirect_fifo_ctrl<R: RegisterAccess>(
         &mut self,
         regs: &mut R,
     ) -> Result<FifoPushProgress, FifoPushError<R::Error>> {
         let bytes = IndirectFifoCtrl::agent_write(self.cms, FifoReset::Reset, self.size);
         write_register(regs, RecoveryCommand::IndirectFifoCtrl, &bytes)?;
-        Ok(self.advance(Phase::ReadDeviceStatus(PendingWrite::FifoCtrl)))
+        Ok(self.advance(Phase::ReadDeviceStatus(PendingWrite::IndirectFifoCtrl)))
     }
 
-    fn read_fifo_ctrl<R: RegisterAccess>(
+    fn read_indirect_fifo_ctrl<R: RegisterAccess>(
         &mut self,
         regs: &mut R,
     ) -> Result<FifoPushProgress, FifoPushError<R::Error>> {
@@ -583,7 +584,7 @@ impl<'a> FifoImagePush<'a> {
         if ctrl.reset_requested() {
             return Ok(FifoPushProgress::Waiting(FifoPushWait::FifoResetPending));
         }
-        Ok(self.advance(Phase::ReadFifoStatus))
+        Ok(self.advance(Phase::ReadIndirectFifoStatus))
     }
 
     /// Checks the region type, the max transfer size and the FIFO size
@@ -591,7 +592,7 @@ impl<'a> FifoImagePush<'a> {
     /// [`FifoPushProgress::Waiting`], for a region the Recovery Agent does not
     /// write, a chunk limit of 0 entries, or a FIFO that a chunk with
     /// [`FifoChunkCap::FifoSize`] would not fill.
-    fn read_fifo_status<R: RegisterAccess>(
+    fn read_indirect_fifo_status<R: RegisterAccess>(
         &mut self,
         regs: &mut R,
     ) -> Result<FifoPushProgress, FifoPushError<R::Error>> {
@@ -619,8 +620,8 @@ impl<'a> FifoImagePush<'a> {
 
     /// The chunk limit with [`FifoChunkCap::FifoSize`]: the FIFO size, after
     /// the checks that every chunk of the rest of the image fills the FIFO.
-    /// `read_fifo_status` runs before every chunk, so the checks cover a device
-    /// that reports a different FIFO size during the push.
+    /// `read_indirect_fifo_status` runs before every chunk, so the checks cover
+    /// a device that reports a different FIFO size during the push.
     fn fifo_size_limit<E>(
         &self,
         status: &IndirectFifoStatus,
@@ -687,19 +688,19 @@ impl<'a> FifoImagePush<'a> {
             Err(error) => return Err(self.fail(error.into())),
         };
         let error = status.protocol_error();
-        if error != ProtocolError::NoError {
+        if error != ProtocolError::NoProtocolError {
             let command = pending.command();
             return Err(self.fail(FifoPushError::Protocol { command, error }));
         }
         match pending {
-            PendingWrite::FifoCtrl => Ok(self.advance(Phase::ReadFifoCtrl)),
+            PendingWrite::IndirectFifoCtrl => Ok(self.advance(Phase::ReadIndirectFifoCtrl)),
             PendingWrite::Chunk { entry_count } => {
                 // `chunk_entry_count` keeps a chunk within the rest of the
                 // image, so the sum stays at most `size` and does not
                 // saturate.
                 self.pushed_entry_count = self.pushed_entry_count.saturating_add(entry_count);
                 if self.pushed_entry_count < self.size {
-                    Ok(self.advance(Phase::ReadFifoStatus))
+                    Ok(self.advance(Phase::ReadIndirectFifoStatus))
                 } else {
                     self.phase = Phase::Pushed;
                     Ok(FifoPushProgress::Pushed)
@@ -719,11 +720,12 @@ impl<'a> FifoImagePush<'a> {
     }
 
     /// How many entries of the image the push has not written. In
-    /// `ReadFifoStatus` and `WriteChunk`, `pushed_entry_count` is below
+    /// `ReadIndirectFifoStatus` and `WriteChunk`, `pushed_entry_count` is below
     /// `size`, so the subtraction leaves at least 1 and does not saturate:
-    /// `new` refuses a size of 0, `read_fifo_ctrl` sets `ReadFifoStatus` with
-    /// `pushed_entry_count` at 0, and `check_device_status` sets
-    /// `ReadFifoStatus` only while `pushed_entry_count` is below `size`.
+    /// `new` refuses a size of 0, `read_indirect_fifo_ctrl` sets
+    /// `ReadIndirectFifoStatus` with `pushed_entry_count` at 0, and
+    /// `check_device_status` sets `ReadIndirectFifoStatus` only while
+    /// `pushed_entry_count` is below `size`.
     fn remaining_entry_count(&self) -> FifoEntryCount {
         self.size.saturating_sub(self.pushed_entry_count)
     }
@@ -759,8 +761,8 @@ mod tests {
 
     use super::*;
     use crate::script::{
-        self, fifo_ctrl_bytes, fifo_size, fifo_status_with, max_transfer_size, BrokenImage,
-        BusFault, ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage,
+        self, fifo_size, indirect_fifo_ctrl_bytes, indirect_fifo_status_with, max_transfer_size,
+        BrokenImage, BusFault, ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage,
         FIFO_SIZE_ENTRY_COUNT,
     };
 
@@ -809,22 +811,23 @@ mod tests {
 
     /// `FifoImagePush` reads only the protocol error and no state, so
     /// `device_status_read` passes `StatusPending`, the state that
-    /// `DeviceStatus::pending` holds, and `error` to [`script::device_status`].
+    /// `DeviceStatus::status_pending` holds, and `error` to
+    /// [`script::device_status`].
     fn device_status_read(error: ProtocolError) -> ExpectedRegisterAccess {
         script::device_status(ReportedState::StatusPending, error)
     }
 
     /// The `INDIRECT_FIFO_CTRL` readback of [`CMS`] and [`IMAGE_ENTRY_COUNT`]
     /// with the reset byte as given.
-    fn fifo_ctrl_readback(reset: FifoReset) -> ExpectedRegisterAccess {
+    fn indirect_fifo_ctrl_readback(reset: FifoReset) -> ExpectedRegisterAccess {
         ExpectedRegisterAccess::Read(
             RecoveryCommand::IndirectFifoCtrl,
-            fifo_ctrl_bytes(CMS, reset, IMAGE_ENTRY_COUNT),
+            indirect_fifo_ctrl_bytes(CMS, reset, IMAGE_ENTRY_COUNT),
         )
     }
 
-    fn fifo_status(fill: FifoFill) -> ExpectedRegisterAccess {
-        fifo_status_with(
+    fn indirect_fifo_status(fill: FifoFill) -> ExpectedRegisterAccess {
+        indirect_fifo_status_with(
             fill,
             FifoRegionType::Code,
             fifo_size(FIFO_SIZE_ENTRY_COUNT),
@@ -832,10 +835,10 @@ mod tests {
         )
     }
 
-    fn fifo_ctrl_write() -> ExpectedRegisterAccess {
+    fn indirect_fifo_ctrl_write() -> ExpectedRegisterAccess {
         ExpectedRegisterAccess::Write(
             RecoveryCommand::IndirectFifoCtrl,
-            fifo_ctrl_bytes(CMS, FifoReset::Reset, IMAGE_ENTRY_COUNT),
+            indirect_fifo_ctrl_bytes(CMS, FifoReset::Reset, IMAGE_ENTRY_COUNT),
         )
     }
 
@@ -850,11 +853,11 @@ mod tests {
     /// `INDIRECT_FIFO_CTRL` write, the `DEVICE_STATUS` read without a
     /// protocol error, and the readback after the device cleared the reset
     /// byte.
-    fn fifo_ctrl_accesses() -> [ExpectedRegisterAccess; 3] {
+    fn indirect_fifo_ctrl_accesses() -> [ExpectedRegisterAccess; 3] {
         [
-            fifo_ctrl_write(),
-            device_status_read(ProtocolError::NoError),
-            fifo_ctrl_readback(FifoReset::Idle),
+            indirect_fifo_ctrl_write(),
+            device_status_read(ProtocolError::NoProtocolError),
+            indirect_fifo_ctrl_readback(FifoReset::Idle),
         ]
     }
 
@@ -881,10 +884,10 @@ mod tests {
         }
     }
 
-    /// The steps of [`fifo_ctrl_accesses`]. Each step returns `Continue`, and
-    /// the push has written no entry yet.
-    fn fifo_ctrl_steps() -> impl Iterator<Item = PushStep> {
-        fifo_ctrl_accesses()
+    /// The steps of [`indirect_fifo_ctrl_accesses`]. Each step returns
+    /// `Continue`, and the push has written no entry yet.
+    fn indirect_fifo_ctrl_steps() -> impl Iterator<Item = PushStep> {
+        indirect_fifo_ctrl_accesses()
             .into_iter()
             .map(|access| push_step(access, FifoPushProgress::Continue, 0))
     }
@@ -914,13 +917,16 @@ mod tests {
 
     /// The command and the accesses up to and including the write, for the
     /// `INDIRECT_FIFO_CTRL` write and for the first `INDIRECT_FIFO_DATA`
-    /// write. The `INDIRECT_FIFO_DATA` write follows [`fifo_ctrl_accesses`]
-    /// and a read of an empty FIFO.
+    /// write. The `INDIRECT_FIFO_DATA` write follows
+    /// [`indirect_fifo_ctrl_accesses`] and a read of an empty FIFO.
     fn accesses_up_to_each_write() -> [(RecoveryCommand, Vec<ExpectedRegisterAccess>); 2] {
-        let mut up_to_chunk = Vec::from(fifo_ctrl_accesses());
-        up_to_chunk.extend([fifo_status(FifoFill::Empty), first_chunk_write()]);
+        let mut up_to_chunk = Vec::from(indirect_fifo_ctrl_accesses());
+        up_to_chunk.extend([indirect_fifo_status(FifoFill::Empty), first_chunk_write()]);
         [
-            (RecoveryCommand::IndirectFifoCtrl, vec![fifo_ctrl_write()]),
+            (
+                RecoveryCommand::IndirectFifoCtrl,
+                vec![indirect_fifo_ctrl_write()],
+            ),
             (RecoveryCommand::IndirectFifoData, up_to_chunk),
         ]
     }
@@ -995,26 +1001,26 @@ mod tests {
             FifoEntryCount::new(IMAGE_ENTRY_COUNT - MAX_TRANSFER_ENTRY_COUNT);
         // `pushed_entry_count` counts a chunk once the `DEVICE_STATUS` read
         // after the chunk reports no protocol error.
-        let mut steps: Vec<PushStep> = fifo_ctrl_steps().collect();
+        let mut steps: Vec<PushStep> = indirect_fifo_ctrl_steps().collect();
         steps.extend([
             push_step(
-                fifo_status(FifoFill::NotEmpty),
+                indirect_fifo_status(FifoFill::NotEmpty),
                 Waiting(FifoPushWait::FifoNotEmpty),
                 0,
             ),
-            push_step(fifo_status(FifoFill::Empty), Continue, 0),
+            push_step(indirect_fifo_status(FifoFill::Empty), Continue, 0),
             push_step(
                 first_chunk_write(),
                 ChunkWritten(first_chunk_entry_count),
                 0,
             ),
             push_step(
-                device_status_read(ProtocolError::NoError),
+                device_status_read(ProtocolError::NoProtocolError),
                 Continue,
                 MAX_TRANSFER_ENTRY_COUNT,
             ),
             push_step(
-                fifo_status(FifoFill::Empty),
+                indirect_fifo_status(FifoFill::Empty),
                 Continue,
                 MAX_TRANSFER_ENTRY_COUNT,
             ),
@@ -1027,7 +1033,7 @@ mod tests {
                 MAX_TRANSFER_ENTRY_COUNT,
             ),
             push_step(
-                device_status_read(ProtocolError::NoError),
+                device_status_read(ProtocolError::NoProtocolError),
                 Pushed,
                 IMAGE_ENTRY_COUNT,
             ),
@@ -1124,8 +1130,8 @@ mod tests {
     fn chunk_write_bus_fault_ends_the_push() {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
-        let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-            fifo_status(FifoFill::Empty),
+        let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+            indirect_fifo_status(FifoFill::Empty),
             ExpectedRegisterAccess::BusFault(RecoveryCommand::IndirectFifoData),
         ]));
         let lost = FifoPushError::Register(AgentError::Access {
@@ -1142,12 +1148,12 @@ mod tests {
     }
 
     #[test]
-    fn fifo_ctrl_write_bus_fault_then_the_write_repeats() {
+    fn indirect_fifo_ctrl_write_bus_fault_then_the_write_repeats() {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
         let mut device = ScriptedDevice::new([
             ExpectedRegisterAccess::BusFault(RecoveryCommand::IndirectFifoCtrl),
-            fifo_ctrl_write(),
+            indirect_fifo_ctrl_write(),
         ]);
         let lost = FifoPushError::Register(AgentError::Access {
             command: RecoveryCommand::IndirectFifoCtrl,
@@ -1174,7 +1180,7 @@ mod tests {
                         error: BusFault,
                     },
                 ),
-                short_read(device_status_read(ProtocolError::NoError)),
+                short_read(device_status_read(ProtocolError::NoProtocolError)),
             ];
             for (status_read, error) in cases {
                 let image = VecImage(IMAGE.to_vec());
@@ -1201,14 +1207,14 @@ mod tests {
         let other_size = IMAGE_ENTRY_COUNT - 1;
         let cases = [
             (
-                fifo_ctrl_bytes(other_cms, FifoReset::Idle, IMAGE_ENTRY_COUNT),
+                indirect_fifo_ctrl_bytes(other_cms, FifoReset::Idle, IMAGE_ENTRY_COUNT),
                 FifoPushError::CmsMismatch {
                     written: CMS,
                     read_back: other_cms,
                 },
             ),
             (
-                fifo_ctrl_bytes(CMS, FifoReset::Idle, other_size),
+                indirect_fifo_ctrl_bytes(CMS, FifoReset::Idle, other_size),
                 FifoPushError::ImageSizeMismatch {
                     written_size: FifoEntryCount::new(IMAGE_ENTRY_COUNT),
                     read_back_size: FifoEntryCount::new(other_size),
@@ -1219,10 +1225,10 @@ mod tests {
             let image = VecImage(IMAGE.to_vec());
             let mut push = push_of(&image);
             let mut device = ScriptedDevice::new([
-                fifo_ctrl_write(),
-                device_status_read(ProtocolError::NoError),
+                indirect_fifo_ctrl_write(),
+                device_status_read(ProtocolError::NoProtocolError),
                 ExpectedRegisterAccess::Read(RecoveryCommand::IndirectFifoCtrl, readback),
-                fifo_ctrl_readback(FifoReset::Idle),
+                indirect_fifo_ctrl_readback(FifoReset::Idle),
             ]);
             assert_eq!(run(&mut push, &mut device), Err(error));
             let mut scratch = [0u8; SCRATCH_BYTES];
@@ -1242,15 +1248,19 @@ mod tests {
         run_steps(
             &mut push,
             &[
-                push_step(fifo_ctrl_write(), Continue, 0),
-                push_step(device_status_read(ProtocolError::NoError), Continue, 0),
+                push_step(indirect_fifo_ctrl_write(), Continue, 0),
                 push_step(
-                    fifo_ctrl_readback(FifoReset::Reset),
+                    device_status_read(ProtocolError::NoProtocolError),
+                    Continue,
+                    0,
+                ),
+                push_step(
+                    indirect_fifo_ctrl_readback(FifoReset::Reset),
                     Waiting(FifoPushWait::FifoResetPending),
                     0,
                 ),
-                push_step(fifo_ctrl_readback(FifoReset::Idle), Continue, 0),
-                push_step(fifo_status(FifoFill::Empty), Continue, 0),
+                push_step(indirect_fifo_ctrl_readback(FifoReset::Idle), Continue, 0),
+                push_step(indirect_fifo_status(FifoFill::Empty), Continue, 0),
             ],
         );
     }
@@ -1259,12 +1269,12 @@ mod tests {
     fn readback_length_mismatch_then_the_readback_repeats() {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
-        let (short, error) = short_read(fifo_ctrl_readback(FifoReset::Idle));
+        let (short, error) = short_read(indirect_fifo_ctrl_readback(FifoReset::Idle));
         let mut device = ScriptedDevice::new([
-            fifo_ctrl_write(),
-            device_status_read(ProtocolError::NoError),
+            indirect_fifo_ctrl_write(),
+            device_status_read(ProtocolError::NoProtocolError),
             short,
-            fifo_ctrl_readback(FifoReset::Idle),
+            indirect_fifo_ctrl_readback(FifoReset::Idle),
         ]);
         assert_eq!(
             run(&mut push, &mut device),
@@ -1279,14 +1289,14 @@ mod tests {
     }
 
     #[test]
-    fn fifo_status_length_mismatch_then_the_read_repeats() {
+    fn indirect_fifo_status_length_mismatch_then_the_read_repeats() {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
-        let (short, error) = short_read(fifo_status(FifoFill::Empty));
+        let (short, error) = short_read(indirect_fifo_status(FifoFill::Empty));
         let mut device = ScriptedDevice::new(
-            fifo_ctrl_accesses()
+            indirect_fifo_ctrl_accesses()
                 .into_iter()
-                .chain([short, fifo_status(FifoFill::Empty)]),
+                .chain([short, indirect_fifo_status(FifoFill::Empty)]),
         );
         assert_eq!(
             run(&mut push, &mut device),
@@ -1314,21 +1324,23 @@ mod tests {
         let cases = [
             (FifoRegionType::Code, WritesChunk),
             (FifoRegionType::Log, RefusesRegion),
-            (FifoRegionType::VendorWriteOnly, WritesChunk),
-            (FifoRegionType::VendorReadOnly, RefusesRegion),
-            (FifoRegionType::Unsupported, RefusesRegion),
+            (FifoRegionType::VendorDefinedRegionWriteOnly, WritesChunk),
+            (FifoRegionType::VendorDefinedRegionReadOnly, RefusesRegion),
+            (FifoRegionType::UnsupportedRegion, RefusesRegion),
         ];
         for (region, outcome) in cases {
             let image = VecImage(IMAGE.to_vec());
             let mut push = push_of(&image);
-            let status = fifo_status_with(
+            let status = indirect_fifo_status_with(
                 FifoFill::Empty,
                 region,
                 fifo_size(FIFO_SIZE_ENTRY_COUNT),
                 max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
             );
-            let mut script: Vec<ExpectedRegisterAccess> =
-                fifo_ctrl_accesses().into_iter().chain([status]).collect();
+            let mut script: Vec<ExpectedRegisterAccess> = indirect_fifo_ctrl_accesses()
+                .into_iter()
+                .chain([status])
+                .collect();
             if let WritesChunk = outcome {
                 script.push(first_chunk_write());
             }
@@ -1420,12 +1432,12 @@ mod tests {
                 FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap).unwrap();
             // The second status lets the push write a chunk. With
             // `FifoChunkCap::UsableCapacity` the max transfer size of
-            // `fifo_status` caps the chunk. With `FifoChunkCap::FifoSize` the
-            // FIFO and the max transfer size hold the whole image, so the
-            // chunk holds the whole image.
+            // `indirect_fifo_status` caps the chunk. With
+            // `FifoChunkCap::FifoSize` the FIFO and the max transfer size hold
+            // the whole image, so the chunk holds the whole image.
             let usable = match case.cap {
-                FifoChunkCap::UsableCapacity => fifo_status(FifoFill::Empty),
-                FifoChunkCap::FifoSize => fifo_status_with(
+                FifoChunkCap::UsableCapacity => indirect_fifo_status(FifoFill::Empty),
+                FifoChunkCap::FifoSize => indirect_fifo_status_with(
                     FifoFill::Empty,
                     FifoRegionType::Code,
                     fifo_size(IMAGE_ENTRY_COUNT),
@@ -1441,19 +1453,20 @@ mod tests {
             // empty bit first would return `FifoPushWait::FifoNotEmpty`. The
             // script holds no chunk write before the second status, so a
             // chunk write after the first status fails the script.
-            let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-                fifo_status_with(
-                    FifoFill::NotEmpty,
-                    case.region,
-                    case.fifo_size,
-                    case.max_transfer_size,
-                ),
-                usable,
-                ExpectedRegisterAccess::Write(
-                    RecoveryCommand::IndirectFifoData,
-                    IMAGE[..chunk_bytes].to_vec(),
-                ),
-            ]));
+            let mut device =
+                ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+                    indirect_fifo_status_with(
+                        FifoFill::NotEmpty,
+                        case.region,
+                        case.fifo_size,
+                        case.max_transfer_size,
+                    ),
+                    usable,
+                    ExpectedRegisterAccess::Write(
+                        RecoveryCommand::IndirectFifoData,
+                        IMAGE[..chunk_bytes].to_vec(),
+                    ),
+                ]));
             assert_eq!(run(&mut push, &mut device), Err(case.error));
             let mut scratch = [0u8; SCRATCH_BYTES];
             assert_eq!(
@@ -1544,18 +1557,19 @@ mod tests {
             let mut push =
                 FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap).unwrap();
             let chunk_bytes = entry_count_bytes(case.chunk_entry_count);
-            let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-                fifo_status_with(
-                    FifoFill::Empty,
-                    FifoRegionType::Code,
-                    fifo_size(case.fifo_size_entry_count),
-                    max_transfer_size(case.max_transfer_entry_count),
-                ),
-                ExpectedRegisterAccess::Write(
-                    RecoveryCommand::IndirectFifoData,
-                    IMAGE[..chunk_bytes].to_vec(),
-                ),
-            ]));
+            let mut device =
+                ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+                    indirect_fifo_status_with(
+                        FifoFill::Empty,
+                        FifoRegionType::Code,
+                        fifo_size(case.fifo_size_entry_count),
+                        max_transfer_size(case.max_transfer_entry_count),
+                    ),
+                    ExpectedRegisterAccess::Write(
+                        RecoveryCommand::IndirectFifoData,
+                        IMAGE[..chunk_bytes].to_vec(),
+                    ),
+                ]));
             let mut scratch = [0u8; SCRATCH_BYTES];
             assert_eq!(
                 step_past_continue(&mut push, &mut device, &mut scratch),
@@ -1575,8 +1589,8 @@ mod tests {
     fn a_chunk_ends_at_the_last_whole_entry_the_scratch_buffer_holds() {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
-        let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-            fifo_status(FifoFill::Empty),
+        let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+            indirect_fifo_status(FifoFill::Empty),
             ExpectedRegisterAccess::Write(
                 RecoveryCommand::IndirectFifoData,
                 IMAGE[..ENTRY_BYTES].to_vec(),
@@ -1601,8 +1615,8 @@ mod tests {
             FifoChunkCap::FifoSize,
         )
         .unwrap();
-        let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-            fifo_status_with(
+        let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+            indirect_fifo_status_with(
                 FifoFill::Empty,
                 FifoRegionType::Code,
                 fifo_size(IMAGE_ENTRY_COUNT),
@@ -1643,8 +1657,8 @@ mod tests {
             FifoChunkCap::FifoSize,
         )
         .unwrap();
-        let mut device = ScriptedDevice::new(fifo_ctrl_accesses().into_iter().chain([
-            fifo_status_with(
+        let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
+            indirect_fifo_status_with(
                 FifoFill::Empty,
                 FifoRegionType::Code,
                 fifo_size(FIRST_FIFO_ENTRY_COUNT),
@@ -1654,8 +1668,8 @@ mod tests {
                 RecoveryCommand::IndirectFifoData,
                 IMAGE[..first_chunk_bytes].to_vec(),
             ),
-            device_status_read(ProtocolError::NoError),
-            fifo_status_with(
+            device_status_read(ProtocolError::NoProtocolError),
+            indirect_fifo_status_with(
                 FifoFill::Empty,
                 FifoRegionType::Code,
                 fifo_size(IMAGE_ENTRY_COUNT),
@@ -1681,9 +1695,9 @@ mod tests {
         let image = VecImage(IMAGE.to_vec());
         let mut push = push_of(&image);
         let mut device = ScriptedDevice::new(
-            fifo_ctrl_accesses()
+            indirect_fifo_ctrl_accesses()
                 .into_iter()
-                .chain([fifo_status(FifoFill::Empty), first_chunk_write()]),
+                .chain([indirect_fifo_status(FifoFill::Empty), first_chunk_write()]),
         );
         let mut short = vec![0u8; ENTRY_BYTES - 1];
         assert_eq!(
@@ -1707,9 +1721,9 @@ mod tests {
         };
         let mut push = push_of(&image);
         let mut device = ScriptedDevice::new(
-            fifo_ctrl_accesses()
+            indirect_fifo_ctrl_accesses()
                 .into_iter()
-                .chain([fifo_status(FifoFill::Empty)]),
+                .chain([indirect_fifo_status(FifoFill::Empty)]),
         );
         let fault = FifoPushError::ImageRead(ByteReadError::Storage);
         assert_eq!(run(&mut push, &mut device), Err(fault));

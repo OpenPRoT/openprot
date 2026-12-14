@@ -4,7 +4,7 @@
 //! The reads of `PROT_CAP`, `DEVICE_STATUS` and `RECOVERY_STATUS`.
 
 use openprot_ocp_recovery_api::regs::{
-    DeviceStatus, ImageIndex, ProtCap, RecoveryState, RecoveryStatus,
+    DeviceRecoveryStatus, DeviceStatus, ProtCap, RecoveryImageIndex, RecoveryStatus,
 };
 // The read functions return `ResponseError` only through `?`, so only the
 // doc links and the tests name the type.
@@ -26,7 +26,7 @@ use crate::{AgentError, RegisterAccess};
 ///   with [`PROT_CAP_MAGIC`](openprot_ocp_recovery_api::regs::PROT_CAP_MAGIC).
 /// - [`ResponseError::ProtCapMajorVersionMismatch`]: the major version
 ///   differs from
-///   [`PROT_CAP_VERSION_MAJOR`](openprot_ocp_recovery_api::regs::PROT_CAP_VERSION_MAJOR).
+///   [`PROT_CAP_MAJOR_VERSION`](openprot_ocp_recovery_api::regs::PROT_CAP_MAJOR_VERSION).
 ///   A response with another minor version parses.
 ///
 /// When the transport does not complete the read of `PROT_CAP`,
@@ -73,22 +73,22 @@ pub fn read_device_status<R: RegisterAccess>(
 /// `read_recovery_status` returns [`AgentError::Response`] with
 /// [`ResponseError::LengthMismatch`] for a response of a length other than
 /// [`RecoveryStatus::SIZE`], and with
-/// [`ResponseError::UndefinedRecoveryState`] for a state the spec does not
-/// define.
+/// [`ResponseError::UndefinedDeviceRecoveryStatus`] for a state the spec does
+/// not define.
 ///
 /// When the transport does not complete the read of `RECOVERY_STATUS`,
 /// `read_recovery_status` returns [`AgentError::Access`].
 pub fn read_recovery_status<R: RegisterAccess>(
     regs: &mut R,
-) -> Result<(RecoveryState, ImageIndex), AgentError<R::Error>> {
+) -> Result<(DeviceRecoveryStatus, RecoveryImageIndex), AgentError<R::Error>> {
     let status: RecoveryStatus = read_register(regs)?;
-    let state = status.state()?;
-    Ok((state, status.image()))
+    let state = status.device_recovery_status()?;
+    Ok((state, status.recovery_image_index()))
 }
 
 #[cfg(test)]
 mod tests {
-    use openprot_ocp_recovery_api::regs::{ReasonCode, RecoveryReason, ReportedState};
+    use openprot_ocp_recovery_api::regs::{RecoveryReason, RecoveryReasonCode, ReportedState};
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
     use zerocopy::IntoBytes;
 
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn read_prot_cap_returns_the_capabilities_the_device_advertises() {
-        let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE;
+        let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE_SUPPORT;
         let cap = prot_cap_with_test_defaults(capabilities);
         let result = read_scripted(RecoveryCommand::ProtCap, cap.as_bytes(), read_prot_cap);
         assert_eq!(result.unwrap().capabilities(), capabilities);
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn read_prot_cap_refuses_another_magic_string() {
-        let cap = prot_cap_with_test_defaults(Capabilities::PUSH_C_IMAGE);
+        let cap = prot_cap_with_test_defaults(Capabilities::PUSH_C_IMAGE_SUPPORT);
         // `PROT_CAP_MAGIC` ("OCP RECV") with byte 0 changed to 'X' (0x58).
         let wrong_magic = *b"XCP RECV";
         let mut response = cap.as_bytes().to_vec();
@@ -146,7 +146,7 @@ mod tests {
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
             result.unwrap().reported(),
-            ReportedState::RecoveryModeReady(ReasonCode::spec(
+            ReportedState::RecoveryMode(RecoveryReasonCode::spec(
                 RecoveryReason::FlashlessStreamingBoot
             ))
         );
@@ -176,7 +176,10 @@ mod tests {
         );
         assert_eq!(
             result.unwrap(),
-            (RecoveryState::AwaitingImage, ImageIndex::new(2).unwrap())
+            (
+                DeviceRecoveryStatus::AwaitingRecoveryImage,
+                RecoveryImageIndex::new(2).unwrap()
+            )
         );
     }
 
@@ -191,12 +194,12 @@ mod tests {
             &[UNDEFINED_STATE, 0x00],
             read_recovery_status,
         );
-        // Only `RecoveryStatus::state` builds an `UndefinedRecoveryState`, so
-        // the test compares the state bits.
+        // Only `RecoveryStatus::device_recovery_status` builds an
+        // `UndefinedDeviceRecoveryStatus`, so the test compares the state bits.
         assert!(
             matches!(
                 result,
-                Err(AgentError::Response(ResponseError::UndefinedRecoveryState(state)))
+                Err(AgentError::Response(ResponseError::UndefinedDeviceRecoveryStatus(state)))
                     if state.get() == UNDEFINED_STATE
             ),
             "{result:?}"

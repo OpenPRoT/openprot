@@ -6,7 +6,7 @@
 //! refuses a response from the device.
 
 use crate::command::RecoveryCommand;
-use crate::regs::{ProtocolError, UndefinedRecoveryState, PROT_CAP_MAGIC};
+use crate::regs::{ProtocolError, UndefinedDeviceRecoveryStatus, PROT_CAP_MAGIC};
 
 /// Why the device refuses an access from the Recovery Agent.
 ///
@@ -79,7 +79,7 @@ impl From<WireError> for ProtocolError {
 /// Why the Recovery Agent refuses a response from the device.
 ///
 /// [`RecoveryRegister::parse`](crate::regs::RecoveryRegister::parse) returns
-/// every variant except [`ResponseError::UndefinedRecoveryState`].
+/// every variant except [`ResponseError::UndefinedDeviceRecoveryStatus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseError {
     /// The response carried a length that the command table does not allow
@@ -98,19 +98,19 @@ pub enum ResponseError {
     /// [`PROT_CAP_MAGIC`].
     ProtCapMagicMismatch([u8; PROT_CAP_MAGIC.len()]),
     /// `PROT_CAP` carried the major version the variant holds instead of
-    /// [`PROT_CAP_VERSION_MAJOR`](crate::regs::PROT_CAP_VERSION_MAJOR).
+    /// [`PROT_CAP_MAJOR_VERSION`](crate::regs::PROT_CAP_MAJOR_VERSION).
     ProtCapMajorVersionMismatch(u8),
     /// The state bits of `RECOVERY_STATUS` held the value the variant holds,
     /// which the spec does not define.
-    UndefinedRecoveryState(UndefinedRecoveryState),
+    UndefinedDeviceRecoveryStatus(UndefinedDeviceRecoveryStatus),
 }
 
-/// [`RecoveryStatus::state`](crate::regs::RecoveryStatus::state) returns
-/// [`UndefinedRecoveryState`], so a function that returns `ResponseError`
-/// converts the result with `?`.
-impl From<UndefinedRecoveryState> for ResponseError {
-    fn from(state: UndefinedRecoveryState) -> Self {
-        Self::UndefinedRecoveryState(state)
+/// [`RecoveryStatus::device_recovery_status`](crate::regs::RecoveryStatus::device_recovery_status)
+/// returns [`UndefinedDeviceRecoveryStatus`], so a function that returns
+/// `ResponseError` converts the result with `?`.
+impl From<UndefinedDeviceRecoveryStatus> for ResponseError {
+    fn from(state: UndefinedDeviceRecoveryStatus) -> Self {
+        Self::UndefinedDeviceRecoveryStatus(state)
     }
 }
 
@@ -122,7 +122,7 @@ impl ResponseError {
             Self::ProtCapMagicMismatch(_) | Self::ProtCapMajorVersionMismatch(_) => {
                 RecoveryCommand::ProtCap
             }
-            Self::UndefinedRecoveryState(_) => RecoveryCommand::RecoveryStatus,
+            Self::UndefinedDeviceRecoveryStatus(_) => RecoveryCommand::RecoveryStatus,
         }
     }
 }
@@ -157,7 +157,7 @@ impl core::fmt::Display for ResponseError {
             Self::ProtCapMajorVersionMismatch(major) => {
                 write!(f, "{command:?} response carries major version {major}")
             }
-            Self::UndefinedRecoveryState(state) => {
+            Self::UndefinedDeviceRecoveryStatus(state) => {
                 let bits = state.get();
                 write!(f, "{command:?} response holds state 0x{bits:x}")
             }
@@ -193,7 +193,7 @@ mod tests {
         );
         // State 0x4, which section 9.2 does not define, with image index 0.
         let status = RecoveryStatus::read_from_bytes(&[0x4, 0x00]).unwrap();
-        let undefined_state = ResponseError::from(status.state().unwrap_err());
+        let undefined_state = ResponseError::from(status.device_recovery_status().unwrap_err());
         assert_eq!(undefined_state.command(), RecoveryCommand::RecoveryStatus);
         assert_eq!(
             undefined_state.to_string(),
