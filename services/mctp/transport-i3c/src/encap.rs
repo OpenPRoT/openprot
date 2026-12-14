@@ -35,12 +35,7 @@
 use mctp::{Error, Result};
 use openprot_mctp_api::MCTP_HEADER_LEN;
 
-use util_pec::{Pec, SoftwarePec};
-
-/// R/W# bit of the address byte for a controller write (to this target).
-const WRITE: u8 = 0;
-/// R/W# bit of the address byte for a controller read (of this target).
-const READ: u8 = 1;
+use util_pec::{address_byte, Direction, Pec, SoftwarePec};
 
 /// SMBus PEC: CRC-8 with polynomial 0x07, zero seed, no reflection, by the
 /// default [`SoftwarePec`] engine.
@@ -55,19 +50,14 @@ pub fn smbus_pec(data: &[u8]) -> u8 {
 /// default [`SoftwarePec`] engine.
 ///
 /// `addr_byte` is the 7-bit target address shifted left once with the transfer's
-/// R/W# bit in bit 0 (see [`addr_byte`]).
+/// R/W# bit in bit 0 (see [`address_byte`]).
 pub fn transfer_pec(addr_byte: u8, packet: &[u8]) -> u8 {
     transfer_pec_with(&SoftwarePec, addr_byte, packet)
 }
 
 /// [`transfer_pec`] with the CRC computed by `pec`.
 pub fn transfer_pec_with(pec: &impl Pec, addr_byte: u8, packet: &[u8]) -> u8 {
-    pec.update(pec.update(0, &[addr_byte]), packet)
-}
-
-/// The address byte of a transfer: 7-bit address plus the R/W# bit.
-const fn addr_byte(addr: u8, rnw: u8) -> u8 {
-    (addr << 1) | rnw
+    util_pec::transfer_pec(pec, addr_byte, packet)
 }
 
 /// The largest MTU this crate uses (254): the ceiling on what `I3cSender::get_mtu`
@@ -151,7 +141,8 @@ pub fn decode_write_with<'f>(pec: &impl Pec, own_addr: u8, frame: &'f [u8]) -> R
     }
 
     let (received, packet) = frame.split_last().ok_or(Error::InvalidInput)?;
-    if packet.is_empty() || transfer_pec_with(pec, addr_byte(own_addr, WRITE), packet) != *received
+    if packet.is_empty()
+        || transfer_pec_with(pec, address_byte(own_addr, Direction::Write), packet) != *received
     {
         return Err(Error::InvalidInput);
     }
@@ -218,7 +209,11 @@ impl<P: Pec> MctpI3cEncap<P> {
             .ok_or(Error::NoSpace)?
             .copy_from_slice(packet);
 
-        let crc = transfer_pec_with(&self.pec, addr_byte(self.own_addr, READ), packet);
+        let crc = transfer_pec_with(
+            &self.pec,
+            address_byte(self.own_addr, Direction::Read),
+            packet,
+        );
         *out.get_mut(packet.len()).ok_or(Error::NoSpace)? = crc;
 
         Ok(framed)

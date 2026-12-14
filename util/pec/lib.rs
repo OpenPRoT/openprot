@@ -13,6 +13,10 @@
 //! An engine only *computes* the CRC. A controller that generates and checks the
 //! PEC itself needs the transport to leave the byte out, which an engine cannot
 //! express, and is not covered here.
+//!
+//! The PEC of an I3C private transfer covers the address byte before the data.
+//! [`address_byte`] builds that byte and [`transfer_pec`] computes the PEC, so
+//! each transport calls the same code.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -75,6 +79,38 @@ impl Pec for SoftwarePec {
     }
 }
 
+/// The CRC before the first byte, as the [`Pec::update`] doc gives it.
+const SEED: u8 = 0;
+
+/// The R/W# bit of an address byte, which the bus puts in bit 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Direction {
+    /// The controller writes to the target.
+    Write = 0,
+    /// The controller reads from the target.
+    Read = 1,
+}
+
+/// The address byte that opens a transfer: the 7-bit `address` in bits 1 to 7
+/// and the R/W# bit of `direction` in bit 0.
+///
+/// `address` has to fit in 7 bits, because the shift drops bit 7 of a larger
+/// value.
+#[must_use]
+pub const fn address_byte(address: u8, direction: Direction) -> u8 {
+    (address << 1) | direction as u8
+}
+
+/// PEC of one transfer: CRC-8 over the address byte, then `data`.
+///
+/// The address byte is the address phase of the transfer and not part of
+/// `data`, so the transport passes the byte (see [`address_byte`]).
+#[must_use]
+pub fn transfer_pec(pec: &impl Pec, address_byte: u8, data: &[u8]) -> u8 {
+    pec.update(pec.update(SEED, &[address_byte]), data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +135,28 @@ mod tests {
         let whole = SoftwarePec.update(0, b"123456789");
         let split = SoftwarePec.update(SoftwarePec.update(0, b"1234"), b"56789");
         assert_eq!(whole, split);
+    }
+
+    #[test]
+    fn address_byte_holds_the_address_in_bits_1_to_7_and_the_r_w_bit_in_bit_0() {
+        assert_eq!(address_byte(0x52, Direction::Write), 0xa4);
+        assert_eq!(address_byte(0x52, Direction::Read), 0xa5);
+    }
+
+    #[test]
+    fn address_byte_keeps_every_bit_of_the_largest_7_bit_address() {
+        assert_eq!(address_byte(0x7f, Direction::Write), 0xfe);
+        assert_eq!(address_byte(0x7f, Direction::Read), 0xff);
+    }
+
+    #[test]
+    fn transfer_pec_covers_the_address_byte_then_the_data() {
+        let data = [0x01, 0x02, 0x03, 0x04];
+        // CRC-8/SMBUS of the bytes 0x10, 0x01, 0x02, 0x03, 0x04.
+        assert_eq!(transfer_pec(&SoftwarePec, 0x10, &data), 0xd1);
+        assert_ne!(
+            transfer_pec(&SoftwarePec, 0x10, &data),
+            transfer_pec(&SoftwarePec, 0x11, &data)
+        );
     }
 }
