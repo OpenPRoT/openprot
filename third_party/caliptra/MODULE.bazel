@@ -7,15 +7,20 @@ module(
     compatibility_level = 0,
 )
 
-bazel_dep(name = "rules_rust", version = "0.68.1")
+bazel_dep(name = "rules_rust", version = "0.75.0")
 
-crate = use_extension("@rules_rust//crate_universe:extension.bzl", "crate")
+# rules_rust >= 0.75.0 requires non-root Bzlmod modules to ship checked-in
+# cargo-bazel-lock.json files. After changing crates_io/*/Cargo.toml or crate
+# annotations below, repin from inside third_party/caliptra/ (see
+# crates_io/README.md for the full command) and update the root MODULE.bazel.lock.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
 # Caliptra embedded crate workspace — caliptra-domain-specific crates resolved
 # for both host (proc macros / build scripts) and embedded triples.
 crate.from_cargo(
     name = "rust_caliptra_crates",
     cargo_lockfile = "//crates_io/embedded:Cargo.lock",
+    lockfile = "//crates_io/embedded:cargo-bazel-lock.json",
     manifests = ["//crates_io/embedded:Cargo.toml"],
     supported_platform_triples = [
         "aarch64-unknown-linux-gnu",
@@ -57,6 +62,7 @@ crate.annotation(
 crate.from_cargo(
     name = "rust_caliptra_crates_host",
     cargo_lockfile = "//crates_io/host:Cargo.lock",
+    lockfile = "//crates_io/host:cargo-bazel-lock.json",
     manifests = ["//crates_io/host:Cargo.toml"],
     supported_platform_triples = [
         "aarch64-unknown-linux-gnu",

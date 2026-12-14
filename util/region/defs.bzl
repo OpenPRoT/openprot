@@ -28,5 +28,5 @@ def app_regions(name, app_name = "", process_name = None, system_config = None, 
         app_name = app_name,
         process_name = process_name if process_name else "",
         system_config = system_config,
-        **kwargs
+        **kwargs,
     )

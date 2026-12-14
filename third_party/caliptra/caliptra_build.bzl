@@ -123,7 +123,7 @@ def caliptra_objcopy(name, src, out = None, format = "binary", rom_size = None, 
         outs = [out],
         cmd = cmd,
         tools = [_LLVM_OBJCOPY],
-        **kwargs
+        **kwargs,
     )
 
 # ---------------------------------------------------------------------------
@@ -159,7 +159,7 @@ def caliptra_rom_package(name, rom_elf, out = None, packager = None, **kwargs):
             elf = rom_elf,
         ),
         tools = [packager],
-        **kwargs
+        **kwargs,
     )
 
 # ---------------------------------------------------------------------------
@@ -198,7 +198,7 @@ def caliptra_firmware_bundle(name, fmc, runtime, out = None, bundler = None, **k
             fmc = fmc,
             runtime = runtime,
         ),
-        **kwargs
+        **kwargs,
     )
 
 # ---------------------------------------------------------------------------
@@ -223,7 +223,7 @@ def caliptra_linker_script(name, generator, out, args = [], **kwargs):
         outs = [out],
         cmd = " ".join(["$(location {gen})".format(gen = generator)] + args + ["> $@"]),
         tools = [generator],
-        **kwargs
+        **kwargs,
     )
 
 # ---------------------------------------------------------------------------
@@ -300,5 +300,5 @@ def caliptra_firmware_binary(
         proc_macro_deps = proc_macro_deps,
         aliases = aliases,
         rustc_flags = all_rustc_flags,
-        **kwargs
+        **kwargs,
     )

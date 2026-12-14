@@ -58,3 +58,24 @@ Crates referenced from BOTH workspaces (currently `bitfield`,
 alias layer in `third_party/caliptra/BUILD.bazel` — not the raw
 `@rust_caliptra_crates*//:<name>` label — or they will trigger
 cross-workspace TypeId mismatches.
+
+## Updating `cargo-bazel-lock.json` lockfiles
+
+`rules_rust >= 0.75.0` requires non-root Bzlmod modules (such as
+`caliptra_deps`, loaded via `local_path_override` from the root
+`MODULE.bazel`) to check in `cargo-bazel-lock.json` files because
+`crate_universe` does not support repinning across module boundaries.
+
+Whenever you edit `embedded/Cargo.toml`, `embedded/Cargo.lock`,
+`host/Cargo.toml`, `host/Cargo.lock`, or the `crate` annotations in
+`../MODULE.bazel`, repin from inside `third_party/caliptra/` (so
+`caliptra_deps` is evaluated as the root module) and then refresh the
+repository root `MODULE.bazel.lock`:
+
+```bash
+(cd third_party/caliptra && \
+  bazelisk query --repo_env=CARGO_BAZEL_REPIN=true \
+    '@rust_caliptra_crates//:BUILD.bazel + @rust_caliptra_crates_host//:BUILD.bazel' && \
+  rm -f MODULE.bazel.lock)
+bazelisk mod deps --lockfile_mode=update
+```

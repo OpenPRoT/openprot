@@ -39,7 +39,7 @@ def app_pin_claims(name, app_name = "", process_name = "", system_config = None,
         app_name = app_name,
         process_name = process_name,
         system_config = system_config,
-        **kwargs
+        **kwargs,
     )
 
 def _kernel_pin_routes_src_impl(ctx):
@@ -114,5 +114,5 @@ def kernel_pin_routes(name, system_config, **kwargs):
         deps = [
             "//target/ast10x0/peripherals",
         ],
-        **kwargs
+        **kwargs,
     )

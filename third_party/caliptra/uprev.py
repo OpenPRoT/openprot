@@ -769,11 +769,21 @@ def _do_bump_transaction(
     print("")
     print("------------------------------------------------------------")
     print("  Next steps:")
-    print("    1. Check if overlay BUILD files need updating")
+    print(
+        "    1. Repin the Caliptra crate_universe lockfiles and root MODULE.bazel.lock:"
+    )
+    print(
+        "       (cd third_party/caliptra &&"
+        " bazelisk query --repo_env=CARGO_BAZEL_REPIN=true"
+        " '@rust_caliptra_crates//:BUILD.bazel + @rust_caliptra_crates_host//:BUILD.bazel'"
+        " && rm -f MODULE.bazel.lock)"
+    )
+    print("       bazelisk mod deps --lockfile_mode=update")
+    print("    2. Check if overlay BUILD files need updating")
     print("       (upstream may have added/removed source files)")
-    print("    2. Verify the build:")
+    print("    3. Verify the build:")
     print("       bazel test //product/caliptra_mcu/...")
-    print("    3. Run tests and commit the changes")
+    print("    4. Run tests and commit the changes")
     print("============================================================")
     return 0
 
