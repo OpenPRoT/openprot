@@ -20,26 +20,16 @@ local_path_override(
     path = "third_party/caliptra",
 )
 
-# Local patch to pw_kernel's VeeR PIC code (see third_party/pigweed/):
-# veer_pic_gateways.patch makes the PIC gateways level-triggered and active
-# high explicitly, as caliptra-mcu-sw's PIC driver does.
-# veer_pic_claim.patch drops the MEICPCT write from the external-interrupt
-# claim, which traps as an illegal instruction on the Caliptra FPGA's VeeR core;
-# caliptra-mcu-sw's VeeR kernel reads MEIHAP directly.
-# multi_process_app_entry.patch looks up the process entry point with `get`
-# in the entry point generated for a `multi_process_app`, so the app has no
-# panic path.
+# Local patch to pw_kernel (see third_party/pigweed/):
 # channel_respond_after_read.patch has `channel_respond` return Unavailable
 # for a transaction the handler has not read, so a response to a transaction
-# that the initiator cancelled does not land in the next transaction.
+# that the initiator cancelled does not land in the next transaction. It also
+# has Pigweed's IPC test handler read the request before it responds.
 git_override(
     module_name = "pigweed",
-    commit = "e21bf7763475a456efdcc49dafb651ef952b3be1",
+    commit = "33d735794671e427fdb7aca620519180009cb0a9",
     patch_strip = 1,
     patches = [
-        "//third_party/pigweed:veer_pic_gateways.patch",
-        "//third_party/pigweed:veer_pic_claim.patch",
-        "//third_party/pigweed:multi_process_app_entry.patch",
         "//third_party/pigweed:channel_respond_after_read.patch",
     ],
     remote = "https://pigweed.googlesource.com/pigweed/pigweed",

@@ -3,7 +3,7 @@
 
 //! I3C target-mode server facade.
 //!
-//! A single, narrow trait — [`I3cTarget`](crate::i3c_hardware::I3cTarget) — that each
+//! A single, narrow trait — [`I3cTarget`] — that each
 //! controller implements **directly on top of its own register interface**
 //! (ast10x0, caliptra-mcu, …). It is a *deep module*: the FIFO mechanics, ISR
 //! bodies, dynamic-address assignment, and IBI sequencing all live inside each

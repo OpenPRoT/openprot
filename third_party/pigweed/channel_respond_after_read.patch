@@ -95,3 +95,15 @@ index beb5f93..972648d 100644
      /// - [`Error::PermissionDenied`]: `buffer` does not reference a valid memory
      ///   region in this processes' address space.
      pub fn channel_respond(object_handle: u32, buffer: *mut u8, buffer_len: usize) -> isize;
+diff --git a/pw_kernel/tests/ipc/user/handler.rs b/pw_kernel/tests/ipc/user/handler.rs
+index 04bf383..0a37c8d 100644
+--- a/pw_kernel/tests/ipc/user/handler.rs
++++ b/pw_kernel/tests/ipc/user/handler.rs
+@@ -39,6 +39,7 @@ fn handle_user_signal_round_trip() -> Result<()> {
+     }
+ 
+     syscall::object_set_peer_user_signal(handle::IPC, false)?;
++    syscall::channel_read(handle::IPC, 0, &mut [0u8; 0])?;
+     syscall::channel_respond(handle::IPC, &[0u8; 0])?;
+     Ok(())
+ }
