@@ -98,17 +98,42 @@ struct StableOwnerKeyTable {
 
 const _: () = assert!(size_of::<StableOwnerKeyTable>() == 132);
 
-/// Where the ROM got the runtime image.
+/// Where the ROM got the runtime image. The discriminant is the value that
+/// the ROM writes to the table.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirmwareBootType {
     /// The ROM did not record the source.
-    Unknown,
+    Unknown = 0,
     /// The ROM loaded the image from flash.
-    Flash,
+    Flash = 1,
     /// The image was streamed through the OCP recovery interface.
-    Streaming,
+    Streaming = 2,
     /// The ROM loaded the image over the network.
-    Network,
+    Network = 3,
+}
+
+impl TryFrom<u8> for FirmwareBootType {
+    type Error = BootTypeError;
+
+    /// Decodes a value that the ROM writes to the table. Fails with
+    /// [`BootTypeError::Invalid`] if it is not one.
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Unknown),
+            1 => Ok(Self::Flash),
+            2 => Ok(Self::Streaming),
+            3 => Ok(Self::Network),
+            _ => Err(BootTypeError::Invalid(value)),
+        }
+    }
+}
+
+impl From<FirmwareBootType> for u8 {
+    /// The value that the ROM writes to the table.
+    fn from(boot_type: FirmwareBootType) -> Self {
+        boot_type as u8
+    }
 }
 
 impl FirmwareBootType {
@@ -220,17 +245,11 @@ impl<'a> Handoff<'a> {
     }
 
     /// Where the ROM got the runtime image.
-    pub const fn firmware_boot_type(&self) -> Result<FirmwareBootType, BootTypeError> {
+    pub fn firmware_boot_type(&self) -> Result<FirmwareBootType, BootTypeError> {
         if self.rom.minor_version < FIRMWARE_BOOT_TYPE_MINOR_VERSION {
             return Err(BootTypeError::Unsupported);
         }
-        match self.rom.firmware_boot_type {
-            0 => Ok(FirmwareBootType::Unknown),
-            1 => Ok(FirmwareBootType::Flash),
-            2 => Ok(FirmwareBootType::Streaming),
-            3 => Ok(FirmwareBootType::Network),
-            other => Err(BootTypeError::Invalid(other)),
-        }
+        FirmwareBootType::try_from(self.rom.firmware_boot_type)
     }
 
     /// What the ROM image supports, or `None` if the ROM's handoff version
@@ -405,6 +424,9 @@ mod tests {
         for (value, expected) in cases {
             let handoff = region(|r| r.put(20, &[value])).handoff().unwrap();
             assert_eq!(handoff.firmware_boot_type(), expected);
+            if let Ok(boot_type) = expected {
+                assert_eq!(u8::from(boot_type), value);
+            }
         }
     }
 
