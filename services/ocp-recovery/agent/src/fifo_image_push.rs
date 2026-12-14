@@ -16,25 +16,24 @@ use util_io::{ByteReadError, ByteSource};
 use crate::register_access::{read_register, write_register};
 use crate::{read_device_status, AgentError, RegisterAccess};
 
-/// The alignment in FIFO entries that the device requires for an image
+/// The alignment in FIFO entries that the Device requires for an image
 /// size: the size is a whole multiple of the alignment.
 ///
-/// The spec gives the device no field to report an alignment, so the caller
-/// passes the alignment the device documents. [`ImageSizeAlignment::ENTRY`]
+/// The spec gives the Device no field to report an alignment, so the caller
+/// passes the alignment the Device documents. [`ImageSizeAlignment::ENTRY`]
 /// accepts every size of whole entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ImageSizeAlignment(NonZeroU32);
+pub struct ImageSizeAlignment(NonZeroEntryCount);
 
 impl ImageSizeAlignment {
     /// 1 entry, the "4B unit" of OCP Secure Firmware Recovery section 9.2.
-    pub const ENTRY: Self = Self(NonZeroU32::MIN);
+    pub const ENTRY: Self = Self(NonZeroEntryCount(NonZeroU32::MIN));
 
     /// An alignment of `entry_count` FIFO entries. [`FifoImagePush::new`]
     /// divides the image size by the alignment, so
     /// `ImageSizeAlignment::new` returns `None` for 0 entries.
     pub const fn new(entry_count: FifoEntryCount) -> Option<Self> {
-        // `Option::map` is not const, so the match wraps the value.
-        match NonZeroU32::new(entry_count.get()) {
+        match NonZeroEntryCount::new(entry_count) {
             Some(entry_count) => Some(Self(entry_count)),
             None => None,
         }
@@ -42,7 +41,32 @@ impl ImageSizeAlignment {
 
     /// Whether `size` is a whole multiple of the alignment.
     const fn divides(self, size: FifoEntryCount) -> bool {
-        size.get().is_multiple_of(self.0.get())
+        self.0.divides(size)
+    }
+}
+
+/// A count of FIFO entries above 0: an image size alignment, or the largest
+/// chunk that the `INDIRECT_FIFO_STATUS` read before a chunk write allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct NonZeroEntryCount(NonZeroU32);
+
+impl NonZeroEntryCount {
+    /// `entry_count` entries, or `None` for 0 entries.
+    const fn new(entry_count: FifoEntryCount) -> Option<Self> {
+        // `Option::map` is not const, so the match wraps the value.
+        match NonZeroU32::new(entry_count.get()) {
+            Some(entry_count) => Some(Self(entry_count)),
+            None => None,
+        }
+    }
+
+    const fn entry_count(self) -> FifoEntryCount {
+        FifoEntryCount::new(self.0.get())
+    }
+
+    /// Whether `entry_count` is a whole multiple of `self`.
+    const fn divides(self, entry_count: FifoEntryCount) -> bool {
+        entry_count.get().is_multiple_of(self.0.get())
     }
 }
 
@@ -50,19 +74,18 @@ impl ImageSizeAlignment {
 /// [`IndirectFifoStatus::usable_capacity`] or writes chunks that each fill
 /// the FIFO.
 ///
-/// Section 8.2.5 requires the device to NACK a transfer that would advance
-/// the write index to the read index. In an empty FIFO a chunk of the whole
-/// FIFO size advances the write index to the read index, so the device NACKs
-/// that chunk. If a device reads the FIFO only once the FIFO is
-/// full, a capped chunk stays in the FIFO and the push waits for the empty
-/// bit until the caller stops stepping, so such a device needs
+/// In an empty FIFO a chunk of the whole FIFO size advances the write index
+/// to the read index, so the Device NACKs that chunk, as
+/// [`RegisterAccess::write`] describes. If a Device reads the FIFO only once
+/// the FIFO is full, a capped chunk stays in the FIFO and the push waits for
+/// the empty bit until the caller stops stepping, so such a Device needs
 /// [`FifoChunkCap::FifoSize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FifoChunkCap {
     /// A chunk holds at most the usable capacity of the FIFO.
     #[default]
     UsableCapacity,
-    /// Every chunk fills an empty FIFO, for a device that reads the FIFO only
+    /// Every chunk fills an empty FIFO, for a Device that reads the FIFO only
     /// once the FIFO is full.
     ///
     /// The FIFO size comes from `INDIRECT_FIFO_STATUS`, and
@@ -104,12 +127,12 @@ impl core::error::Error for ImageSizeError {}
 pub enum FifoPushError<E> {
     /// A register access failed. The [`AgentError`] says why.
     Register(AgentError<E>),
-    /// The device reported a protocol error in `DEVICE_STATUS` after the
+    /// The Device reported a protocol error in `DEVICE_STATUS` after the
     /// write to `command`.
     Protocol {
         /// The command the Recovery Agent wrote.
         command: RecoveryCommand,
-        /// `DEVICE_STATUS` byte 1 from the response of the device.
+        /// `DEVICE_STATUS` byte 1 from the response of the Device.
         error: ProtocolError,
     },
     /// `INDIRECT_FIFO_CTRL` reads back a different component memory space
@@ -117,7 +140,7 @@ pub enum FifoPushError<E> {
     CmsMismatch {
         /// The component memory space the Recovery Agent wrote.
         written: ComponentMemorySpace,
-        /// The component memory space in the response of the device.
+        /// The component memory space in the response of the Device.
         read_back: ComponentMemorySpace,
     },
     /// `INDIRECT_FIFO_CTRL` reads back the component memory space the
@@ -125,7 +148,7 @@ pub enum FifoPushError<E> {
     ImageSizeMismatch {
         /// The image size the Recovery Agent wrote.
         written_size: FifoEntryCount,
-        /// The image size in the response of the device.
+        /// The image size in the response of the Device.
         read_back_size: FifoEntryCount,
     },
     /// `INDIRECT_FIFO_STATUS` reports a region type that the Recovery Agent
@@ -146,9 +169,9 @@ pub enum FifoPushError<E> {
     /// transfer size below the FIFO size, so no `INDIRECT_FIFO_DATA` write
     /// can fill the FIFO.
     MaxTransferSizeBelowFifoSize {
-        /// The max transfer size the device reports.
+        /// The max transfer size the Device reports.
         max_transfer_size: MaxTransferSize,
-        /// The FIFO size the device reports.
+        /// The FIFO size the Device reports.
         fifo_size: FifoSize,
     },
     /// With [`FifoChunkCap::FifoSize`], the entries of the image that the push
@@ -157,7 +180,7 @@ pub enum FifoPushError<E> {
     ImageNotFifoMultiple {
         /// How many entries of the image the push has not written.
         remaining_entry_count: FifoEntryCount,
-        /// The FIFO size the device reports.
+        /// The FIFO size the Device reports.
         fifo_size: FifoSize,
     },
     /// The scratch buffer holds less than 1 FIFO entry.
@@ -250,7 +273,7 @@ pub enum FifoPushProgress {
     /// The step wrote a chunk to `INDIRECT_FIFO_DATA`. The field holds the
     /// length of the chunk in FIFO entries.
     ///
-    /// The `DEVICE_STATUS` read of the next step reports whether the device
+    /// The `DEVICE_STATUS` read of the next step reports whether the Device
     /// took the chunk, so the sum of the `ChunkWritten` lengths can exceed
     /// [`FifoImagePush::pushed_entry_count`].
     ChunkWritten(FifoEntryCount),
@@ -261,8 +284,8 @@ pub enum FifoPushProgress {
     /// The `DEVICE_STATUS` read after the last chunk reports no protocol
     /// error.
     ///
-    /// The downstream device may still hold the last chunk in the FIFO. After
-    /// the caller writes the activation to `RECOVERY_CTRL`,
+    /// The Device may still hold the last chunk in the FIFO. After the caller
+    /// writes the activation to `RECOVERY_CTRL`,
     /// [`read_recovery_status`](crate::read_recovery_status) reports the
     /// recovery state, such as `RecoverySuccessful` or
     /// `RecoveryImageAuthenticationError`.
@@ -273,11 +296,11 @@ pub enum FifoPushProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FifoPushWait {
     /// `INDIRECT_FIFO_CTRL` reads back the reset byte still set, so the
-    /// device has not reset the FIFO indices after the
+    /// Device has not reset the FIFO indices after the
     /// `INDIRECT_FIFO_CTRL` write.
     FifoResetPending,
     /// `INDIRECT_FIFO_STATUS` reads the empty bit clear, so the FIFO holds
-    /// entries the device has not read yet.
+    /// entries the Device has not read yet.
     FifoNotEmpty,
 }
 
@@ -299,38 +322,13 @@ impl PendingWrite {
     }
 }
 
-/// The largest chunk that the `INDIRECT_FIFO_STATUS` read before a chunk
-/// write allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct ChunkLimit(NonZeroU32);
-
-impl ChunkLimit {
-    /// A limit of `entry_count` entries, or `None` for 0 entries.
-    const fn new(entry_count: FifoEntryCount) -> Option<Self> {
-        // `Option::map` is not const, so the match wraps the value.
-        match NonZeroU32::new(entry_count.get()) {
-            Some(entry_count) => Some(Self(entry_count)),
-            None => None,
-        }
-    }
-
-    const fn entry_count(self) -> FifoEntryCount {
-        FifoEntryCount::new(self.0.get())
-    }
-
-    /// Whether `entry_count` is a whole multiple of the limit.
-    fn divides(self, entry_count: FifoEntryCount) -> bool {
-        entry_count.get().is_multiple_of(self.0.get())
-    }
-}
-
 /// The access the next [`FifoImagePush::step`] makes, or the end of the push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     WriteIndirectFifoCtrl,
     ReadIndirectFifoCtrl,
     ReadIndirectFifoStatus,
-    WriteChunk { chunk_limit: ChunkLimit },
+    WriteChunk { chunk_limit: NonZeroEntryCount },
     ReadDeviceStatus(PendingWrite),
     Failed,
     Pushed,
@@ -343,22 +341,27 @@ enum Phase {
 /// [`FifoImagePush::step`] makes 1 register access per call and returns
 /// without waiting. After each write the next step reads `DEVICE_STATUS`,
 /// because a write gets no response and the protocol error in byte 1 is the
-/// only report of a write the device ACKs and then refuses. After
+/// only report of a write the Device ACKs and then refuses. After
 /// [`FifoPushProgress::Pushed`] every step returns `Pushed` and makes no
 /// access.
 ///
 /// A write that `DEVICE_STATUS` reports as refused, a failed `DEVICE_STATUS`
 /// read after a write and a failed chunk write end the push, and every later
-/// step returns [`FifoPushError::PushFailed`] without an access. The device
-/// clears the protocol error when the device sends the `DEVICE_STATUS`
+/// step returns [`FifoPushError::PushFailed`] without an access. The Device
+/// clears the protocol error when the Device sends the `DEVICE_STATUS`
 /// response, so a second read after a failed read can report no error for a
-/// refused write. The device may have stored the chunk of a failed chunk write,
+/// refused write. The Device may have stored the chunk of a failed chunk write,
 /// so a second write could store the chunk twice.
+///
+/// The first `DEVICE_STATUS` read follows the `INDIRECT_FIFO_CTRL` write. A
+/// protocol error that the Device set before the push ends the push at that
+/// read, with [`FifoPushError::Protocol`] for `INDIRECT_FIFO_CTRL`. The caller
+/// reads `DEVICE_STATUS` before the first step to clear the protocol error.
 ///
 /// After any other error the next step repeats the failed step. After a
 /// [`FifoPushError::CmsMismatch`] or a [`FifoPushError::ImageSizeMismatch`] the
 /// next step reads `INDIRECT_FIFO_CTRL` again without a second write, so the
-/// push stays at the readback until the device reports the values the Recovery
+/// push stays at the readback until the Device reports the values the Recovery
 /// Agent wrote or the caller stops stepping.
 ///
 /// The repeated step can succeed after a failed `INDIRECT_FIFO_CTRL` write, a
@@ -366,10 +369,10 @@ enum Phase {
 /// image read. [`FifoPushError::ScratchTooShort`] and
 /// [`FifoPushError::ScratchBelowFifoSize`] repeat until the caller passes a
 /// longer `scratch`. The errors about a field of `INDIRECT_FIFO_CTRL` or
-/// `INDIRECT_FIFO_STATUS` repeat until the device reports another value.
+/// `INDIRECT_FIFO_STATUS` repeat until the Device reports another value.
 ///
 /// `step` makes the next access without a count of the steps before it, so
-/// the caller bounds the steps or the time. Without the bound, a device that
+/// the caller bounds the steps or the time. Without the bound, a Device that
 /// never clears the reset byte or never empties the FIFO keeps the push at the
 /// same read.
 ///
@@ -382,7 +385,7 @@ enum Phase {
 /// ```
 /// use openprot_ocp_recovery_agent::{
 ///     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress,
-///     ImageSizeAlignment, ImageSizeError, RegisterAccess,
+///     ImageSizeAlignment, ImageSizeError, RegisterAccess, read_device_status,
 /// };
 /// use openprot_ocp_recovery_api::regs::ComponentMemorySpace;
 /// use util_io::ByteSource;
@@ -401,7 +404,7 @@ enum Phase {
 /// }
 ///
 /// /// Prepares the push of `image` into component memory space 0.
-/// fn start_push(
+/// fn prepare_push(
 ///     image: &dyn ByteSource,
 /// ) -> Result<FifoImagePush<'_>, ImageSizeError> {
 ///     FifoImagePush::new(
@@ -417,6 +420,9 @@ enum Phase {
 ///     push: &mut FifoImagePush<'_>,
 ///     regs: &mut R,
 /// ) -> Result<PushEnd, FifoPushError<R::Error>> {
+///     // The read clears a protocol error that the Device set before the
+///     // push, which the first step would report as a refused write.
+///     read_device_status(regs)?;
 ///     let mut scratch = [0u8; SCRATCH_BYTES];
 ///     for _ in 0..MAX_STEP_COUNT {
 ///         match push.step(regs, &mut scratch)? {
@@ -448,9 +454,11 @@ impl<'a> FifoImagePush<'a> {
     ///
     /// `new` returns [`ImageSizeError`] with the image length for:
     ///
-    /// - An empty image.
-    /// - A length that is not a whole multiple of `alignment`.
-    /// - A length past the 32-bit entry count of `INDIRECT_FIFO_CTRL`.
+    /// - [`ByteSource::len`]: a length of 0 bytes.
+    /// - [`FifoEntryCount`]: a length that ends inside a FIFO entry, or an
+    ///   entry count past the 32-bit image size of `INDIRECT_FIFO_CTRL`.
+    /// - [`ImageSizeAlignment`]: an entry count that is not a whole multiple
+    ///   of `alignment`.
     pub fn new(
         image: &'a dyn ByteSource,
         cms: ComponentMemorySpace,
@@ -458,9 +466,12 @@ impl<'a> FifoImagePush<'a> {
         cap: FifoChunkCap,
     ) -> Result<Self, ImageSizeError> {
         let len = image.len();
-        let size = FifoEntryCount::from_bytes_exact(len)
-            .filter(|size| size.get() != 0 && alignment.divides(*size))
-            .ok_or(ImageSizeError(len))?;
+        let Some(size) = FifoEntryCount::from_bytes_exact(len) else {
+            return Err(ImageSizeError(len));
+        };
+        if size.get() == 0 || !alignment.divides(size) {
+            return Err(ImageSizeError(len));
+        }
         Ok(Self {
             image,
             cms,
@@ -471,12 +482,12 @@ impl<'a> FifoImagePush<'a> {
         })
     }
 
-    /// The count of FIFO entries that the downstream device took so far.
+    /// The count of FIFO entries that the Device took so far.
     /// After each chunk write, `FifoImagePush` reads `DEVICE_STATUS` and adds
     /// the entries of the chunk only when the read reports
     /// [`ProtocolError::NoProtocolError`].
     ///
-    /// After an error that ends the push, the device may hold more entries
+    /// After an error that ends the push, the Device may hold more entries
     /// than `pushed_entry_count`, so the caller cannot resume the push at
     /// `pushed_entry_count`. A new push writes `INDIRECT_FIFO_CTRL` again,
     /// which requests the FIFO reset, and starts at the first entry of the
@@ -489,10 +500,10 @@ impl<'a> FifoImagePush<'a> {
     ///
     /// `scratch` holds a chunk between the image read and the FIFO write. With
     /// [`FifoChunkCap::UsableCapacity`], a chunk is the shortest of
-    /// `scratch.len()`, the max transfer size the device reports, the usable
+    /// `scratch.len()`, the max transfer size the Device reports, the usable
     /// capacity of the FIFO and the rest of the image, rounded down to whole
     /// entries. With [`FifoChunkCap::FifoSize`], every chunk fills the FIFO.
-    /// The max transfer size of the device can exceed the write limit of the
+    /// The max transfer size of the Device can exceed the write limit of the
     /// transport, such as
     /// [`SMBUS_MAX_DATA_PAYLOAD`](openprot_ocp_recovery_api::SMBUS_MAX_DATA_PAYLOAD)
     /// on SMBus, so the caller passes a `scratch` no longer than the write
@@ -579,7 +590,7 @@ impl<'a> FifoImagePush<'a> {
             });
         }
         // The spec marks the reset byte "Write 1, Device Clears", and
-        // `step` reads the cleared reset byte as the report that the device
+        // `step` reads the cleared reset byte as the report that the Device
         // has reset the FIFO indices.
         if ctrl.reset_requested() {
             return Ok(FifoPushProgress::Waiting(FifoPushWait::FifoResetPending));
@@ -604,10 +615,10 @@ impl<'a> FifoImagePush<'a> {
                 return Err(FifoPushError::RegionNotWritable(region));
             }
         }
-        let max_transfer_limit = ChunkLimit::new(status.max_transfer_size().entry_count)
+        let max_transfer_limit = NonZeroEntryCount::new(status.max_transfer_size().entry_count)
             .ok_or(FifoPushError::ZeroMaxTransferSize)?;
         let chunk_limit = match self.cap {
-            FifoChunkCap::UsableCapacity => ChunkLimit::new(status.usable_capacity())
+            FifoChunkCap::UsableCapacity => NonZeroEntryCount::new(status.usable_capacity())
                 .ok_or(FifoPushError::ZeroUsableCapacity)?
                 .min(max_transfer_limit),
             FifoChunkCap::FifoSize => self.fifo_size_limit(&status, max_transfer_limit)?,
@@ -621,15 +632,15 @@ impl<'a> FifoImagePush<'a> {
     /// The chunk limit with [`FifoChunkCap::FifoSize`]: the FIFO size, after
     /// the checks that every chunk of the rest of the image fills the FIFO.
     /// `read_indirect_fifo_status` runs before every chunk, so the checks cover
-    /// a device that reports a different FIFO size during the push.
+    /// a Device that reports a different FIFO size during the push.
     fn fifo_size_limit<E>(
         &self,
         status: &IndirectFifoStatus,
-        max_transfer_limit: ChunkLimit,
-    ) -> Result<ChunkLimit, FifoPushError<E>> {
+        max_transfer_limit: NonZeroEntryCount,
+    ) -> Result<NonZeroEntryCount, FifoPushError<E>> {
         let fifo_size = status.fifo_size();
         let chunk_limit =
-            ChunkLimit::new(fifo_size.entry_count).ok_or(FifoPushError::ZeroFifoSize)?;
+            NonZeroEntryCount::new(fifo_size.entry_count).ok_or(FifoPushError::ZeroFifoSize)?;
         if max_transfer_limit < chunk_limit {
             return Err(FifoPushError::MaxTransferSizeBelowFifoSize {
                 max_transfer_size: status.max_transfer_size(),
@@ -650,7 +661,7 @@ impl<'a> FifoImagePush<'a> {
         &mut self,
         regs: &mut R,
         scratch: &mut [u8],
-        chunk_limit: ChunkLimit,
+        chunk_limit: NonZeroEntryCount,
     ) -> Result<FifoPushProgress, FifoPushError<R::Error>> {
         let entry_count = self
             .chunk_entry_count(chunk_limit, scratch.len())
@@ -737,19 +748,20 @@ impl<'a> FifoImagePush<'a> {
     /// shift every later byte.
     fn chunk_entry_count(
         &self,
-        chunk_limit: ChunkLimit,
+        chunk_limit: NonZeroEntryCount,
         scratch_len: usize,
     ) -> Option<FifoEntryCount> {
-        let remaining_entry_count = self.remaining_entry_count();
-        // A scratch buffer past `u32::MAX` entries holds more than any chunk,
-        // so the count clamps.
-        let scratch_entry_count = u64::try_from(scratch_len)
-            .ok()
-            .and_then(FifoEntryCount::from_bytes_rounded_down)
-            .unwrap_or(remaining_entry_count);
-        let entry_count = remaining_entry_count
-            .min(chunk_limit.entry_count())
-            .min(scratch_entry_count);
+        let entry_count = self.remaining_entry_count().min(chunk_limit.entry_count());
+        // `None` means the scratch buffer holds more entries than a
+        // `FifoEntryCount` can count, so more than any chunk.
+        let scratch_entry_count = match u64::try_from(scratch_len) {
+            Ok(scratch_bytes) => FifoEntryCount::from_bytes_rounded_down(scratch_bytes),
+            Err(_) => None,
+        };
+        let entry_count = match scratch_entry_count {
+            Some(scratch_entry_count) => entry_count.min(scratch_entry_count),
+            None => entry_count,
+        };
         (entry_count.get() != 0).then_some(entry_count)
     }
 }
@@ -807,7 +819,7 @@ mod tests {
             ImageSizeAlignment::ENTRY,
             FifoChunkCap::UsableCapacity,
         )
-        .unwrap()
+        .expect("the test image holds whole entries")
     }
 
     /// `FifoImagePush` reads only the protocol error and no state, so
@@ -852,7 +864,7 @@ mod tests {
 
     /// The accesses before the first `INDIRECT_FIFO_STATUS` read: the
     /// `INDIRECT_FIFO_CTRL` write, the `DEVICE_STATUS` read without a
-    /// protocol error, and the readback after the device cleared the reset
+    /// protocol error, and the readback after the Device cleared the reset
     /// byte.
     fn indirect_fifo_ctrl_accesses() -> [ExpectedRegisterAccess; 3] {
         [
@@ -985,7 +997,8 @@ mod tests {
     fn the_chunk_limit_bounds_a_scratch_too_large_to_count_in_entries() {
         let image = VecImage(IMAGE.to_vec());
         let push = push_of(&image);
-        let chunk_limit = ChunkLimit::new(FifoEntryCount::new(MAX_TRANSFER_ENTRY_COUNT)).unwrap();
+        let chunk_limit = NonZeroEntryCount::new(FifoEntryCount::new(MAX_TRANSFER_ENTRY_COUNT))
+            .expect("MAX_TRANSFER_ENTRY_COUNT is above 0");
         assert_eq!(
             push.chunk_entry_count(chunk_limit, usize::MAX),
             Some(FifoEntryCount::new(MAX_TRANSFER_ENTRY_COUNT))
@@ -1056,8 +1069,8 @@ mod tests {
 
     #[test]
     fn new_refuses_an_empty_image_a_partial_entry_and_an_unaligned_size() {
-        let alignment =
-            ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT)).unwrap();
+        let alignment = ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT))
+            .expect("ALIGNMENT_ENTRY_COUNT is above 0");
         // A size check that rounds a partial entry up would accept
         // `ALIGNMENT_BYTES - 1`, because the rounded length fills the
         // alignment.
@@ -1067,7 +1080,7 @@ mod tests {
                 FifoImagePush::new(&image, CMS, alignment, FifoChunkCap::UsableCapacity).err();
             assert_eq!(
                 refused.map(ImageSizeError::size_in_bytes),
-                Some(u64::try_from(len).unwrap()),
+                Some(u64::try_from(len).expect("the image length fits a u64")),
                 "{len} bytes"
             );
         }
@@ -1075,8 +1088,8 @@ mod tests {
 
     #[test]
     fn new_accepts_an_image_of_exactly_the_alignment() {
-        let alignment =
-            ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT)).unwrap();
+        let alignment = ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT))
+            .expect("ALIGNMENT_ENTRY_COUNT is above 0");
         let image = VecImage(vec![0; ALIGNMENT_BYTES]);
         assert!(FifoImagePush::new(&image, CMS, alignment, FifoChunkCap::UsableCapacity).is_ok());
     }
@@ -1429,8 +1442,8 @@ mod tests {
         const _: () = assert!(!IMAGE_ENTRY_COUNT.is_multiple_of(MAX_TRANSFER_ENTRY_COUNT));
         for case in cases {
             let image = VecImage(IMAGE.to_vec());
-            let mut push =
-                FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap).unwrap();
+            let mut push = FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap)
+                .expect("the test image holds whole entries");
             // The second status lets the push write a chunk. With
             // `FifoChunkCap::UsableCapacity` the max transfer size of
             // `indirect_fifo_status` caps the chunk. With
@@ -1555,8 +1568,8 @@ mod tests {
         ];
         for case in cases {
             let image = VecImage(IMAGE.to_vec());
-            let mut push =
-                FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap).unwrap();
+            let mut push = FifoImagePush::new(&image, CMS, ImageSizeAlignment::ENTRY, case.cap)
+                .expect("the test image holds whole entries");
             let chunk_bytes = entry_count_bytes(case.chunk_entry_count);
             let mut device =
                 ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
@@ -1615,7 +1628,7 @@ mod tests {
             ImageSizeAlignment::ENTRY,
             FifoChunkCap::FifoSize,
         )
-        .unwrap();
+        .expect("the test image holds whole entries");
         let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
             indirect_fifo_status_with(
                 FifoFill::Empty,
@@ -1657,7 +1670,7 @@ mod tests {
             ImageSizeAlignment::ENTRY,
             FifoChunkCap::FifoSize,
         )
-        .unwrap();
+        .expect("the test image holds whole entries");
         let mut device = ScriptedDevice::new(indirect_fifo_ctrl_accesses().into_iter().chain([
             indirect_fifo_status_with(
                 FifoFill::Empty,
@@ -1718,7 +1731,7 @@ mod tests {
     #[test]
     fn an_image_read_fault_writes_no_chunk_and_the_image_read_repeats() {
         let image = BrokenImage {
-            len_bytes: u64::try_from(IMAGE.len()).unwrap(),
+            len_bytes: u64::try_from(IMAGE.len()).expect("the image length fits a u64"),
         };
         let mut push = push_of(&image);
         let mut device = ScriptedDevice::new(

@@ -3,7 +3,7 @@
 
 //! The Recovery Agent side of OCP Secure Firmware Recovery, version 1.2.
 //!
-//! The Recovery Agent reads and writes the recovery registers of the device
+//! The Recovery Agent reads and writes the recovery registers of the Device
 //! through [`RegisterAccess`], which the transport implements. The crate
 //! decodes each response with the register layouts of
 //! `openprot_ocp_recovery_api`, so a read returns the decoded register or an

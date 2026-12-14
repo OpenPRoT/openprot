@@ -413,7 +413,7 @@ pub enum FifoRegionAccess {
     WriteOnly,
     /// Read access only, as for the log that the Recovery Agent reads.
     ReadOnly,
-    /// No access: the device reports the address space as out of range.
+    /// No access: the Device reports the address space as out of range.
     Unsupported,
 }
 
