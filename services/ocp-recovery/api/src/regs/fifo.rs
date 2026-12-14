@@ -126,7 +126,7 @@ impl FifoEntryCount {
     /// The count in bytes, for code that works with byte lengths, such as
     /// the FIFO formulas and the size of 1 transfer. `u32::MAX` entries
     /// times `FIFO_ENTRY_BYTES` fits a `u64`.
-    pub const fn bytes(self) -> u64 {
+    pub const fn size_in_bytes(self) -> u64 {
         self.0 as u64 * FIFO_ENTRY_BYTES
     }
 
@@ -165,8 +165,8 @@ const MAX_ENTRY_COUNT_BYTES: u64 = u32::MAX as u64 * FIFO_ENTRY_BYTES;
 
 // `FifoEntryCount::from_bytes_rounded_up` rounds a partial entry up, keeps a
 // whole entry, accepts `u32::MAX` whole entries and refuses 1 byte more.
-// `FifoEntryCount::bytes` turns `u32::MAX` entries back into the byte count
-// without an overflow.
+// `FifoEntryCount::size_in_bytes` turns `u32::MAX` entries back into the byte
+// count without an overflow.
 const _: () = {
     const fn rounds_up_to(bytes: u64, entry_count: u32) -> bool {
         match FifoEntryCount::from_bytes_rounded_up(bytes) {
@@ -179,7 +179,7 @@ const _: () = {
     assert!(rounds_up_to(FIFO_ENTRY_BYTES + 1, 2));
     assert!(rounds_up_to(MAX_ENTRY_COUNT_BYTES, u32::MAX));
     assert!(FifoEntryCount::from_bytes_rounded_up(MAX_ENTRY_COUNT_BYTES + 1).is_none());
-    assert!(FifoEntryCount::new(u32::MAX).bytes() == 0x3_ffff_fffc);
+    assert!(FifoEntryCount::new(u32::MAX).size_in_bytes() == 0x3_ffff_fffc);
 };
 
 // `FifoEntryCount::saturating_add` stops at `u32::MAX` entries and
@@ -531,7 +531,7 @@ impl IndirectFifoStatus {
 
     /// [`Self::usable_capacity`] in bytes.
     pub const fn usable_capacity_bytes(&self) -> u64 {
-        self.usable_capacity().bytes()
+        self.usable_capacity().size_in_bytes()
     }
 
     /// FIFO Space Remaining of section 8.2.5, in bytes:
@@ -609,7 +609,7 @@ impl IndirectFifoStatus {
             fifo_size: U32::new(fifo_size.entry_count.get()),
             max_transfer_size: U32::new(max_transfer_size.entry_count.get()),
         };
-        let max_transfer_bytes = max_transfer_size.entry_count.bytes();
+        let max_transfer_bytes = max_transfer_size.entry_count.size_in_bytes();
         if max_transfer_bytes == 0 || max_transfer_bytes > region.usable_capacity_bytes() {
             return None;
         }
@@ -773,7 +773,8 @@ mod tests {
 
     // The division drops the remainder of a payload that does not divide by
     // `FIFO_ENTRY_BYTES`, so the assert checks that no byte goes missing.
-    const _: () = assert!(SMBUS_MAX_TRANSFER_SIZE.bytes() == crate::SMBUS_MAX_DATA_PAYLOAD as u64);
+    const _: () =
+        assert!(SMBUS_MAX_TRANSFER_SIZE.size_in_bytes() == crate::SMBUS_MAX_DATA_PAYLOAD as u64);
 
     /// The FIFO size whose usable capacity holds exactly
     /// [`SMBUS_MAX_TRANSFER_SIZE`].
@@ -1056,7 +1057,7 @@ mod tests {
     fn a_drained_fifo_stays_empty() {
         let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER_SIZE);
         // `FIFO_SIZE` is `SMBUS_MAX_TRANSFER_SIZE` plus the reserved entries.
-        let usable_bytes = SMBUS_MAX_TRANSFER_SIZE.bytes();
+        let usable_bytes = SMBUS_MAX_TRANSFER_SIZE.size_in_bytes();
         assert_eq!(region.usable_capacity_bytes(), usable_bytes);
         assert_eq!(region.occupancy_bytes(), 0);
         assert_eq!(region.space_remaining_bytes(), usable_bytes);
@@ -1066,7 +1067,7 @@ mod tests {
         // `SMBUS_MAX_TRANSFER_SIZE` entries wrap the indices
         // `SMBUS_MAX_TRANSFER_SIZE` times.
         for _ in 0..FIFO_SIZE.get() {
-            region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.bytes());
+            region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.size_in_bytes());
             assert_eq!(region.occupancy_bytes(), 0);
             assert_eq!(region.space_remaining_bytes(), usable_bytes);
         }
@@ -1079,7 +1080,7 @@ mod tests {
             FifoEntryCount::new(WRAP_FIFO_SIZE),
             FifoEntryCount::new(max_transfer_size),
         );
-        region.advance_indices(FifoEntryCount::new(max_transfer_size).bytes());
+        region.advance_indices(FifoEntryCount::new(max_transfer_size).size_in_bytes());
         assert_eq!(indices(&region), (max_transfer_size, max_transfer_size));
 
         // 1 byte past a whole entry rounds up to the next entry.
@@ -1090,7 +1091,7 @@ mod tests {
         assert_eq!(indices(&region), (wrapped, wrapped));
         assert_eq!(region.occupancy_bytes(), 0);
         // A transfer of exactly the FIFO size keeps both indices.
-        region.advance_indices(FifoEntryCount::new(WRAP_FIFO_SIZE).bytes());
+        region.advance_indices(FifoEntryCount::new(WRAP_FIFO_SIZE).size_in_bytes());
         assert_eq!(indices(&region), (wrapped, wrapped));
         // A transfer of 0 bytes keeps both indices.
         region.advance_indices(0);
@@ -1133,7 +1134,7 @@ mod tests {
     #[test]
     fn resetting_the_fifo_zeroes_both_indices_and_keeps_the_sizes() {
         let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER_SIZE);
-        region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.bytes());
+        region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.size_in_bytes());
         assert_ne!(indices(&region), (0, 0));
         region.reset_indices();
         assert_eq!(indices(&region), (0, 0));
