@@ -112,6 +112,38 @@ jobs:
         while read -r f; do
           cp -L "$f" release-artifacts/
         done < artifact-paths.txt
+
+    - name: Generate SBOM
+      # Lists the third-party components linked into the firmware: the crates in
+      # the target-configuration closure (--notool_deps leaves out build
+      # scripts, proc macros and host tools) plus the pigweed, ast1060_pac and
+      # vcell pins. It does not list the build environment (toolchains, Bazel).
+      # See presubmit/gen_sbom.py.
+      run: |
+        bazel --nosystem_rc --nohome_rc cquery \
+            --config=release \
+            --platforms="${RELEASE_PLATFORM}" \
+            --platform_suffix= \
+            --@pigweed//pw_kernel:enable_tests=false \
+            --notool_deps \
+            --noimplicit_deps \
+            --output=label \
+            "deps(${RELEASE_TARGETS// /+})" > sbom-closure-labels.txt
+        first="${RELEASE_TARGETS%% *}"
+        name="${first##*:}"
+        python3 presubmit/gen_sbom.py \
+            --labels sbom-closure-labels.txt \
+            --cargo-lock third_party/crates_io/Cargo.lock \
+            --module-bazel MODULE.bazel \
+            --pac-bzl third_party/ast1060_pac.bzl \
+            --name "${name}" \
+            --commit "${GITHUB_SHA}" \
+            --created "$(git show -s --format=%cI HEAD)" \
+            --output "release-artifacts/${name}.spdx.json"
+        echo "SBOM_PATH=release-artifacts/${name}.spdx.json" >> "${GITHUB_ENV}"
+
+    - name: Checksums
+      run: |
         (cd release-artifacts && sha256sum -- * > ../SHA256SUMS.txt)
         mv SHA256SUMS.txt release-artifacts/
         cat release-artifacts/SHA256SUMS.txt
@@ -120,6 +152,15 @@ jobs:
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-path: 'release-artifacts/*'
+
+    - name: Attest SBOM
+      # Attests the SBOM against the firmware images.
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: |
+          release-artifacts/*.bin
+          release-artifacts/*.elf
+        sbom-path: ${{ env.SBOM_PATH }}
 
     - name: Upload artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,6 +191,17 @@ jobs:
           gh attestation verify "$f" \
               --repo "${GITHUB_REPOSITORY}" \
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+        done
+
+    - name: Verify SBOM attestations
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        for f in release-artifacts/*.bin release-artifacts/*.elf; do
+          gh attestation verify "$f" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+              --predicate-type https://spdx.dev/Document/v2.3
         done
 
   # Publishing is gated on verification so a failed check never leaves a
