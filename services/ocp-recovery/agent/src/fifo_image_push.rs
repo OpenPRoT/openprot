@@ -658,8 +658,8 @@ impl<'a> FifoImagePush<'a> {
         // `chunk_entry_count` keeps the chunk within `scratch`, so the
         // conversion and the slice succeed. The errors keep `step` free of a
         // panic.
-        let len =
-            usize::try_from(entry_count.bytes()).map_err(|_| FifoPushError::ScratchTooShort)?;
+        let len = usize::try_from(entry_count.size_in_bytes())
+            .map_err(|_| FifoPushError::ScratchTooShort)?;
         let chunk = scratch
             .get_mut(..len)
             .ok_or(FifoPushError::ScratchTooShort)?;
@@ -670,7 +670,8 @@ impl<'a> FifoImagePush<'a> {
         if self.cap == FifoChunkCap::FifoSize && entry_count < chunk_limit.entry_count() {
             return Err(FifoPushError::ScratchBelowFifoSize);
         }
-        self.image.read_at(self.pushed_entry_count.bytes(), chunk)?;
+        self.image
+            .read_at(self.pushed_entry_count.size_in_bytes(), chunk)?;
         if let Err(error) = write_register(regs, RecoveryCommand::IndirectFifoData, chunk) {
             return Err(self.fail(error.into()));
         }
