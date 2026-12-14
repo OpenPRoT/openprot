@@ -88,7 +88,10 @@ impl RegisterAccess for ScriptedDevice {
     fn write(&mut self, command: RecoveryCommand, bytes: &[u8]) -> Result<(), BusFault> {
         match self.next(command) {
             ExpectedRegisterAccess::Write(_, expected) => {
-                assert_eq!(bytes, expected, "the Recovery Agent wrote other bytes");
+                assert_eq!(
+                    bytes, expected,
+                    "the Recovery Agent wrote other bytes to {command:?}"
+                );
                 Ok(())
             }
             ExpectedRegisterAccess::Read(..) => {
@@ -188,7 +191,7 @@ pub const FIFO_SIZE_ENTRY_COUNT: u32 = 16;
 pub enum FifoFill {
     /// The empty bit is set.
     Empty,
-    /// The empty bit is clear, so the FIFO holds entries the device has not
+    /// The empty bit is clear, so the FIFO holds entries the Device has not
     /// read yet.
     NotEmpty,
 }

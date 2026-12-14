@@ -18,20 +18,17 @@ pub trait RegisterAccess {
 
     /// Writes `bytes` to `command`, with the framing of the transport.
     ///
-    /// A device that ACKs the bytes and then refuses the write reports the
+    /// A Device that ACKs the bytes and then refuses the write reports the
     /// refusal in `DEVICE_STATUS` byte 1, so `write` returns `Ok` for the
-    /// refused write. A NACK ends the access, so `write` returns the error of
-    /// the transport. Section 8.2.5 requires the device to NACK a transfer
-    /// that would advance the write index to the read index.
-    ///
-    /// For `bytes` longer than the write limit of the transport, `write`
-    /// returns the error of the transport, so the caller passes `bytes` no
-    /// longer than the write limit. After a failed access the device may have
-    /// stored part of `bytes`.
+    /// refused write. Section 8.2.5 requires the Device to NACK a transfer
+    /// that would advance the write index to the read index. After a failed
+    /// access the Device may have stored part of `bytes`.
     ///
     /// # Errors
     ///
-    /// When the access fails, `write` returns the error of the transport.
+    /// When the access fails, `write` returns the error of the transport, for
+    /// example after a NACK, or for `bytes` longer than the write limit of the
+    /// transport. The caller passes `bytes` no longer than the write limit.
     fn write(&mut self, command: RecoveryCommand, bytes: &[u8]) -> Result<(), Self::Error>;
 
     /// Reads `command`. When the access completes, `read` calls `parse`

@@ -418,7 +418,7 @@ impl DeviceStatus {
 /// Field reads only the Recovery Agent uses.
 impl DeviceStatus {
     /// The protocol error field of a `DeviceStatus` parsed from a response.
-    /// The device cleared the field when it sent the response, so the value
+    /// The Device cleared the field when it sent the response, so the value
     /// `protocol_error` returns is the only copy.
     pub fn protocol_error(&self) -> ProtocolError {
         self.protocol_error
@@ -509,7 +509,8 @@ mod tests {
     fn protocol_error_returns_the_field_of_a_parsed_response() {
         let mut bytes = [0u8; DeviceStatus::SIZE];
         bytes[offset_of!(DeviceStatus, protocol_error)] = ProtocolError::LengthWriteError as u8;
-        let status = DeviceStatus::parse(&bytes).unwrap();
+        let status =
+            DeviceStatus::parse(&bytes).expect("the test bytes hold a DEVICE_STATUS response");
         assert_eq!(status.protocol_error(), ProtocolError::LengthWriteError);
     }
 
