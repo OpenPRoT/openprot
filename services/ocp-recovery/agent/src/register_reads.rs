@@ -4,7 +4,7 @@
 //! The reads of `PROT_CAP`, `DEVICE_STATUS` and `RECOVERY_STATUS`.
 
 use openprot_ocp_recovery_api::regs::{
-    DeviceStatus, ImageIndex, ProtCap, RecoveryState, RecoveryStatus,
+    DeviceRecoveryStatus, DeviceStatus, ProtCap, RecoveryImageIndex, RecoveryStatus,
 };
 // The read functions return `ResponseError` only through `?`, so only the
 // doc links and the tests name the type.
@@ -26,7 +26,7 @@ use crate::{AgentError, RegisterAccess};
 ///   with [`PROT_CAP_MAGIC`](openprot_ocp_recovery_api::regs::PROT_CAP_MAGIC).
 /// - [`ResponseError::ProtCapMajorVersionMismatch`]: the major version
 ///   differs from
-///   [`PROT_CAP_VERSION_MAJOR`](openprot_ocp_recovery_api::regs::PROT_CAP_VERSION_MAJOR).
+///   [`PROT_CAP_MAJOR_VERSION`](openprot_ocp_recovery_api::regs::PROT_CAP_MAJOR_VERSION).
 ///   A response with another minor version parses.
 ///
 /// When the transport does not complete the read of `PROT_CAP`,
@@ -37,7 +37,7 @@ pub fn read_prot_cap<R: RegisterAccess>(regs: &mut R) -> Result<ProtCap, AgentEr
 
 /// Reads `DEVICE_STATUS` bytes 0 to 6 and skips the vendor status.
 ///
-/// The read clears the protocol error in byte 1 on the device, so the
+/// The read clears the protocol error in byte 1 on the Device, so the
 /// returned `DeviceStatus` holds the only copy of the error.
 ///
 /// # Errors
@@ -46,19 +46,19 @@ pub fn read_prot_cap<R: RegisterAccess>(regs: &mut R) -> Result<ProtCap, AgentEr
 ///
 /// - [`ResponseError::LengthMismatch`]: the response is shorter than
 ///   [`DeviceStatus::SIZE`] or longer than the command table allows.
-/// - [`ResponseError::UndefinedValue`]: byte 0 holds a device state that
+/// - [`ResponseError::UndefinedValue`]: byte 0 holds a Device state that
 ///   [`DeviceState`](openprot_ocp_recovery_api::regs::DeviceState) does not
 ///   define.
 /// - [`ResponseError::UndefinedValue`]: byte 1 holds a protocol error code
 ///   that [`ProtocolError`](openprot_ocp_recovery_api::regs::ProtocolError)
 ///   does not define.
 ///
-/// The device clears byte 1 when `read_device_status` refuses the response,
+/// The Device clears byte 1 when `read_device_status` refuses the response,
 /// so the caller then holds no copy of the protocol error.
 ///
 /// When the transport does not complete the read of `DEVICE_STATUS`,
 /// `read_device_status` returns [`AgentError::Access`], and the caller
-/// cannot tell whether the device cleared byte 1.
+/// cannot tell whether the Device cleared byte 1.
 pub fn read_device_status<R: RegisterAccess>(
     regs: &mut R,
 ) -> Result<DeviceStatus, AgentError<R::Error>> {
@@ -66,58 +66,38 @@ pub fn read_device_status<R: RegisterAccess>(
 }
 
 /// Reads `RECOVERY_STATUS` and returns the state and the image the state
-/// refers to. `read_recovery_status` drops the vendor status byte.
+/// refers to. `read_recovery_status` drops the vendor specific status byte.
 ///
 /// # Errors
 ///
 /// `read_recovery_status` returns [`AgentError::Response`] with
 /// [`ResponseError::LengthMismatch`] for a response of a length other than
 /// [`RecoveryStatus::SIZE`], and with
-/// [`ResponseError::UndefinedRecoveryState`] for a state the spec does not
-/// define.
+/// [`ResponseError::UndefinedDeviceRecoveryStatus`] for a state the spec does
+/// not define.
 ///
 /// When the transport does not complete the read of `RECOVERY_STATUS`,
 /// `read_recovery_status` returns [`AgentError::Access`].
 pub fn read_recovery_status<R: RegisterAccess>(
     regs: &mut R,
-) -> Result<(RecoveryState, ImageIndex), AgentError<R::Error>> {
+) -> Result<(DeviceRecoveryStatus, RecoveryImageIndex), AgentError<R::Error>> {
     let status: RecoveryStatus = read_register(regs)?;
-    let state = status.state()?;
-    Ok((state, status.image()))
+    let state = status.device_recovery_status()?;
+    Ok((state, status.recovery_image_index()))
 }
 
 #[cfg(test)]
 mod tests {
-    use openprot_ocp_recovery_api::regs::{
-        HeartbeatPeriod, MaxResponseTime, ReasonCode, RecoveryReason, ReportedState,
-    };
+    use openprot_ocp_recovery_api::regs::{RecoveryReason, RecoveryReasonCode, ReportedState};
     use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
     use zerocopy::IntoBytes;
 
     use super::*;
-    use crate::script::{BusFault, Expect, ScriptedDevice};
+    use crate::script::{
+        prot_cap_with_test_defaults, BusFault, ExpectedRegisterAccess, ScriptedDevice,
+    };
 
-    /// The CMS count of the test `PROT_CAP`. No test reads a CMS, so any
-    /// count works.
-    const TEST_CMS_COUNT: u8 = 1;
-
-    /// The exponent of the maximum response time in the test `PROT_CAP`.
-    /// No test reads the response time, so any exponent works.
-    const TEST_MAX_RESPONSE_TIME_EXPONENT: u8 = 0;
-
-    /// A `PROT_CAP` that advertises `capabilities`.
-    fn prot_cap(capabilities: Capabilities) -> ProtCap {
-        ProtCap::new(
-            capabilities,
-            TEST_CMS_COUNT,
-            MaxResponseTime {
-                exponent: TEST_MAX_RESPONSE_TIME_EXPONENT,
-            },
-            HeartbeatPeriod::NOT_SUPPORTED,
-        )
-    }
-
-    /// Runs `read_fn` against a scripted device that expects 1 read of
+    /// Runs `read_fn` against a scripted Device that expects 1 read of
     /// `command` and returns `response` for that read. The test fails if
     /// `read_fn` skips the read or makes any other access.
     fn read_scripted<T>(
@@ -125,7 +105,8 @@ mod tests {
         response: &[u8],
         read_fn: impl FnOnce(&mut ScriptedDevice) -> T,
     ) -> T {
-        let mut device = ScriptedDevice::new([Expect::Read(command, response.to_vec())]);
+        let mut device =
+            ScriptedDevice::new([ExpectedRegisterAccess::Read(command, response.to_vec())]);
         let result = read_fn(&mut device);
         device.assert_done();
         result
@@ -133,15 +114,15 @@ mod tests {
 
     #[test]
     fn read_prot_cap_returns_the_capabilities_the_device_advertises() {
-        let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE;
-        let cap = prot_cap(capabilities);
+        let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE_SUPPORT;
+        let cap = prot_cap_with_test_defaults(capabilities);
         let result = read_scripted(RecoveryCommand::ProtCap, cap.as_bytes(), read_prot_cap);
         assert_eq!(result.unwrap().capabilities(), capabilities);
     }
 
     #[test]
     fn read_prot_cap_refuses_another_magic_string() {
-        let cap = prot_cap(Capabilities::PUSH_C_IMAGE);
+        let cap = prot_cap_with_test_defaults(Capabilities::PUSH_C_IMAGE_SUPPORT);
         // `PROT_CAP_MAGIC` ("OCP RECV") with byte 0 changed to 'X' (0x58).
         let wrong_magic = *b"XCP RECV";
         let mut response = cap.as_bytes().to_vec();
@@ -155,7 +136,7 @@ mod tests {
 
     #[test]
     fn read_device_status_skips_the_vendor_status() {
-        // Byte 0 holds device state 0x3. Section 9.2 of OCP Secure Firmware
+        // Byte 0 holds Device state 0x3. Section 9.2 of OCP Secure Firmware
         // Recovery, version 1.2, defines 0x3 as recovery mode, ready for an
         // image. Bytes 2 to 3 hold reason code 0x12, which Table 3 defines as
         // flashless or streaming boot. Byte 6, the length of the vendor
@@ -165,7 +146,7 @@ mod tests {
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
             result.unwrap().reported(),
-            ReportedState::RecoveryModeReady(ReasonCode::spec(
+            ReportedState::RecoveryMode(RecoveryReasonCode::spec(
                 RecoveryReason::FlashlessStreamingBoot
             ))
         );
@@ -174,7 +155,7 @@ mod tests {
     #[test]
     fn read_device_status_refuses_a_reserved_state() {
         // Section 9.2 of OCP Secure Firmware Recovery, version 1.2, marks
-        // device state 0x6 "Reserved" and gives no meaning.
+        // Device state 0x6 "Reserved" and gives no meaning.
         let response = [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
@@ -195,7 +176,10 @@ mod tests {
         );
         assert_eq!(
             result.unwrap(),
-            (RecoveryState::AwaitingImage, ImageIndex::new(2).unwrap())
+            (
+                DeviceRecoveryStatus::AwaitingRecoveryImage,
+                RecoveryImageIndex::new(2).unwrap()
+            )
         );
     }
 
@@ -210,12 +194,13 @@ mod tests {
             &[UNDEFINED_STATE, 0x00],
             read_recovery_status,
         );
-        // Only `RecoveryStatus::state` builds an `UndefinedRecoveryState`, so
-        // the test compares the state bits.
+        // Only `RecoveryStatus::device_recovery_status` builds an
+        // `UndefinedDeviceRecoveryStatus`, so the test compares the Device
+        // recovery status bits.
         assert!(
             matches!(
                 result,
-                Err(AgentError::Response(ResponseError::UndefinedRecoveryState(state)))
+                Err(AgentError::Response(ResponseError::UndefinedDeviceRecoveryStatus(state)))
                     if state.get() == UNDEFINED_STATE
             ),
             "{result:?}"
@@ -248,7 +233,9 @@ mod tests {
 
     #[test]
     fn a_bus_fault_names_the_command_of_the_access() {
-        let mut device = ScriptedDevice::new([Expect::BusFault(RecoveryCommand::DeviceStatus)]);
+        let mut device = ScriptedDevice::new([ExpectedRegisterAccess::BusFault(
+            RecoveryCommand::DeviceStatus,
+        )]);
         assert_eq!(
             read_device_status(&mut device).unwrap_err(),
             AgentError::Access {

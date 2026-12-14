@@ -1,0 +1,26 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "orchestrator_ocp_recovery",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//services/ocp-recovery/agent-ipc-api:ocp_recovery_agent_ipc_api",
+        "//services/orchestrator/capabilities:orchestrator_capabilities",
+        "//util/transport",
+    ],
+)
+
+# Host tests: build on the host platform, no kernel/QEMU.
+rust_test(
+    name = "orchestrator_ocp_recovery_test",
+    crate = ":orchestrator_ocp_recovery",
+    deps = [
+        "//services/orchestrator/adapters/walk:orchestrator_checkpoint_walk",
+        "//services/orchestrator/config:orchestrator_config",
+    ],
+)

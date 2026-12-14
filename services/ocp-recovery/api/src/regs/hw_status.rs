@@ -12,9 +12,9 @@
 //! HW_STATUS (HwStatus)
 //!          +-------------------------------------+
 //! byte 0   | hw_status                           |  HwStatusBits: bit 0
-//!          |                                     |  TEMPERATURE_CRITICAL,
-//!          |                                     |  bit 1 SOFT_ERROR,
-//!          |                                     |  bit 2 FATAL_ERROR,
+//!          |                                     |  DEVICE_TEMPERATURE_CRITICAL,
+//!          |                                     |  bit 1 HARDWARE_SOFT_ERROR,
+//!          |                                     |  bit 2 HARDWARE_FATAL_ERROR,
 //!          |                                     |  bits 3 to 7 reserved
 //!          +-------------------------------------+
 //! byte 1   | vendor_hw_status                    |  vendor HW status,
@@ -46,12 +46,12 @@ bitflags::bitflags! {
     /// The bits of the `HW_STATUS` status byte.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct HwStatusBits: u8 {
-        /// The device temperature is critical, and a reset may clear the bit.
-        const TEMPERATURE_CRITICAL = 1 << 0;
+        /// The Device temperature is critical, and a reset may clear the bit.
+        const DEVICE_TEMPERATURE_CRITICAL = 1 << 0;
         /// A hardware soft error, which a reset may clear.
-        const SOFT_ERROR = 1 << 1;
+        const HARDWARE_SOFT_ERROR = 1 << 1;
         /// A hardware fatal error.
-        const FATAL_ERROR = 1 << 2;
+        const HARDWARE_FATAL_ERROR = 1 << 2;
     }
 }
 
@@ -63,9 +63,9 @@ bitflags::bitflags! {
 /// `CompositeTemperature` and the byte. A reading in degrees Celsius is the
 /// byte as an `i8`, saturated to [`CompositeTemperature::MIN_CELSIUS`] and
 /// [`CompositeTemperature::MAX_CELSIUS`]. The 2 bytes above `MAX_CELSIUS`
-/// encode [`CompositeTemperature::Unavailable`] and
-/// [`CompositeTemperature::SensorFailure`]. Section 9.2 assigns no
-/// temperature to the bytes between the `SensorFailure` byte and the
+/// encode [`CompositeTemperature::NoTemperatureData`] and
+/// [`CompositeTemperature::TemperatureSensorFailure`]. Section 9.2 assigns no
+/// temperature to the bytes between the `TemperatureSensorFailure` byte and the
 /// `MIN_CELSIUS` byte, so no `CompositeTemperature` encodes to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompositeTemperature {
@@ -77,9 +77,9 @@ pub enum CompositeTemperature {
     /// is -126.
     Celsius(i8),
     /// No temperature reading, or a reading older than 5 seconds.
-    Unavailable,
+    NoTemperatureData,
     /// The temperature sensor failed.
-    SensorFailure,
+    TemperatureSensorFailure,
 }
 
 impl CompositeTemperature {
@@ -88,10 +88,10 @@ impl CompositeTemperature {
     /// Lowest reading the byte holds, for -60 degrees Celsius or lower.
     pub const MIN_CELSIUS: i8 = -60;
 
-    const UNAVAILABLE_BYTE: u8 = 0x80;
-    const SENSOR_FAILURE_BYTE: u8 = 0x81;
+    const NO_TEMPERATURE_DATA_BYTE: u8 = 0x80;
+    const TEMPERATURE_SENSOR_FAILURE_BYTE: u8 = 0x81;
 
-    /// The byte the device writes to the temperature field. A reading
+    /// The byte the Device writes to the temperature field. A reading
     /// outside [`Self::MIN_CELSIUS`] to [`Self::MAX_CELSIUS`] saturates.
     pub const fn to_byte(self) -> u8 {
         match self {
@@ -104,18 +104,18 @@ impl CompositeTemperature {
                 // A reading below 0 encodes as the signed byte.
                 clamped as u8
             }
-            Self::Unavailable => Self::UNAVAILABLE_BYTE,
-            Self::SensorFailure => Self::SENSOR_FAILURE_BYTE,
+            Self::NoTemperatureData => Self::NO_TEMPERATURE_DATA_BYTE,
+            Self::TemperatureSensorFailure => Self::TEMPERATURE_SENSOR_FAILURE_BYTE,
         }
     }
 
     /// The temperature a byte of the temperature field reports, or `None`
-    /// for a byte between the `SensorFailure` byte and the `MIN_CELSIUS`
-    /// byte.
+    /// for a byte between the `TemperatureSensorFailure` byte and the
+    /// `MIN_CELSIUS` byte.
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
-            Self::UNAVAILABLE_BYTE => Some(Self::Unavailable),
-            Self::SENSOR_FAILURE_BYTE => Some(Self::SensorFailure),
+            Self::NO_TEMPERATURE_DATA_BYTE => Some(Self::NoTemperatureData),
+            Self::TEMPERATURE_SENSOR_FAILURE_BYTE => Some(Self::TemperatureSensorFailure),
             // Every reading is an `i8` from `MIN_CELSIUS` up. The bytes
             // without a temperature read as `i8` values below `MIN_CELSIUS`.
             _ if byte as i8 >= Self::MIN_CELSIUS => Some(Self::Celsius(byte as i8)),
@@ -125,12 +125,15 @@ impl CompositeTemperature {
 }
 
 // `MAX_CELSIUS` is `i8::MAX`, so `to_byte` needs no upper clamp, and the
-// `Unavailable` and `SensorFailure` bytes follow the `MAX_CELSIUS` byte.
+// `NoTemperatureData` and `TemperatureSensorFailure` bytes follow the
+// `MAX_CELSIUS` byte.
 const _: () = assert!(CompositeTemperature::MAX_CELSIUS == i8::MAX);
-const _: () =
-    assert!(CompositeTemperature::UNAVAILABLE_BYTE == CompositeTemperature::MAX_CELSIUS as u8 + 1);
 const _: () = assert!(
-    CompositeTemperature::SENSOR_FAILURE_BYTE == CompositeTemperature::UNAVAILABLE_BYTE + 1
+    CompositeTemperature::NO_TEMPERATURE_DATA_BYTE == CompositeTemperature::MAX_CELSIUS as u8 + 1
+);
+const _: () = assert!(
+    CompositeTemperature::TEMPERATURE_SENSOR_FAILURE_BYTE
+        == CompositeTemperature::NO_TEMPERATURE_DATA_BYTE + 1
 );
 
 // Section 9.2 values, stated again to pin the encoding in both directions.
@@ -144,23 +147,27 @@ const _: () = {
     assert!(T::Celsius(T::MIN_CELSIUS - 1).to_byte() == 0xc4);
     assert!(T::Celsius(i8::MIN).to_byte() == 0xc4);
     assert!(T::Celsius(T::MAX_CELSIUS).to_byte() == 0x7f);
-    assert!(T::Unavailable.to_byte() == 0x80);
-    assert!(T::SensorFailure.to_byte() == 0x81);
+    assert!(T::NoTemperatureData.to_byte() == 0x80);
+    assert!(T::TemperatureSensorFailure.to_byte() == 0x81);
     assert!(matches!(T::from_byte(0x00), Some(T::Celsius(0))));
     assert!(matches!(T::from_byte(0xff), Some(T::Celsius(-1))));
     assert!(matches!(T::from_byte(0xc4), Some(T::Celsius(-60))));
     assert!(matches!(T::from_byte(0x7f), Some(T::Celsius(127))));
-    assert!(matches!(T::from_byte(0x80), Some(T::Unavailable)));
-    assert!(matches!(T::from_byte(0x81), Some(T::SensorFailure)));
+    assert!(matches!(T::from_byte(0x80), Some(T::NoTemperatureData)));
+    assert!(matches!(
+        T::from_byte(0x81),
+        Some(T::TemperatureSensorFailure)
+    ));
     assert!(T::from_byte(0x82).is_none());
     assert!(T::from_byte(0xc3).is_none());
 };
 
 /// A temperature byte that no [`CompositeTemperature`] encodes to, a byte
-/// between the `SensorFailure` byte and the `MIN_CELSIUS` byte. Section 9.2
-/// marks 0x82 and 0x83 reserved and gives no meaning to the bytes from 0x84
-/// up to the `MIN_CELSIUS` byte. Only [`HwStatus::composite_temperature`]
-/// builds a `ReservedTemperatureByte`, from the temperature byte.
+/// between the `TemperatureSensorFailure` byte and the `MIN_CELSIUS` byte.
+/// Section 9.2 marks 0x82 and 0x83 reserved and gives no meaning to the bytes
+/// from 0x84 up to the `MIN_CELSIUS` byte. Only
+/// [`HwStatus::composite_temperature`] builds a `ReservedTemperatureByte`, from
+/// the temperature byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReservedTemperatureByte(u8);
 
@@ -219,11 +226,11 @@ const _: () = assert!(matches!(
 /// A vendor-specific hardware status length byte above
 /// [`VendorSpecificHardwareStatusLen::MAX`]. Only
 /// [`HwStatus::vendor_specific_hardware_status_len`] builds a
-/// `VendorStatusLenTooLarge`, from the length byte.
+/// `VendorSpecificHardwareStatusLenTooLarge`, from the length byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VendorStatusLenTooLarge(u8);
+pub struct VendorSpecificHardwareStatusLenTooLarge(u8);
 
-impl VendorStatusLenTooLarge {
+impl VendorSpecificHardwareStatusLenTooLarge {
     /// The vendor-specific hardware status length byte, byte 3 of
     /// `HW_STATUS`.
     pub const fn get(self) -> u8 {
@@ -248,19 +255,19 @@ pub struct HwStatus {
 
 impl Default for HwStatus {
     /// No status bits, a vendor HW status byte of 0, no vendor-specific
-    /// hardware status and [`CompositeTemperature::Unavailable`], because a
-    /// temperature byte of 0 reads as 0 degrees Celsius.
+    /// hardware status and [`CompositeTemperature::NoTemperatureData`], because
+    /// a temperature byte of 0 reads as 0 degrees Celsius.
     fn default() -> Self {
         Self {
             hw_status: HwStatusBits::empty().bits(),
             vendor_hw_status: 0,
-            composite_temp: CompositeTemperature::Unavailable.to_byte(),
+            composite_temp: CompositeTemperature::NoTemperatureData.to_byte(),
             vendor_specific_hardware_status_len: VendorSpecificHardwareStatusLen::NONE.get(),
         }
     }
 }
 
-/// Field reads that the device and the Recovery Agent both use.
+/// Field reads that the Device and the Recovery Agent both use.
 impl HwStatus {
     /// Encoded size in bytes. The vendor-specific hardware status follows,
     /// with the length the vendor-specific hardware status length byte
@@ -268,9 +275,9 @@ impl HwStatus {
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// The bits of the status byte. `status` also returns the bits above
-    /// [`HwStatusBits::FATAL_ERROR`], which section 9.2 marks "Reserved", so
-    /// a Recovery Agent sees every bit the device sends.
-    pub fn status(&self) -> HwStatusBits {
+    /// [`HwStatusBits::HARDWARE_FATAL_ERROR`], which section 9.2 marks
+    /// "Reserved", so a Recovery Agent sees every bit the Device sends.
+    pub fn hw_status(&self) -> HwStatusBits {
         HwStatusBits::from_bits_retain(self.hw_status)
     }
 
@@ -296,21 +303,21 @@ impl HwStatus {
     /// # Errors
     ///
     /// `vendor_specific_hardware_status_len` returns
-    /// [`VendorStatusLenTooLarge`] when the length byte is above
-    /// [`VendorSpecificHardwareStatusLen::MAX`].
+    /// [`VendorSpecificHardwareStatusLenTooLarge`] when the length byte is
+    /// above [`VendorSpecificHardwareStatusLen::MAX`].
     pub fn vendor_specific_hardware_status_len(
         &self,
-    ) -> Result<VendorSpecificHardwareStatusLen, VendorStatusLenTooLarge> {
+    ) -> Result<VendorSpecificHardwareStatusLen, VendorSpecificHardwareStatusLenTooLarge> {
         VendorSpecificHardwareStatusLen::new(self.vendor_specific_hardware_status_len).ok_or(
-            VendorStatusLenTooLarge(self.vendor_specific_hardware_status_len),
+            VendorSpecificHardwareStatusLenTooLarge(self.vendor_specific_hardware_status_len),
         )
     }
 }
 
-/// Operations only the device performs.
+/// Operations only the Device performs.
 impl HwStatus {
     /// Reports `bits` in the status byte.
-    pub fn set_status(&mut self, bits: HwStatusBits) {
+    pub fn set_hw_status(&mut self, bits: HwStatusBits) {
         self.hw_status = bits.bits();
     }
 
@@ -321,14 +328,14 @@ impl HwStatus {
 
     /// Reports `temperature` in the temperature byte. No
     /// [`CompositeTemperature`] encodes to the bytes between the
-    /// `SensorFailure` byte and the `MIN_CELSIUS` byte, so the device cannot
-    /// write one of those bytes.
+    /// `TemperatureSensorFailure` byte and the `MIN_CELSIUS` byte, so the
+    /// Device cannot write one of those bytes.
     pub fn set_composite_temperature(&mut self, temperature: CompositeTemperature) {
         self.composite_temp = temperature.to_byte();
     }
 
     /// Reports `len` in the vendor-specific hardware status length byte.
-    /// `HwStatus` holds only the fixed fields, so the device sends exactly
+    /// `HwStatus` holds only the fixed fields, so the Device sends exactly
     /// `len` bytes of vendor-specific hardware status after them.
     pub fn set_vendor_specific_hardware_status_len(
         &mut self,
@@ -368,11 +375,11 @@ mod tests {
     #[test]
     fn a_new_hw_status_reports_no_temperature_reading() {
         let status = HwStatus::default();
-        assert_eq!(status.status(), HwStatusBits::empty());
+        assert_eq!(status.hw_status(), HwStatusBits::empty());
         assert_eq!(status.vendor_hw_status(), 0);
         assert_eq!(
             status.composite_temperature(),
-            Ok(CompositeTemperature::Unavailable)
+            Ok(CompositeTemperature::NoTemperatureData)
         );
         assert_eq!(
             status.vendor_specific_hardware_status_len(),
@@ -384,13 +391,16 @@ mod tests {
     fn hw_status_reads_keep_reserved_bits_and_decode_the_temperature() {
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, hw_status)] = u8::MAX;
-        bytes[offset_of!(HwStatus, composite_temp)] = CompositeTemperature::SensorFailure.to_byte();
+        bytes[offset_of!(HwStatus, composite_temp)] =
+            CompositeTemperature::TemperatureSensorFailure.to_byte();
         let status = HwStatus::read_from_bytes(&bytes).unwrap();
-        assert_eq!(status.status().bits(), u8::MAX);
-        assert!(status.status().contains(HwStatusBits::FATAL_ERROR));
+        assert_eq!(status.hw_status().bits(), u8::MAX);
+        assert!(status
+            .hw_status()
+            .contains(HwStatusBits::HARDWARE_FATAL_ERROR));
         assert_eq!(
             status.composite_temperature(),
-            Ok(CompositeTemperature::SensorFailure)
+            Ok(CompositeTemperature::TemperatureSensorFailure)
         );
     }
 
@@ -402,7 +412,7 @@ mod tests {
         let status = HwStatus::read_from_bytes(&bytes).unwrap();
         assert_eq!(
             status.vendor_specific_hardware_status_len(),
-            Err(VendorStatusLenTooLarge(byte))
+            Err(VendorSpecificHardwareStatusLenTooLarge(byte))
         );
     }
 
@@ -418,7 +428,7 @@ mod tests {
         // build.
         let setters: [SetterCase; HwStatus::SIZE] = [
             (offset_of!(HwStatus, hw_status), bits.bits(), |s| {
-                s.set_status(HwStatusBits::all())
+                s.set_hw_status(HwStatusBits::all())
             }),
             (
                 offset_of!(HwStatus, vendor_hw_status),
@@ -427,8 +437,8 @@ mod tests {
             ),
             (
                 offset_of!(HwStatus, composite_temp),
-                CompositeTemperature::SensorFailure.to_byte(),
-                |s| s.set_composite_temperature(CompositeTemperature::SensorFailure),
+                CompositeTemperature::TemperatureSensorFailure.to_byte(),
+                |s| s.set_composite_temperature(CompositeTemperature::TemperatureSensorFailure),
             ),
             (
                 offset_of!(HwStatus, vendor_specific_hardware_status_len),
@@ -451,15 +461,15 @@ mod tests {
         }
 
         let mut status = HwStatus::default();
-        status.set_status(bits);
+        status.set_hw_status(bits);
         status.set_vendor_hw_status(VENDOR_HW_STATUS);
-        status.set_composite_temperature(CompositeTemperature::SensorFailure);
+        status.set_composite_temperature(CompositeTemperature::TemperatureSensorFailure);
         status.set_vendor_specific_hardware_status_len(len);
-        assert_eq!(status.status(), bits);
+        assert_eq!(status.hw_status(), bits);
         assert_eq!(status.vendor_hw_status(), VENDOR_HW_STATUS);
         assert_eq!(
             status.composite_temperature(),
-            Ok(CompositeTemperature::SensorFailure)
+            Ok(CompositeTemperature::TemperatureSensorFailure)
         );
         assert_eq!(status.vendor_specific_hardware_status_len(), Ok(len));
     }
@@ -467,8 +477,8 @@ mod tests {
     #[test]
     fn every_temperature_byte_decodes_and_encodes_back_or_reads_as_none() {
         // The bytes without a `CompositeTemperature` run from the byte after
-        // `SensorFailure` to the byte before `MIN_CELSIUS`.
-        let unassigned = CompositeTemperature::SensorFailure.to_byte() + 1
+        // `TemperatureSensorFailure` to the byte before `MIN_CELSIUS`.
+        let unassigned = CompositeTemperature::TemperatureSensorFailure.to_byte() + 1
             ..CompositeTemperature::Celsius(CompositeTemperature::MIN_CELSIUS).to_byte();
         for byte in 0..=u8::MAX {
             let decoded = CompositeTemperature::from_byte(byte);
@@ -486,7 +496,7 @@ mod tests {
 
     #[test]
     fn a_temperature_byte_without_a_temperature_reads_as_err_with_the_byte() {
-        let byte = CompositeTemperature::SensorFailure.to_byte() + 1;
+        let byte = CompositeTemperature::TemperatureSensorFailure.to_byte() + 1;
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, composite_temp)] = byte;
         let status = HwStatus::read_from_bytes(&bytes).unwrap();

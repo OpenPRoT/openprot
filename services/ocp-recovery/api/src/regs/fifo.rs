@@ -5,7 +5,7 @@
 //! Agent pushes an image through.
 //!
 //! The registers count sizes and indices in entries of [`FIFO_ENTRY_BYTES`]
-//! bytes. [`FifoEntries`] holds an entry count, and byte counts are `u64`,
+//! bytes. [`FifoEntryCount`] holds an entry count, and byte counts are `u64`,
 //! the smallest type that holds `u32::MAX` entries as a byte count.
 //!
 //! Both registers on the wire, with the struct field that holds each part.
@@ -19,7 +19,7 @@
 //!          +----------------------+
 //! byte 1   | reset                |  FifoReset: Idle or Reset
 //!          +----------------------+
-//! 2 to 5   | image_size_entries   |  image size in entries
+//! 2 to 5   | image_size           |  image size in entries
 //!          +----------------------+
 //!
 //! INDIRECT_FIFO_STATUS (IndirectFifoStatus)
@@ -35,9 +35,9 @@
 //!          +----------------------+
 //! 8 to 11  | read_index           |  in entries
 //!          +----------------------+
-//! 12 to 15 | fifo_size_entries    |  FifoSize
+//! 12 to 15 | fifo_size            |  FifoSize
 //!          +----------------------+
-//! 16 to 19 | max_transfer_entries |  MaxTransfer
+//! 16 to 19 | max_transfer_size    |  MaxTransferSize
 //!          +----------------------+
 //! ```
 
@@ -61,26 +61,26 @@ use crate::error::WireError;
 pub const FIFO_ENTRY_BYTES: u64 = 4;
 
 /// The number of entries that `bytes` bytes fill, rounded up as
-/// [`FifoEntries::from_bytes_rounded_up`] explains. Returns a `u64` and not
-/// a [`FifoEntries`], because the count for a long image or transfer can
+/// [`FifoEntryCount::from_bytes_rounded_up`] explains. Returns a `u64` and not
+/// a [`FifoEntryCount`], because the count for a long image or transfer can
 /// exceed the 32-bit register field: `from_bytes_rounded_up` refuses such a
 /// count, and [`IndirectFifoStatus::advance_indices`] wraps it at the FIFO
 /// size.
-const fn entries_rounded_up(bytes: u64) -> u64 {
+const fn entry_count_rounded_up(bytes: u64) -> u64 {
     bytes.div_ceil(FIFO_ENTRY_BYTES)
 }
 
 /// A count of FIFO entries. The FIFO registers count in entries, not in
 /// bytes, so a separate type keeps an entry count from passing as a byte
 /// count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FifoEntries(u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FifoEntryCount(u32);
 
-impl FifoEntries {
+impl FifoEntryCount {
     /// Builds a count from a number of entries, for the FIFO size and the
-    /// max transfer size the device reports in `INDIRECT_FIFO_STATUS`.
-    pub const fn new(entries: u32) -> Self {
-        Self(entries)
+    /// max transfer size the Device reports in `INDIRECT_FIFO_STATUS`.
+    pub const fn new(entry_count: u32) -> Self {
+        Self(entry_count)
     }
 
     /// Turns the length of an image in bytes into the entry count the
@@ -89,11 +89,32 @@ impl FifoEntries {
     /// bytes, so the count rounds up. Returns `None` if the count does not
     /// fit the 32-bit register field.
     pub const fn from_bytes_rounded_up(bytes: u64) -> Option<Self> {
-        let entries = entries_rounded_up(bytes);
-        if entries > u32::MAX as u64 {
+        Self::from_u64(entry_count_rounded_up(bytes))
+    }
+
+    /// The number of whole entries that fit in `bytes` bytes. A partial
+    /// entry at the end does not count. Returns `None` if the count does
+    /// not fit 32 bits.
+    pub const fn from_bytes_rounded_down(bytes: u64) -> Option<Self> {
+        Self::from_u64(bytes / FIFO_ENTRY_BYTES)
+    }
+
+    /// The number of entries that `bytes` bytes fill, for a length that
+    /// holds whole entries only. Returns `None` if `bytes` ends inside an
+    /// entry or the count does not fit 32 bits.
+    pub const fn from_bytes_exact(bytes: u64) -> Option<Self> {
+        if !bytes.is_multiple_of(FIFO_ENTRY_BYTES) {
             return None;
         }
-        Some(Self(entries as u32))
+        Self::from_u64(bytes / FIFO_ENTRY_BYTES)
+    }
+
+    /// `entry_count` as a [`FifoEntryCount`], or `None` past `u32::MAX`.
+    const fn from_u64(entry_count: u64) -> Option<Self> {
+        if entry_count > u32::MAX as u64 {
+            return None;
+        }
+        Some(Self(entry_count as u32))
     }
 
     /// The entry count as a number, for writing it to a 32-bit register
@@ -108,43 +129,112 @@ impl FifoEntries {
     pub const fn bytes(self) -> u64 {
         self.0 as u64 * FIFO_ENTRY_BYTES
     }
+
+    /// The sum of the 2 counts, or [`u32::MAX`] entries for a sum past 32
+    /// bits.
+    pub const fn saturating_add(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
+    }
+
+    /// `self` minus `other`, or 0 entries when `other` holds more entries
+    /// than `self`.
+    pub const fn saturating_sub(self, other: Self) -> Self {
+        Self(self.0.saturating_sub(other.0))
+    }
 }
 
 /// The FIFO size field of `INDIRECT_FIFO_STATUS`. `FifoSize` and
-/// [`MaxTransfer`] are separate types, so a `code_region` call that swaps
+/// [`MaxTransferSize`] are separate types, so a `code_region` call that swaps
 /// the 2 arguments fails to compile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FifoSize {
     /// The FIFO size in entries.
-    pub entries: FifoEntries,
+    pub entry_count: FifoEntryCount,
 }
 
 /// The max transfer size field of `INDIRECT_FIFO_STATUS`, the largest
 /// payload 1 `INDIRECT_FIFO_DATA` access may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MaxTransfer {
+pub struct MaxTransferSize {
     /// The max transfer size in entries.
-    pub entries: FifoEntries,
+    pub entry_count: FifoEntryCount,
 }
 
-// `FifoEntries::from_bytes_rounded_up` rounds a partial entry up, keeps a
+/// The bytes of `u32::MAX` entries, the most a [`FifoEntryCount`] counts.
+const MAX_ENTRY_COUNT_BYTES: u64 = u32::MAX as u64 * FIFO_ENTRY_BYTES;
+
+// `FifoEntryCount::from_bytes_rounded_up` rounds a partial entry up, keeps a
 // whole entry, accepts `u32::MAX` whole entries and refuses 1 byte more.
-// `FifoEntries::bytes` turns `u32::MAX` entries back into the byte count
+// `FifoEntryCount::bytes` turns `u32::MAX` entries back into the byte count
 // without an overflow.
 const _: () = {
-    const fn rounds_up_to(bytes: u64, entries: u32) -> bool {
-        match FifoEntries::from_bytes_rounded_up(bytes) {
-            Some(rounded) => rounded.get() == entries,
+    const fn rounds_up_to(bytes: u64, entry_count: u32) -> bool {
+        match FifoEntryCount::from_bytes_rounded_up(bytes) {
+            Some(rounded_entry_count) => rounded_entry_count.get() == entry_count,
             None => false,
         }
     }
     assert!(rounds_up_to(0, 0));
     assert!(rounds_up_to(FIFO_ENTRY_BYTES, 1));
     assert!(rounds_up_to(FIFO_ENTRY_BYTES + 1, 2));
-    let largest = u32::MAX as u64 * FIFO_ENTRY_BYTES;
-    assert!(rounds_up_to(largest, u32::MAX));
-    assert!(FifoEntries::from_bytes_rounded_up(largest + 1).is_none());
-    assert!(FifoEntries::new(u32::MAX).bytes() == 0x3_ffff_fffc);
+    assert!(rounds_up_to(MAX_ENTRY_COUNT_BYTES, u32::MAX));
+    assert!(FifoEntryCount::from_bytes_rounded_up(MAX_ENTRY_COUNT_BYTES + 1).is_none());
+    assert!(FifoEntryCount::new(u32::MAX).bytes() == 0x3_ffff_fffc);
+};
+
+// `FifoEntryCount::saturating_add` stops at `u32::MAX` entries and
+// `FifoEntryCount::saturating_sub` stops at 0 entries.
+const _: () = {
+    let one_entry = FifoEntryCount::new(1);
+    assert!(
+        FifoEntryCount::new(u32::MAX)
+            .saturating_add(one_entry)
+            .get()
+            == u32::MAX
+    );
+    assert!(FifoEntryCount::new(0).saturating_sub(one_entry).get() == 0);
+    assert!(FifoEntryCount::new(2).saturating_add(one_entry).get() == 3);
+    assert!(FifoEntryCount::new(2).saturating_sub(one_entry).get() == 1);
+};
+
+// `FifoEntryCount::from_bytes_rounded_down` drops a partial entry, keeps a
+// whole entry, accepts `u32::MAX` whole entries followed by a partial entry,
+// and refuses 1 more whole entry.
+const _: () = {
+    const fn rounds_down_to(bytes: u64, entry_count: u32) -> bool {
+        match FifoEntryCount::from_bytes_rounded_down(bytes) {
+            Some(rounded_entry_count) => rounded_entry_count.get() == entry_count,
+            None => false,
+        }
+    }
+    assert!(rounds_down_to(FIFO_ENTRY_BYTES - 1, 0));
+    assert!(rounds_down_to(FIFO_ENTRY_BYTES, 1));
+    assert!(rounds_down_to(FIFO_ENTRY_BYTES + 1, 1));
+    assert!(rounds_down_to(
+        MAX_ENTRY_COUNT_BYTES + FIFO_ENTRY_BYTES - 1,
+        u32::MAX
+    ));
+    assert!(
+        FifoEntryCount::from_bytes_rounded_down(MAX_ENTRY_COUNT_BYTES + FIFO_ENTRY_BYTES).is_none()
+    );
+};
+
+// `FifoEntryCount::from_bytes_exact` keeps 0 bytes and a whole entry, refuses
+// 1 byte less and 1 byte more than a whole entry, accepts `u32::MAX` whole
+// entries and refuses 1 more whole entry.
+const _: () = {
+    const fn is_exactly(bytes: u64, entry_count: u32) -> bool {
+        match FifoEntryCount::from_bytes_exact(bytes) {
+            Some(exact_entry_count) => exact_entry_count.get() == entry_count,
+            None => false,
+        }
+    }
+    assert!(is_exactly(0, 0));
+    assert!(is_exactly(FIFO_ENTRY_BYTES, 1));
+    assert!(FifoEntryCount::from_bytes_exact(FIFO_ENTRY_BYTES - 1).is_none());
+    assert!(FifoEntryCount::from_bytes_exact(FIFO_ENTRY_BYTES + 1).is_none());
+    assert!(is_exactly(MAX_ENTRY_COUNT_BYTES, u32::MAX));
+    assert!(FifoEntryCount::from_bytes_exact(MAX_ENTRY_COUNT_BYTES + FIFO_ENTRY_BYTES).is_none());
 };
 
 // ============================================================================
@@ -170,10 +260,10 @@ pub enum FifoReset {
 pub struct IndirectFifoCtrl {
     cms: ComponentMemorySpace,
     reset: FifoReset,
-    image_size_entries: U32,
+    image_size: U32,
 }
 
-/// Field reads that the device and the Recovery Agent both use.
+/// Field reads that the Device and the Recovery Agent both use.
 impl IndirectFifoCtrl {
     /// Encoded size in bytes.
     pub const SIZE: usize = core::mem::size_of::<Self>();
@@ -183,19 +273,19 @@ impl IndirectFifoCtrl {
         self.cms
     }
 
-    /// Whether the Recovery Agent requested a reset the device has not
+    /// Whether the Recovery Agent requested a reset the Device has not
     /// performed.
     pub fn reset_requested(&self) -> bool {
         self.reset == FifoReset::Reset
     }
 
     /// The size of the image the Recovery Agent announced.
-    pub fn image_size(&self) -> FifoEntries {
-        FifoEntries(self.image_size_entries.get())
+    pub fn image_size(&self) -> FifoEntryCount {
+        FifoEntryCount(self.image_size.get())
     }
 }
 
-/// Operations only the device performs.
+/// Operations only the Device performs.
 impl IndirectFifoCtrl {
     /// Returns a write off the wire as the array
     /// [`Self::apply_agent_write`] takes.
@@ -211,9 +301,9 @@ impl IndirectFifoCtrl {
     /// Stores a write from the Recovery Agent.
     ///
     /// The reset byte holds the FIFO reset the Recovery Agent requests, and
-    /// the device clears the reset byte with `clear_reset` when it resets the
-    /// FIFO. The device starts a FIFO reset only on the reset request in the
-    /// reset byte, because a reset the device started without the request
+    /// the Device clears the reset byte with `clear_reset` when it resets the
+    /// FIFO. The Device starts a FIFO reset only on the reset request in the
+    /// reset byte, because a reset the Device started without the request
     /// would zero the indices while the Recovery Agent pushes the next image.
     ///
     /// # Errors
@@ -227,12 +317,12 @@ impl IndirectFifoCtrl {
         *self = Self {
             cms: FieldAt::<{ offset_of!(Self, cms) }>::read(bytes),
             reset: decode_field(command, bytes, offset_of!(Self, reset))?,
-            image_size_entries: FieldAt::<{ offset_of!(Self, image_size_entries) }>::read(bytes),
+            image_size: FieldAt::<{ offset_of!(Self, image_size) }>::read(bytes),
         };
         Ok(())
     }
 
-    /// Writes [`FifoReset::Idle`] to the reset byte after the device reset the
+    /// Writes [`FifoReset::Idle`] to the reset byte after the Device reset the
     /// FIFO indices.
     pub fn clear_reset(&mut self) {
         self.reset = FifoReset::Idle;
@@ -243,16 +333,16 @@ impl IndirectFifoCtrl {
 impl IndirectFifoCtrl {
     /// The bytes a Recovery Agent writes to select a FIFO region, request a
     /// reset and announce the image size. The caller builds `image_size`
-    /// from the image length with [`FifoEntries::from_bytes_rounded_up`].
+    /// from the image length with [`FifoEntryCount::from_bytes_exact`].
     pub fn agent_write(
         cms: ComponentMemorySpace,
         reset: FifoReset,
-        image_size: FifoEntries,
+        image_size: FifoEntryCount,
     ) -> [u8; Self::SIZE] {
         zerocopy::transmute!(Self {
             cms,
             reset,
-            image_size_entries: U32::new(image_size.get()),
+            image_size: U32::new(image_size.get()),
         })
     }
 }
@@ -275,7 +365,7 @@ const _: () = assert!(matches!(
 // The byte numbers of section 9.2 are the truth for the field order.
 const _: () = {
     assert!(offset_of!(IndirectFifoCtrl, reset) == 1);
-    assert!(offset_of!(IndirectFifoCtrl, image_size_entries) == 2);
+    assert!(offset_of!(IndirectFifoCtrl, image_size) == 2);
 };
 
 // ============================================================================
@@ -295,10 +385,10 @@ bitflags::bitflags! {
 
 /// The region types of the `INDIRECT_FIFO_STATUS` region type byte.
 ///
-/// `INDIRECT_STATUS` gives the [`Self::VendorReadOnly`] code the meaning
-/// read/write and adds a read-only code that `INDIRECT_FIFO_STATUS` does not
-/// list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS` region
-/// type byte.
+/// `INDIRECT_STATUS` gives the [`Self::VendorDefinedRegionReadOnly`] code the
+/// meaning read/write and adds a read-only code that `INDIRECT_FIFO_STATUS`
+/// does not list, so `FifoRegionType` decodes only the `INDIRECT_FIFO_STATUS`
+/// region type byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(u8)]
 pub enum FifoRegionType {
@@ -307,17 +397,65 @@ pub enum FifoRegionType {
     /// A log in the debug format, which the Recovery Agent reads.
     Log = 0b001,
     /// A vendor-defined region the Recovery Agent writes.
-    VendorWriteOnly = 0b100,
+    VendorDefinedRegionWriteOnly = 0b100,
     /// A vendor-defined region the Recovery Agent reads.
-    VendorReadOnly = 0b101,
+    VendorDefinedRegionReadOnly = 0b101,
     /// The address space is out of range.
-    Unsupported = 0b111,
+    UnsupportedRegion = 0b111,
 }
+
+/// The access the Recovery Agent has to a FIFO region, from the access type
+/// that section 9.2 gives each [`FifoRegionType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FifoRegionAccess {
+    /// Write access only, as for the code space that the Recovery Agent
+    /// pushes an image into.
+    WriteOnly,
+    /// Read access only, as for the log that the Recovery Agent reads.
+    ReadOnly,
+    /// No access: the Device reports the address space as out of range.
+    Unsupported,
+}
+
+impl FifoRegionType {
+    /// The access that section 9.2 lists for the region type.
+    pub const fn access(self) -> FifoRegionAccess {
+        match self {
+            Self::Code | Self::VendorDefinedRegionWriteOnly => FifoRegionAccess::WriteOnly,
+            Self::Log | Self::VendorDefinedRegionReadOnly => FifoRegionAccess::ReadOnly,
+            Self::UnsupportedRegion => FifoRegionAccess::Unsupported,
+        }
+    }
+}
+
+// Section 9.2 access types, stated again to pin `FifoRegionType::access`.
+const _: () = {
+    assert!(matches!(
+        FifoRegionType::Code.access(),
+        FifoRegionAccess::WriteOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::Log.access(),
+        FifoRegionAccess::ReadOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::VendorDefinedRegionWriteOnly.access(),
+        FifoRegionAccess::WriteOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::VendorDefinedRegionReadOnly.access(),
+        FifoRegionAccess::ReadOnly
+    ));
+    assert!(matches!(
+        FifoRegionType::UnsupportedRegion.access(),
+        FifoRegionAccess::Unsupported
+    ));
+};
 
 /// `INDIRECT_FIFO_STATUS`, the FIFO indices and sizes.
 ///
 /// The indices count entries. For the write-only code region the Recovery
-/// Agent advances the write index and the device advances the read index.
+/// Agent advances the write index and the Device advances the read index.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct IndirectFifoStatus {
@@ -326,26 +464,26 @@ pub struct IndirectFifoStatus {
     reserved: U16,
     write_index: U32,
     read_index: U32,
-    fifo_size_entries: U32,
-    max_transfer_entries: U32,
+    fifo_size: U32,
+    max_transfer_size: U32,
 }
 
 /// Holds the write index and the read index, each wrapped at the FIFO size,
 /// which is above 0. Each field counts entries.
 struct WrappedIndices {
-    write: u64,
-    read: u64,
-    size: u64,
+    write_index: u64,
+    read_index: u64,
+    fifo_size: u64,
 }
 
-/// Field reads that the device and the Recovery Agent both use.
+/// Field reads that the Device and the Recovery Agent both use.
 impl IndirectFifoStatus {
     /// Encoded size in bytes.
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     /// How many entries the FIFO keeps free, so that a full FIFO and an
     /// empty FIFO show different indices (section 8.2.5).
-    pub const RESERVED_ENTRIES: u32 = 1;
+    pub const RESERVED_ENTRY_COUNT: u32 = 1;
 
     /// The bits of the status byte.
     pub fn status(&self) -> FifoStatusBits {
@@ -370,65 +508,82 @@ impl IndirectFifoStatus {
     /// The FIFO size.
     pub const fn fifo_size(&self) -> FifoSize {
         FifoSize {
-            entries: FifoEntries::new(self.fifo_size_entries.get()),
+            entry_count: FifoEntryCount::new(self.fifo_size.get()),
         }
     }
 
     /// The max transfer size.
-    pub const fn max_transfer(&self) -> MaxTransfer {
-        MaxTransfer {
-            entries: FifoEntries::new(self.max_transfer_entries.get()),
+    pub const fn max_transfer_size(&self) -> MaxTransferSize {
+        MaxTransferSize {
+            entry_count: FifoEntryCount::new(self.max_transfer_size.get()),
         }
     }
 
-    /// The usable capacity of the FIFO in bytes (section 8.2.5): the FIFO
-    /// size minus [`Self::RESERVED_ENTRIES`].
-    pub const fn usable_capacity_bytes(&self) -> u64 {
-        let usable = self
-            .fifo_size_entries
+    /// The usable capacity of the FIFO (section 8.2.5): the FIFO size minus
+    /// [`Self::RESERVED_ENTRY_COUNT`].
+    pub const fn usable_capacity(&self) -> FifoEntryCount {
+        let usable_entry_count = self
+            .fifo_size
             .get()
-            .saturating_sub(Self::RESERVED_ENTRIES);
-        FifoEntries(usable).bytes()
+            .saturating_sub(Self::RESERVED_ENTRY_COUNT);
+        FifoEntryCount(usable_entry_count)
+    }
+
+    /// [`Self::usable_capacity`] in bytes.
+    pub const fn usable_capacity_bytes(&self) -> u64 {
+        self.usable_capacity().bytes()
     }
 
     /// FIFO Space Remaining of section 8.2.5, in bytes:
     /// (Read Index - (Write Index + 1) + FIFO Size) % FIFO Size entries, where
-    /// the 1 is [`Self::RESERVED_ENTRIES`].
+    /// the 1 is [`Self::RESERVED_ENTRY_COUNT`].
     /// `space_remaining_bytes` returns 0 for a FIFO size of 0.
     pub const fn space_remaining_bytes(&self) -> u64 {
-        let Some(WrappedIndices { write, read, size }) = self.wrapped_indices() else {
+        let Some(WrappedIndices {
+            write_index,
+            read_index,
+            fifo_size,
+        }) = self.wrapped_indices()
+        else {
             return 0;
         };
-        (read + size - (write + Self::RESERVED_ENTRIES as u64) % size) % size * FIFO_ENTRY_BYTES
+        (read_index + fifo_size - (write_index + Self::RESERVED_ENTRY_COUNT as u64) % fifo_size)
+            % fifo_size
+            * FIFO_ENTRY_BYTES
     }
 
     /// FIFO Occupancy of section 8.2.5, in bytes:
     /// (Write Index - Read Index + FIFO Size) % FIFO Size entries.
     /// `occupancy_bytes` returns 0 for a FIFO size of 0.
     pub const fn occupancy_bytes(&self) -> u64 {
-        let Some(WrappedIndices { write, read, size }) = self.wrapped_indices() else {
+        let Some(WrappedIndices {
+            write_index,
+            read_index,
+            fifo_size,
+        }) = self.wrapped_indices()
+        else {
             return 0;
         };
-        (write + size - read) % size * FIFO_ENTRY_BYTES
+        (write_index + fifo_size - read_index) % fifo_size * FIFO_ENTRY_BYTES
     }
 
     /// Both indices wrapped at the FIFO size, or `None` for a FIFO size of
     /// 0. The wrap keeps each subtraction in the formulas of section
     /// 8.2.5 at 0 or above.
     const fn wrapped_indices(&self) -> Option<WrappedIndices> {
-        let size = self.fifo_size_entries.get() as u64;
-        if size == 0 {
+        let fifo_size = self.fifo_size.get() as u64;
+        if fifo_size == 0 {
             return None;
         }
         Some(WrappedIndices {
-            write: self.write_index.get() as u64 % size,
-            read: self.read_index.get() as u64 % size,
-            size,
+            write_index: self.write_index.get() as u64 % fifo_size,
+            read_index: self.read_index.get() as u64 % fifo_size,
+            fifo_size,
         })
     }
 }
 
-/// Operations only the device performs.
+/// Operations only the Device performs.
 impl IndirectFifoStatus {
     /// Describes the code region the Recovery Agent pushes an image into, or
     /// returns `None` for sizes `code_region` refuses. A caller with constant
@@ -437,49 +592,52 @@ impl IndirectFifoStatus {
     ///
     /// Section 9.2 recommends a FIFO size bigger than the max transfer size,
     /// and `code_region` requires a max transfer size of at most
-    /// [`Self::usable_capacity_bytes`], because the device NACKs a transfer
+    /// [`Self::usable_capacity_bytes`], because the Device NACKs a transfer
     /// that does not fit in the FIFO (section 8.2.5). A max transfer size of
     /// 0 lets the Recovery Agent push no byte, so `code_region` refuses it
     /// too.
-    pub const fn code_region(fifo_size: FifoSize, max_transfer: MaxTransfer) -> Option<Self> {
+    pub const fn code_region(
+        fifo_size: FifoSize,
+        max_transfer_size: MaxTransferSize,
+    ) -> Option<Self> {
         let mut region = Self {
             status: FifoStatusBits::empty().bits(),
             region_type: FifoRegionType::Code,
             reserved: U16::ZERO,
             write_index: U32::ZERO,
             read_index: U32::ZERO,
-            fifo_size_entries: U32::new(fifo_size.entries.get()),
-            max_transfer_entries: U32::new(max_transfer.entries.get()),
+            fifo_size: U32::new(fifo_size.entry_count.get()),
+            max_transfer_size: U32::new(max_transfer_size.entry_count.get()),
         };
-        let max_transfer = max_transfer.entries.bytes();
-        if max_transfer == 0 || max_transfer > region.usable_capacity_bytes() {
+        let max_transfer_bytes = max_transfer_size.entry_count.bytes();
+        if max_transfer_bytes == 0 || max_transfer_bytes > region.usable_capacity_bytes() {
             return None;
         }
         region.update_status();
         Some(region)
     }
 
-    /// The status the device serves while the CMS index in
+    /// The status the Device serves while the CMS index in
     /// `INDIRECT_FIFO_CTRL` does not support the access type. Section 8.2.5
-    /// requires [`FifoRegionType::Unsupported`] for that CMS index.
+    /// requires [`FifoRegionType::UnsupportedRegion`] for that CMS index.
     ///
     /// Both sizes are 0, so the status byte reads `EMPTY` and `FULL`, and a
     /// Recovery Agent that checks `FULL` before a write does not write.
     pub const fn unsupported_region() -> Self {
         let mut region = Self {
             status: FifoStatusBits::empty().bits(),
-            region_type: FifoRegionType::Unsupported,
+            region_type: FifoRegionType::UnsupportedRegion,
             reserved: U16::ZERO,
             write_index: U32::ZERO,
             read_index: U32::ZERO,
-            fifo_size_entries: U32::ZERO,
-            max_transfer_entries: U32::ZERO,
+            fifo_size: U32::ZERO,
+            max_transfer_size: U32::ZERO,
         };
         region.update_status();
         region
     }
 
-    /// The device calls `reset_indices` after the Recovery Agent requests a
+    /// The Device calls `reset_indices` after the Recovery Agent requests a
     /// reset in the `INDIRECT_FIFO_CTRL` reset byte.
     pub fn reset_indices(&mut self) {
         self.write_index = U32::ZERO;
@@ -490,9 +648,9 @@ impl IndirectFifoStatus {
     /// Advances the write index by 1 `INDIRECT_FIFO_DATA` transfer of
     /// `transfer_bytes` bytes and sets the read index to the new write index.
     ///
-    /// The device drains each transfer before it answers, so both indices
+    /// The Device drains each transfer before it answers, so both indices
     /// advance together and the FIFO reports empty again. The indices count
-    /// entries and the device rounds a shorter transfer up to the next entry,
+    /// entries and the Device rounds a shorter transfer up to the next entry,
     /// which covers the last chunk of an image whose size does not divide by
     /// [`FIFO_ENTRY_BYTES`]. Both indices wrap at the FIFO size, as the
     /// indices of the Caliptra i3c-core do. A Recovery Agent that counts the
@@ -504,9 +662,13 @@ impl IndirectFifoStatus {
     /// indices hold the values they held before. With a FIFO size of 0,
     /// `advance_indices` sets both indices to 0.
     pub fn advance_indices(&mut self, transfer_bytes: u64) {
-        let entries = entries_rounded_up(transfer_bytes);
+        let entry_count = entry_count_rounded_up(transfer_bytes);
         let next = match self.wrapped_indices() {
-            Some(WrappedIndices { write, size, .. }) => (write + entries % size) % size,
+            Some(WrappedIndices {
+                write_index,
+                fifo_size,
+                ..
+            }) => (write_index + entry_count % fifo_size) % fifo_size,
             None => 0,
         };
         // `next` is 0 or below the FIFO size, so `next` fits a `u32`.
@@ -551,38 +713,38 @@ const _: () = {
     assert!(offset_of!(IndirectFifoStatus, region_type) == 1);
     assert!(offset_of!(IndirectFifoStatus, write_index) == 4);
     assert!(offset_of!(IndirectFifoStatus, read_index) == 8);
-    assert!(offset_of!(IndirectFifoStatus, fifo_size_entries) == 12);
-    assert!(offset_of!(IndirectFifoStatus, max_transfer_entries) == 16);
+    assert!(offset_of!(IndirectFifoStatus, fifo_size) == 12);
+    assert!(offset_of!(IndirectFifoStatus, max_transfer_size) == 16);
 };
 
 // The size pairs `code_region` refuses, and the nearest pairs it accepts.
 const _: () = {
-    const fn region(fifo_size: u32, max_transfer: u32) -> Option<IndirectFifoStatus> {
+    const fn region(fifo_size: u32, max_transfer_size: u32) -> Option<IndirectFifoStatus> {
         IndirectFifoStatus::code_region(
             FifoSize {
-                entries: FifoEntries::new(fifo_size),
+                entry_count: FifoEntryCount::new(fifo_size),
             },
-            MaxTransfer {
-                entries: FifoEntries::new(max_transfer),
+            MaxTransferSize {
+                entry_count: FifoEntryCount::new(max_transfer_size),
             },
         )
     }
     // The FIFO size of the pairs that check the max transfer size. Any size
-    // with more than `RESERVED_ENTRIES` entries works.
-    const CHECKED_FIFO: u32 = 64;
-    let reserved = IndirectFifoStatus::RESERVED_ENTRIES;
+    // with more than `RESERVED_ENTRY_COUNT` entries works.
+    const CHECKED_FIFO_SIZE: u32 = 64;
+    let reserved_entry_count = IndirectFifoStatus::RESERVED_ENTRY_COUNT;
     // A max transfer size above the usable capacity, which is
-    // `RESERVED_ENTRIES` below the FIFO size.
-    assert!(region(CHECKED_FIFO, CHECKED_FIFO).is_none());
-    assert!(region(CHECKED_FIFO, CHECKED_FIFO - reserved).is_some());
-    // A FIFO that takes no transfer. A FIFO of `RESERVED_ENTRIES` entries
+    // `RESERVED_ENTRY_COUNT` below the FIFO size.
+    assert!(region(CHECKED_FIFO_SIZE, CHECKED_FIFO_SIZE).is_none());
+    assert!(region(CHECKED_FIFO_SIZE, CHECKED_FIFO_SIZE - reserved_entry_count).is_some());
+    // A FIFO that takes no transfer. A FIFO of `RESERVED_ENTRY_COUNT` entries
     // reserves each entry it has, so its usable capacity is 0. The smallest
     // FIFO `code_region` accepts has 1 entry more.
     assert!(region(0, 0).is_none());
-    assert!(region(CHECKED_FIFO, 0).is_none());
-    assert!(region(reserved, 0).is_none());
-    assert!(region(reserved, reserved).is_none());
-    assert!(region(reserved + 1, 1).is_some());
+    assert!(region(CHECKED_FIFO_SIZE, 0).is_none());
+    assert!(region(reserved_entry_count, 0).is_none());
+    assert!(region(reserved_entry_count, reserved_entry_count).is_none());
+    assert!(region(reserved_entry_count + 1, 1).is_some());
 };
 
 #[cfg(test)]
@@ -595,10 +757,10 @@ mod tests {
     };
 
     /// An image size whose 4 bytes all differ, so a swapped byte order shows.
-    const IMAGE_SIZE: FifoEntries = FifoEntries::new(0x0102_0304);
+    const IMAGE_SIZE: FifoEntryCount = FifoEntryCount::new(0x0102_0304);
 
     /// A second image size, different from [`IMAGE_SIZE`].
-    const OTHER_IMAGE_SIZE: FifoEntries = FifoEntries::new(0x200);
+    const OTHER_IMAGE_SIZE: FifoEntryCount = FifoEntryCount::new(0x200);
 
     /// The value above [`FifoReset::Reset`], which the spec does not define
     /// for the reset byte.
@@ -606,35 +768,36 @@ mod tests {
 
     /// `SMBUS_MAX_DATA_PAYLOAD` bytes in entries, the most data 1 SMBus
     /// write carries.
-    const SMBUS_MAX_TRANSFER: FifoEntries =
-        FifoEntries::new((crate::SMBUS_MAX_DATA_PAYLOAD as u64 / FIFO_ENTRY_BYTES) as u32);
+    const SMBUS_MAX_TRANSFER_SIZE: FifoEntryCount =
+        FifoEntryCount::new((crate::SMBUS_MAX_DATA_PAYLOAD as u64 / FIFO_ENTRY_BYTES) as u32);
 
     // The division drops the remainder of a payload that does not divide by
     // `FIFO_ENTRY_BYTES`, so the assert checks that no byte goes missing.
-    const _: () = assert!(SMBUS_MAX_TRANSFER.bytes() == crate::SMBUS_MAX_DATA_PAYLOAD as u64);
+    const _: () = assert!(SMBUS_MAX_TRANSFER_SIZE.bytes() == crate::SMBUS_MAX_DATA_PAYLOAD as u64);
 
     /// The FIFO size whose usable capacity holds exactly
-    /// [`SMBUS_MAX_TRANSFER`].
-    const FIFO_SIZE: FifoEntries =
-        FifoEntries::new(SMBUS_MAX_TRANSFER.get() + IndirectFifoStatus::RESERVED_ENTRIES);
+    /// [`SMBUS_MAX_TRANSFER_SIZE`].
+    const FIFO_SIZE: FifoEntryCount = FifoEntryCount::new(
+        SMBUS_MAX_TRANSFER_SIZE.get() + IndirectFifoStatus::RESERVED_ENTRY_COUNT,
+    );
 
     /// The FIFO size of the rows in
     /// `the_fifo_formulas_give_occupancy_and_space_remaining`, small enough to
     /// compute each row by hand.
-    const FORMULA_FIFO: u32 = 8;
+    const FORMULA_FIFO_SIZE: u32 = 8;
 
     /// A FIFO size small enough that the transfers of
     /// `a_transfer_wraps_both_indices_at_the_fifo_size` wrap the indices.
-    const WRAP_FIFO: u32 = 4;
+    const WRAP_FIFO_SIZE: u32 = 4;
 
     /// `INDIRECT_FIFO_STATUS` bytes with the given indices and FIFO size, in
     /// entries, read back through `try_read_from_bytes`.
-    fn parsed(write: u32, read: u32, size: u32) -> IndirectFifoStatus {
+    fn parsed(write_index: u32, read_index: u32, fifo_size: u32) -> IndirectFifoStatus {
         let mut bytes = [0u8; IndirectFifoStatus::SIZE];
         for (offset, value) in [
-            (offset_of!(IndirectFifoStatus, write_index), write),
-            (offset_of!(IndirectFifoStatus, read_index), read),
-            (offset_of!(IndirectFifoStatus, fifo_size_entries), size),
+            (offset_of!(IndirectFifoStatus, write_index), write_index),
+            (offset_of!(IndirectFifoStatus, read_index), read_index),
+            (offset_of!(IndirectFifoStatus, fifo_size), fifo_size),
         ] {
             bytes[offset..][..size_of::<U32>()].copy_from_slice(&value.to_le_bytes());
         }
@@ -650,11 +813,16 @@ mod tests {
         (region.write_index(), region.read_index())
     }
 
-    fn code_region_of(fifo_size: FifoEntries, max_transfer: FifoEntries) -> IndirectFifoStatus {
+    fn code_region_of(
+        fifo_size: FifoEntryCount,
+        max_transfer_size: FifoEntryCount,
+    ) -> IndirectFifoStatus {
         IndirectFifoStatus::code_region(
-            FifoSize { entries: fifo_size },
-            MaxTransfer {
-                entries: max_transfer,
+            FifoSize {
+                entry_count: fifo_size,
+            },
+            MaxTransferSize {
+                entry_count: max_transfer_size,
             },
         )
         .unwrap()
@@ -665,7 +833,7 @@ mod tests {
         let mut wire = [0u8; IndirectFifoCtrl::SIZE];
         wire[offset_of!(IndirectFifoCtrl, cms)] = IMAGE_CMS.get();
         wire[offset_of!(IndirectFifoCtrl, reset)] = FifoReset::Reset as u8;
-        wire[offset_of!(IndirectFifoCtrl, image_size_entries)..]
+        wire[offset_of!(IndirectFifoCtrl, image_size)..]
             .copy_from_slice(&IMAGE_SIZE.get().to_le_bytes());
 
         let mut ctrl = IndirectFifoCtrl::default();
@@ -719,7 +887,7 @@ mod tests {
         ))
         .unwrap();
 
-        // The Recovery Agent writes again before the device resets the FIFO.
+        // The Recovery Agent writes again before the Device resets the FIFO.
         let later = IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Idle, OTHER_IMAGE_SIZE);
         ctrl.apply_agent_write(&later).unwrap();
         assert_eq!(ctrl.as_bytes(), later);
@@ -746,8 +914,8 @@ mod tests {
     }
 
     #[test]
-    fn fifo_status_fields_hold_entries() {
-        let region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER);
+    fn fifo_status_fields_hold_entry_counts() {
+        let region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER_SIZE);
         let bytes = region.as_bytes();
         assert_eq!(
             bytes[offset_of!(IndirectFifoStatus, status)],
@@ -770,23 +938,23 @@ mod tests {
             0
         );
         assert_eq!(
-            le_u32_at(bytes, offset_of!(IndirectFifoStatus, fifo_size_entries)),
+            le_u32_at(bytes, offset_of!(IndirectFifoStatus, fifo_size)),
             FIFO_SIZE.get()
         );
         assert_eq!(
-            le_u32_at(bytes, offset_of!(IndirectFifoStatus, max_transfer_entries)),
-            SMBUS_MAX_TRANSFER.get()
+            le_u32_at(bytes, offset_of!(IndirectFifoStatus, max_transfer_size)),
+            SMBUS_MAX_TRANSFER_SIZE.get()
         );
     }
 
     #[test]
     fn fifo_status_getters_read_the_index_and_size_fields() {
         // 3 different values, so a getter that reads the wrong field shows.
-        let (write, read, size) = (3, 5, 8);
-        let region = parsed(write, read, size);
-        assert_eq!(region.write_index(), write);
-        assert_eq!(region.read_index(), read);
-        assert_eq!(region.fifo_size().entries.get(), size);
+        let (write_index, read_index, fifo_size) = (3, 5, 8);
+        let region = parsed(write_index, read_index, fifo_size);
+        assert_eq!(region.write_index(), write_index);
+        assert_eq!(region.read_index(), read_index);
+        assert_eq!(region.fifo_size().entry_count.get(), fifo_size);
     }
 
     #[test]
@@ -799,7 +967,7 @@ mod tests {
         // Section 9.2 values, stated again to pin `FifoStatusBits::EMPTY` and
         // `FifoStatusBits::FULL`: bits 0 and 1.
         assert_eq!(region.status().bits(), 0b11);
-        assert_eq!(region.region_type(), FifoRegionType::Unsupported);
+        assert_eq!(region.region_type(), FifoRegionType::UnsupportedRegion);
         let after_region_type = offset_of!(IndirectFifoStatus, reserved);
         assert!(region.as_bytes()[after_region_type..]
             .iter()
@@ -812,9 +980,9 @@ mod tests {
         let defined = [
             (0b000, FifoRegionType::Code),
             (0b001, FifoRegionType::Log),
-            (0b100, FifoRegionType::VendorWriteOnly),
-            (0b101, FifoRegionType::VendorReadOnly),
-            (0b111, FifoRegionType::Unsupported),
+            (0b100, FifoRegionType::VendorDefinedRegionWriteOnly),
+            (0b101, FifoRegionType::VendorDefinedRegionReadOnly),
+            (0b111, FifoRegionType::UnsupportedRegion),
         ];
         let mut bytes = [0u8; IndirectFifoStatus::SIZE];
         for value in 0..=u8::MAX {
@@ -843,7 +1011,7 @@ mod tests {
     #[test]
     fn the_fifo_formulas_give_occupancy_and_space_remaining() {
         // Each row: write index, read index, then occupancy and space
-        // remaining in entries, for a FIFO of `FORMULA_FIFO` entries.
+        // remaining in entries, for a FIFO of `FORMULA_FIFO_SIZE` entries.
         let rows = [
             (5, 5, 0, 7),  // empty
             (3, 1, 2, 5),  // part full
@@ -854,22 +1022,22 @@ mod tests {
             (11, 1, 2, 5), // 11 % 8 is 3, the part-full row again
             (0, 9, 7, 0),  // 9 % 8 is 1, so the FIFO is full
         ];
-        for (write, read, occupancy, space) in rows {
-            let region = parsed(write, read, FORMULA_FIFO);
+        for (write_index, read_index, occupancy_entry_count, space_entry_count) in rows {
+            let region = parsed(write_index, read_index, FORMULA_FIFO_SIZE);
             assert_eq!(
                 region.occupancy_bytes(),
-                occupancy * FIFO_ENTRY_BYTES,
-                "{write}, {read}"
+                occupancy_entry_count * FIFO_ENTRY_BYTES,
+                "{write_index}, {read_index}"
             );
             assert_eq!(
                 region.space_remaining_bytes(),
-                space * FIFO_ENTRY_BYTES,
-                "{write}, {read}"
+                space_entry_count * FIFO_ENTRY_BYTES,
+                "{write_index}, {read_index}"
             );
             assert_eq!(
                 region.occupancy_bytes() + region.space_remaining_bytes(),
                 region.usable_capacity_bytes(),
-                "{write}, {read}"
+                "{write_index}, {read_index}"
             );
         }
     }
@@ -886,41 +1054,43 @@ mod tests {
 
     #[test]
     fn a_drained_fifo_stays_empty() {
-        let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER);
-        // `FIFO_SIZE` is `SMBUS_MAX_TRANSFER` plus the reserved entries.
-        let usable = SMBUS_MAX_TRANSFER.bytes();
-        assert_eq!(region.usable_capacity_bytes(), usable);
+        let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER_SIZE);
+        // `FIFO_SIZE` is `SMBUS_MAX_TRANSFER_SIZE` plus the reserved entries.
+        let usable_bytes = SMBUS_MAX_TRANSFER_SIZE.bytes();
+        assert_eq!(region.usable_capacity_bytes(), usable_bytes);
         assert_eq!(region.occupancy_bytes(), 0);
-        assert_eq!(region.space_remaining_bytes(), usable);
+        assert_eq!(region.space_remaining_bytes(), usable_bytes);
 
-        // The device drains each transfer, so the FIFO stays empty, also after
+        // The Device drains each transfer, so the FIFO stays empty, also after
         // the indices wrap at the FIFO size: `FIFO_SIZE` transfers of
-        // `SMBUS_MAX_TRANSFER` entries wrap the indices `SMBUS_MAX_TRANSFER`
-        // times.
+        // `SMBUS_MAX_TRANSFER_SIZE` entries wrap the indices
+        // `SMBUS_MAX_TRANSFER_SIZE` times.
         for _ in 0..FIFO_SIZE.get() {
-            region.advance_indices(SMBUS_MAX_TRANSFER.bytes());
+            region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.bytes());
             assert_eq!(region.occupancy_bytes(), 0);
-            assert_eq!(region.space_remaining_bytes(), usable);
+            assert_eq!(region.space_remaining_bytes(), usable_bytes);
         }
     }
 
     #[test]
     fn a_transfer_wraps_both_indices_at_the_fifo_size() {
-        let max_transfer = WRAP_FIFO - IndirectFifoStatus::RESERVED_ENTRIES;
-        let mut region =
-            code_region_of(FifoEntries::new(WRAP_FIFO), FifoEntries::new(max_transfer));
-        region.advance_indices(FifoEntries::new(max_transfer).bytes());
-        assert_eq!(indices(&region), (max_transfer, max_transfer));
+        let max_transfer_size = WRAP_FIFO_SIZE - IndirectFifoStatus::RESERVED_ENTRY_COUNT;
+        let mut region = code_region_of(
+            FifoEntryCount::new(WRAP_FIFO_SIZE),
+            FifoEntryCount::new(max_transfer_size),
+        );
+        region.advance_indices(FifoEntryCount::new(max_transfer_size).bytes());
+        assert_eq!(indices(&region), (max_transfer_size, max_transfer_size));
 
         // 1 byte past a whole entry rounds up to the next entry.
         let bytes = FIFO_ENTRY_BYTES + 1;
         region.advance_indices(bytes);
-        let rounded = FifoEntries::from_bytes_rounded_up(bytes).unwrap().get();
-        let wrapped = (max_transfer + rounded) % WRAP_FIFO;
+        let rounded_entry_count = FifoEntryCount::from_bytes_rounded_up(bytes).unwrap().get();
+        let wrapped = (max_transfer_size + rounded_entry_count) % WRAP_FIFO_SIZE;
         assert_eq!(indices(&region), (wrapped, wrapped));
         assert_eq!(region.occupancy_bytes(), 0);
         // A transfer of exactly the FIFO size keeps both indices.
-        region.advance_indices(FifoEntries::new(WRAP_FIFO).bytes());
+        region.advance_indices(FifoEntryCount::new(WRAP_FIFO_SIZE).bytes());
         assert_eq!(indices(&region), (wrapped, wrapped));
         // A transfer of 0 bytes keeps both indices.
         region.advance_indices(0);
@@ -962,14 +1132,17 @@ mod tests {
 
     #[test]
     fn resetting_the_fifo_zeroes_both_indices_and_keeps_the_sizes() {
-        let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER);
-        region.advance_indices(SMBUS_MAX_TRANSFER.bytes());
+        let mut region = code_region_of(FIFO_SIZE, SMBUS_MAX_TRANSFER_SIZE);
+        region.advance_indices(SMBUS_MAX_TRANSFER_SIZE.bytes());
         assert_ne!(indices(&region), (0, 0));
         region.reset_indices();
         assert_eq!(indices(&region), (0, 0));
         assert_eq!(region.status(), FifoStatusBits::EMPTY);
         assert_eq!(region.region_type(), FifoRegionType::Code);
-        assert_eq!(region.fifo_size().entries, FIFO_SIZE);
-        assert_eq!(region.max_transfer().entries, SMBUS_MAX_TRANSFER);
+        assert_eq!(region.fifo_size().entry_count, FIFO_SIZE);
+        assert_eq!(
+            region.max_transfer_size().entry_count,
+            SMBUS_MAX_TRANSFER_SIZE
+        );
     }
 }

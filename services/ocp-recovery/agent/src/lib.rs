@@ -3,22 +3,46 @@
 
 //! The Recovery Agent side of OCP Secure Firmware Recovery, version 1.2.
 //!
-//! The Recovery Agent reads the recovery registers of the device through
-//! [`RegisterAccess`], which the transport implements. The crate decodes
-//! each response with the register layouts of `openprot_ocp_recovery_api`,
-//! so a read returns the decoded register or an [`AgentError`] that names
-//! the command.
+//! The Recovery Agent reads and writes the recovery registers of the Device
+//! through [`RegisterAccess`], which the transport implements. The crate
+//! decodes each response with the register layouts of
+//! `openprot_ocp_recovery_api`, so a read returns the decoded register or an
+//! [`AgentError`] that names the command. [`FifoImagePush`] pushes 1 image
+//! through the FIFO, with 1 register access per step, and a step that fails
+//! returns a [`FifoPushError`]. [`RecoverySequence`] runs the Recovery Agent
+//! sequence around the push (the capability check, the status waits, the
+//! `RECOVERY_CTRL` writes and the activation) and reports the end state.
+//! With an [`ImageSource`], the sequence pushes the image of each image index
+//! the Device requests, up to a [`MaxImages`] limit. [`SequenceRunner`]
+//! starts, steps and stops 1 sequence at a time and keeps the status of the
+//! sequence, and the caller decides when each call runs.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod board_parameters;
 mod error;
+mod fifo_image_push;
+mod image_source;
+mod recovery_sequence;
 mod register_access;
 mod register_reads;
 #[cfg(test)]
 mod script;
+mod sequence_runner;
 
+pub use board_parameters::BoardParameters;
 pub use error::AgentError;
+pub use fifo_image_push::{
+    FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
+    ImageSizeError,
+};
+pub use image_source::{ImageLookup, ImageSource};
+pub use recovery_sequence::{
+    ActivationCount, MaxImages, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
+    SequenceWait,
+};
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
+pub use sequence_runner::{RunnerStep, SequenceRunner, SequenceStatus};
