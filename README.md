@@ -27,8 +27,9 @@ The project is structured as a bazel module.
 
 ### Supply chain security
 
-Release firmware is published with signed SLSA build provenance. See
-[docs/src/supply-chain.md](docs/src/supply-chain.md) for how to verify it.
+OpenPRoT releases source code only and does not publish firmware binaries. See
+[docs/src/supply-chain.md](docs/src/supply-chain.md) for the supply chain
+controls and which of them apply.
 
 ## Requirements
 
