@@ -1,0 +1,62 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+//
+// The app holds a Caliptra firmware bundle, so the image has more code than
+// fits before @KERNEL_RAM_START@.
+//
+// The "staging" mapping is the first 512 KiB of the staging memory, which
+// Caliptra has at 0xb00c0000 on its AXI bus. The FPGA's staging SRAM is the
+// first 256 KiB of the mapping.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @LARGE_KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "test_caliptra_fw",
+      flash_size_bytes: 262144,
+      processes: [
+        {
+          name: "test_caliptra_fw",
+          ram_size_bytes: 32768,
+          objects: [
+            {
+              type: "thread",
+              name: "main_thread",
+              kernel_stack_size_bytes: 2048,
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "mbox",
+              type: "device",
+              start_address: @MBOX_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "staging",
+              type: "device",
+              start_address: @STAGING_BASE@,
+              size_bytes: 0x80000,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}

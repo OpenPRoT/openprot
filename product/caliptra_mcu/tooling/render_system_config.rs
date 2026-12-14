@@ -39,6 +39,10 @@ const EMULATOR_STAGING_BASE: u32 = 0x8000_0000;
 /// choice (code first, data after), not part of the upstream memory map.
 const KERNEL_RAM_OFFSET: u32 = 0x4_0000;
 
+/// Offset of the kernel's RAM within MCU SRAM for an image whose code does
+/// not fit in `KERNEL_RAM_OFFSET` bytes.
+const LARGE_KERNEL_RAM_OFFSET: u32 = 0x6_0000;
+
 /// Register block base and PIC interrupt number of the I3C core that the straps
 /// select for MCTP: core 0 (IRQ 2), or core 1 (IRQ 3) when `active_i3c` is 1. Any
 /// other value is core 0, as the MCU ROM treats it.
@@ -93,6 +97,10 @@ fn main() {
         KERNEL_RAM_OFFSET < map.sram_size,
         "KERNEL_RAM_OFFSET is outside MCU SRAM"
     );
+    assert!(
+        LARGE_KERNEL_RAM_OFFSET < map.sram_size,
+        "LARGE_KERNEL_RAM_OFFSET is outside MCU SRAM"
+    );
 
     // Placeholder -> value. Add new template variables here.
     //
@@ -101,6 +109,8 @@ fn main() {
     //                         kernel image starts here.
     //   @KERNEL_RAM_START@    Where the system generator starts placing app
     //                         data: KERNEL_RAM_OFFSET into MCU SRAM.
+    //   @LARGE_KERNEL_RAM_START@ The same for an image with more code:
+    //                         LARGE_KERNEL_RAM_OFFSET into MCU SRAM.
     //   @MCI_BASE@            MCI register block (timer, device mappings).
     //   @MBOX_BASE@           Caliptra mailbox registers.
     //   @MCU_MBOX0_BASE@      SRAM of MCU mailbox 0.
@@ -128,6 +138,10 @@ fn main() {
         ("@KERNEL_FLASH_START@", map.sram_offset),
         // Where the system generator starts placing app data
         ("@KERNEL_RAM_START@", map.sram_offset + KERNEL_RAM_OFFSET),
+        (
+            "@LARGE_KERNEL_RAM_START@",
+            map.sram_offset + LARGE_KERNEL_RAM_OFFSET,
+        ),
         // MCI register block base offset
         ("@MCI_BASE@", map.mci_offset),
         // Caliptra mailbox registers

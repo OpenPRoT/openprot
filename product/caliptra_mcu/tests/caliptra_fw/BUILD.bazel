@@ -1,0 +1,137 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//product:app_no_panics_test.bzl", "app_no_panics_test")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact", "caliptra_on_device_test")
+
+rust_app(
+    name = "test_caliptra_fw",
+    srcs = ["test_caliptra_fw.rs"],
+    codegen_crate_name = "test_caliptra_fw_codegen",
+    crate_features = select({
+        "//product/caliptra_mcu:fpga": ["fpga"],
+        "//conditions:default": [],
+    }),
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        ":bundle",
+        "//product/caliptra_mcu:config",
+        "//product/caliptra_mcu/peripherals:mailbox",
+        "//product/caliptra_mcu/peripherals:mmio",
+        "//product/caliptra_mcu/registers",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)
+
+# The Caliptra firmware bundles, built for the test app as the test runner
+# builds the ones that the test images boot with. Caliptra accepts a bundle
+# as an update only if its FMC is the FMC that Caliptra runs, so both builds
+# have to give the same FMC.
+caliptra_boot_artifact(
+    name = "caliptra_firmware_emulator",
+    interface = "emulator",
+    target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
+caliptra_boot_artifact(
+    name = "caliptra_firmware_fpga",
+    interface = "fpga",
+    target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
+# A copy of the bundle next to `bundle.rs`, which includes it by its name.
+genrule(
+    name = "caliptra_firmware",
+    srcs = select({
+        "//product/caliptra_mcu:fpga": [":caliptra_firmware_fpga"],
+        "//conditions:default": [":caliptra_firmware_emulator"],
+    }),
+    outs = ["caliptra_firmware.bin"],
+    cmd = "cp $< $@",
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
+rust_library(
+    name = "bundle",
+    srcs = ["bundle.rs"],
+    compile_data = [":caliptra_firmware"],
+    crate_name = "caliptra_fw_bundle",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
+veer_system_image(
+    name = "caliptra_fw",
+    apps = [":test_caliptra_fw"],
+    kernel = ":target",
+    platform = "//product/caliptra_mcu:veer",
+    system_config = ":system_config",
+    tags = ["kernel"],
+)
+
+target_linker_script(
+    name = "linker_script",
+    system_config = ":system_config",
+    tags = ["kernel"],
+    template = "//product/caliptra_mcu:linker_script_template",
+)
+
+veer_system_config(
+    name = "system_config",
+    src = "system.json5.tmpl",
+)
+
+target_codegen(
+    name = "codegen",
+    arch = "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+    system_config = ":system_config",
+)
+
+rust_binary(
+    name = "target",
+    srcs = ["target.rs"],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    deps = [
+        ":codegen",
+        ":linker_script",
+        "//product/caliptra_mcu:entry",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+        "@pigweed//pw_kernel/subsys/console:console_backend",
+        "@pigweed//pw_kernel/target:target_common",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+    ],
+)
+
+caliptra_on_device_test(
+    name = "caliptra_fw_test",
+    mcu_image = ":caliptra_fw",
+)
+
+rust_binary_no_panics_test(
+    name = "no_panics_test",
+    binary = ":caliptra_fw",
+    tags = ["kernel"],
+)
+
+app_no_panics_test(
+    name = "app_no_panics_test",
+    image = ":caliptra_fw",
+    tags = ["kernel"],
+)

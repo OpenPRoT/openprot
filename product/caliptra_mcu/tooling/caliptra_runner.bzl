@@ -41,11 +41,15 @@ def _boot_artifact_transition_impl(_, attr):
     # Pin platforms, //product/caliptra_mcu:target_type, and //third_party/caliptra:platform
     # to constants so caller flag state never forks a duplicate ST-<hash> build
     # directory for Caliptra ROM, Caliptra FW (FMC + RT), or MCU ROM.
+    # The LTO setting is pinned as well. The platform of an MCU image sets it,
+    # it stays set for a boot artifact that a target of the image depends on,
+    # and it changes the binaries.
     platform = "fpga" if attr.interface == "fpga" else "emulator"
     return {
         "//command_line_option:platforms": ["//third_party/caliptra/platforms:caliptra"],
         "//product/caliptra_mcu:target_type": platform,
         "//third_party/caliptra:platform": platform,
+        "@rules_rust//rust/settings:lto": "unspecified",
     }
 
 _boot_artifact_transition = transition(
@@ -55,6 +59,7 @@ _boot_artifact_transition = transition(
         "//command_line_option:platforms",
         "//product/caliptra_mcu:target_type",
         "//third_party/caliptra:platform",
+        "@rules_rust//rust/settings:lto",
     ],
 )
 

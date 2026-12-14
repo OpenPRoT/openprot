@@ -31,12 +31,20 @@
 //! [`auth_manifest_header`] returns the header that the caller stores in
 //! front of the manifest. [`Mailbox::start_mcu_activation`] sends
 //! `ACTIVATE_FIRMWARE` for the MCU image.
+//!
+//! [`Mailbox::verify_caliptra_firmware`] and
+//! [`Mailbox::load_caliptra_firmware`] send `FIRMWARE_VERIFY` and
+//! `FIRMWARE_LOAD` for a Caliptra firmware bundle, which Caliptra also reads
+//! over AXI. Caliptra accepts the external mailbox command only from a
+//! caller of its privilege level 0 (PL0).
 
 #![no_std]
 
 use core::ptr::with_exposed_provenance;
 
-use caliptra_api::mailbox::{ActivateFirmwareReq, CommandId, SetAuthManifestReq};
+use caliptra_api::mailbox::{
+    ActivateFirmwareReq, CommandId, FirmwareVerifyResp, FirmwareVerifyResult, SetAuthManifestReq,
+};
 use caliptra_ss_registers::mbox::bits::{MboxExecute, MboxLock, MboxStatus};
 use caliptra_ss_registers::mbox::regs::Mbox;
 use caliptra_ss_registers::soc::regs::Soc;
@@ -61,6 +69,11 @@ const CHECKSUM_PART: usize = 64;
 /// same limit (`CaliptraSoC::MAX_WAIT_CYCLES`).
 const POLL_LIMIT: u32 = 400_000;
 
+/// Maximum number of status polls for `FIRMWARE_LOAD`. Caliptra resets its
+/// core for this command, and its ROM checks and copies the bundle before it
+/// completes the command.
+const FIRMWARE_LOAD_POLL_LIMIT: u32 = 8 * POLL_LIMIT;
+
 /// Errors from the mailbox.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum MailboxError {
@@ -74,7 +87,8 @@ pub enum MailboxError {
     /// The mailbox registers are probably not readable, for example because
     /// Caliptra does not accept the AXI user of the MCU.
     Unreadable,
-    /// Caliptra did not complete the command within the poll limit.
+    /// Caliptra did not complete the command within the poll limit of the
+    /// command.
     Timeout,
     /// Caliptra reported that the command failed. The value is Caliptra's
     /// fatal firmware error register, or its non-fatal one if the fatal one
@@ -271,13 +285,19 @@ impl Mailbox {
         size: u32,
         response: &mut [u32],
     ) -> Result<usize, MailboxError> {
+        self.send_external(cmd, address, size)?;
+        self.receive(&mut [ResponsePart::Words(response)])
+    }
+
+    /// Sends the external mailbox command for command `cmd`, without waiting
+    /// for the response.
+    fn send_external(&self, cmd: u32, address: AxiAddr, size: u32) -> Result<(), MailboxError> {
         // The body of ExternalMailboxCmdReq: the command, the size of its
         // request and the address of its request.
         let body = [cmd, size, address.lo(), address.hi()];
-        self.execute(
+        self.send(
             CommandId::EXTERNAL_MAILBOX_CMD.0,
             &[RequestPart::Words(&body)],
-            &mut [ResponsePart::Words(response)],
         )
     }
 
@@ -299,6 +319,64 @@ impl Mailbox {
         let mut response = [0u32; 2];
         match self.execute_external(command.id(), address, size as u32, &mut response) {
             // The commands return no data.
+            Ok(_) | Err(MailboxError::NoResponse) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Sends `FIRMWARE_VERIFY` for a Caliptra firmware bundle and returns
+    /// whether Caliptra accepts it.
+    ///
+    /// The bundle is the `size` bytes at `address`, with no header in front
+    /// of it. Caliptra checks the bundle as it does for
+    /// [`load_caliptra_firmware`](Self::load_caliptra_firmware) and keeps
+    /// running the firmware that it has.
+    ///
+    /// Returns `Ok(false)` if Caliptra rejects the bundle, and also if the
+    /// response is not the response of an accepted bundle.
+    pub fn verify_caliptra_firmware(
+        &self,
+        address: AxiAddr,
+        size: u32,
+    ) -> Result<bool, MailboxError> {
+        // The response is its header (2 words) and the result.
+        let mut response = [0u32; 3];
+        self.send_external(CommandId::FIRMWARE_VERIFY.0, address, size)?;
+        let len = self.receive(&mut [ResponsePart::Words(&mut response)])?;
+        let [_checksum, _fips_status, result] = response;
+        Ok(
+            len == size_of::<FirmwareVerifyResp>()
+                && result == FirmwareVerifyResult::Success as u32,
+        )
+    }
+
+    /// Sends `FIRMWARE_LOAD` for a Caliptra firmware bundle and waits until
+    /// Caliptra has completed it.
+    ///
+    /// The bundle is the `size` bytes at `address`, with no header in front
+    /// of it. Its FMC must be the FMC that Caliptra runs.
+    ///
+    /// Caliptra resets its core for this command. Its ROM checks the bundle,
+    /// replaces Caliptra's runtime firmware with the runtime firmware of the
+    /// bundle and completes the command. If the ROM rejects the bundle, the
+    /// command fails with [`MailboxError::CommandFailed`] and Caliptra keeps
+    /// the firmware that it has. In both cases Caliptra's firmware starts
+    /// again after the command.
+    ///
+    /// A command that is sent before that firmware runs waits for it, within
+    /// the poll limit of that command.
+    ///
+    /// The driver polls 8 times longer for this command than for other
+    /// commands. After [`MailboxError::Timeout`] Caliptra can still be
+    /// loading the bundle, and the next command can fail.
+    pub fn load_caliptra_firmware(&self, address: AxiAddr, size: u32) -> Result<(), MailboxError> {
+        self.send_external(CommandId::FIRMWARE_LOAD.0, address, size)?;
+        let mut response = [0u32; 2];
+        match self.receive_within(
+            &mut [ResponsePart::Words(&mut response)],
+            FIRMWARE_LOAD_POLL_LIMIT,
+        ) {
+            // The command returns no data.
             Ok(_) | Err(MailboxError::NoResponse) => Ok(()),
             Err(error) => Err(error),
         }
@@ -420,7 +498,17 @@ impl Mailbox {
     /// Returns the length of the response in bytes, which can be more than
     /// `response` holds.
     pub fn receive(&self, response: &mut [ResponsePart<'_>]) -> Result<usize, MailboxError> {
-        let result = self.read_response(response);
+        self.receive_within(response, POLL_LIMIT)
+    }
+
+    /// Does what [`receive`](Self::receive) does, with at most `polls` status
+    /// polls.
+    fn receive_within(
+        &self,
+        response: &mut [ResponsePart<'_>],
+        polls: u32,
+    ) -> Result<usize, MailboxError> {
+        let result = self.read_response(response, polls);
         // Clearing the execute register ends the command and releases the
         // lock. This is also done after an error so that the next command can
         // take the lock.
@@ -428,10 +516,15 @@ impl Mailbox {
         result
     }
 
-    /// Waits for Caliptra to finish the command, then reads the response.
-    fn read_response(&self, response: &mut [ResponsePart<'_>]) -> Result<usize, MailboxError> {
+    /// Waits for Caliptra to finish the command, for at most `polls` status
+    /// polls, then reads the response.
+    fn read_response(
+        &self,
+        response: &mut [ResponsePart<'_>],
+        polls: u32,
+    ) -> Result<usize, MailboxError> {
         use MboxStatus::Status::Value;
-        match self.wait()? {
+        match self.wait(polls)? {
             Some(Value::DataReady) => {}
             Some(Value::CmdComplete) => return Err(MailboxError::NoResponse),
             Some(Value::CmdFailure) => {
@@ -500,10 +593,10 @@ impl Mailbox {
     }
 
     /// Polls until the mailbox status is no longer busy and returns the
-    /// status.
-    fn wait(&self) -> Result<Option<MboxStatus::Status::Value>, MailboxError> {
+    /// status. Polls at most `polls` times.
+    fn wait(&self, polls: u32) -> Result<Option<MboxStatus::Status::Value>, MailboxError> {
         use MboxStatus::Status::Value;
-        for _ in 0..POLL_LIMIT {
+        for _ in 0..polls {
             let status = self.mbox.mbox_status.read_as_enum(MboxStatus::Status);
             if status != Some(Value::CmdBusy) {
                 return Ok(status);
