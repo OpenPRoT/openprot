@@ -5,12 +5,15 @@
 // services of the image are the processes of the `services` app:
 //
 //   i3c_server   -- owns the I3C peripheral and its interrupt.
-//   mctp_server  -- runs the MCTP router over the i3c server and serves MCTP
-//                   clients on the channel handlers "mctp" and
-//                   "mctp_control". No process uses "mctp".
-//   mctp_control -- answers MCTP control requests.
+//   mctp_server    -- runs the MCTP router over the i3c server and serves
+//                     MCTP clients on the channel handlers "mctp" and
+//                     "mctp_control".
+//   mctp_control   -- answers MCTP control requests.
+//   spdm_responder -- answers SPDM requests on "mctp". It is the only user
+//                     of the Caliptra mailbox.
 //
-// The sources of the processes are in //product/caliptra_mcu/tests/mctp_i3c.
+// The sources of the SPDM responder are in //product/caliptra_mcu/spdm; those
+// of the other processes are in //product/caliptra_mcu/tests/mctp_i3c.
 //
 // Addresses are rendered per platform (emulator or FPGA) from upstream
 // caliptra-mcu-sw's memory maps by `veer_system_config`:
@@ -18,6 +21,8 @@
 //   @KERNEL_RAM_START@    kernel and app data, 0x40000 into MCU SRAM
 //   @I3C_BASE@            Active I3C core's register block (device-mapped into i3c_server)
 //   @I3C_IRQ@             PIC interrupt number of that core
+//   @MBOX_BASE@           Caliptra mailbox registers (device-mapped into spdm_responder)
+//   @SOC_IFC_BASE@        Caliptra SoC interface registers (device-mapped into spdm_responder)
 //
 // The kernel's flash and the app's flash fill the 0x40000 bytes below
 // @KERNEL_RAM_START@.
@@ -89,6 +94,38 @@
               name: "mctp_server_thread",
               kernel_stack_size_bytes: 4096,
               priority: "Level15",
+            },
+          ],
+        },
+        {
+          name: "spdm_responder",
+          ram_size_bytes: 0x10000,
+          objects: [
+            {
+              name: "mctp",
+              type: "channel_initiator",
+              handler_process: "mctp_server",
+              handler_object_name: "mctp",
+            },
+            {
+              type: "thread",
+              name: "spdm_responder_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "mbox",
+              type: "device",
+              start_address: @MBOX_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
             },
           ],
         },

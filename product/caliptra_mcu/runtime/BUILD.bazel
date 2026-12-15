@@ -20,8 +20,8 @@ veer_system_image(
     visibility = ["//visibility:public"],
 )
 
-# The services of the image, which carry MCTP over I3C. The I3C server, the
-# MCTP server and the MCTP control responder are the processes of
+# The services of the image: MCTP over I3C and the SPDM responder. The I3C
+# server, the MCTP server and the MCTP control responder are the processes of
 # //product/caliptra_mcu/tests/mctp_i3c.
 multi_process_app(
     name = "services",
@@ -29,6 +29,7 @@ multi_process_app(
         "//product/caliptra_mcu/tests/mctp_i3c:i3c_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_control",
+        "//product/caliptra_mcu/spdm:spdm_responder",
     ],
     tags = ["kernel"],
 )

@@ -21,14 +21,15 @@
 //! image does not run again. The emulator does not take the NMI vector from
 //! the MCI, so the NMI does not reach the ROM there.
 //!
-//! In the last test the test program is the I3C controller. It sends the
+//! In the last two tests the test program is the I3C controller. It sends the
 //! MCTP control request Get Endpoint ID to the image and checks the response
-//! of the MCTP control service.
+//! of the MCTP control service, and it sends the SPDM request `GET_VERSION`
+//! and checks the response of the SPDM responder.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use caliptra_mcu_hw_model::{McuHwModel, McuManager};
+use caliptra_mcu_hw_model::{DefaultHwModel, McuHwModel, McuManager};
 use caliptra_mcu_testing_common::i3c_socket::BufferedStream;
 use mctp_i3c_ids::{HOST_EID, OWN_EID};
 use test_boot_files::BootFiles;
@@ -70,8 +71,24 @@ const KERNEL_WELCOME: &str = "Welcome to";
 /// requests.
 const MCTP_CONTROL_READY: &str = "mctp control: responder ready";
 
-/// The MCTP message tag of the request in the MCTP test.
+/// The line that the SPDM responder logs when it waits for requests.
+const SPDM_READY: &str = "spdm responder: waiting for request";
+
+/// The MCTP message tag of the request in the MCTP tests.
 const MCTP_TAG: u8 = 5;
+
+/// MCTP message type of SPDM (DSP0275).
+const MCTP_MSG_TYPE_SPDM: u8 = 0x05;
+
+/// SPDM version 1.0, which `GET_VERSION` and `VERSION` use.
+const SPDM_10: u8 = 0x10;
+
+/// SPDM version 1.2, which the responder supports.
+const SPDM_12: u8 = 0x12;
+
+/// The request code of `GET_VERSION` and the response code of `VERSION`.
+const GET_VERSION: u8 = 0x84;
+const VERSION: u8 = 0x04;
 
 /// The instance ID of the MCTP control request in the MCTP test.
 const MCTP_INSTANCE_ID: u8 = 0x15;
@@ -316,8 +333,9 @@ fn stops_after_the_watchdog_nmi() {
     );
 }
 
-#[test]
-fn answers_an_mctp_control_request() {
+/// Boots the image with the test program as the I3C controller, and returns
+/// the model, the controller's stream and the image's I3C address.
+fn boot_with_i3c_controller() -> (DefaultHwModel, BufferedStream, u8) {
     // A free port for the I3C socket of the model.
     let i3c_port = TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
@@ -332,8 +350,58 @@ fn answers_an_mctp_control_request() {
     let target_addr = hw.i3c_address().unwrap();
     let addr = SocketAddr::from(([127, 0, 0, 1], hw.i3c_port().unwrap()));
     let stream = TcpStream::connect(addr).expect("failed to connect to the I3C socket");
-    let mut stream = BufferedStream::new(stream);
+    (hw, BufferedStream::new(stream), target_addr)
+}
 
+/// Writes one MCTP packet to the image and returns the packet that the
+/// image sends back.
+fn exchange_packet<M: McuHwModel>(
+    hw: &mut M,
+    stream: &mut BufferedStream,
+    target_addr: u8,
+    request: Vec<u8>,
+) -> Vec<u8> {
+    assert!(
+        stream.send_private_write(target_addr, request),
+        "I3C socket closed before the write"
+    );
+
+    // The image raises an in-band interrupt when it has a packet for the
+    // controller, and the controller then reads the packet.
+    let mut interrupted = false;
+    let mut response = None;
+    run_until(hw, |_, _| {
+        if !interrupted {
+            interrupted = stream.receive_ibi(target_addr);
+        } else if response.is_none() {
+            response = stream.receive_private_read(target_addr);
+        }
+        response.is_some()
+    });
+    assert_eq!(hw.mci_fw_fatal_error(), None, "firmware hit a fatal error");
+    assert!(interrupted, "the image raised no in-band interrupt");
+    response.expect("the controller read no response packet")
+}
+
+/// Checks the header of a response packet of one MCTP packet, sent to the
+/// test program in answer to a request with tag [`MCTP_TAG`].
+fn check_response_header(response: &[u8]) {
+    // The packet sequence number of a first packet can have any value.
+    assert_eq!(
+        (response[0] & 0x0f, response[1], response[2]),
+        (0x01, HOST_EID, OWN_EID),
+        "header version, destination and source"
+    );
+    assert_eq!(
+        response[3] & 0xcf,
+        0xc0 | MCTP_TAG,
+        "start and end of message, no tag owner, the tag of the request"
+    );
+}
+
+#[test]
+fn answers_an_mctp_control_request() {
+    let (mut hw, mut stream, target_addr) = boot_with_i3c_controller();
     let log = run_until(&mut hw, |_, log| log.contains(MCTP_CONTROL_READY));
     assert!(
         log.contains(MCTP_CONTROL_READY),
@@ -353,39 +421,10 @@ fn answers_an_mctp_control_request() {
         0x80 | MCTP_INSTANCE_ID,
         0x02,
     ];
-    assert!(
-        stream.send_private_write(target_addr, request),
-        "I3C socket closed before the write"
-    );
+    let response = exchange_packet(&mut hw, &mut stream, target_addr, request);
 
-    // The image raises an in-band interrupt when it has a packet for the
-    // controller, and the controller then reads the packet.
-    let mut interrupted = false;
-    let mut response = None;
-    run_until(&mut hw, |_, _| {
-        if !interrupted {
-            interrupted = stream.receive_ibi(target_addr);
-        } else if response.is_none() {
-            response = stream.receive_private_read(target_addr);
-        }
-        response.is_some()
-    });
-    assert_eq!(hw.mci_fw_fatal_error(), None, "firmware hit a fatal error");
-    assert!(interrupted, "the image raised no in-band interrupt");
-    let response = response.expect("the controller read no response packet");
-
-    // The packet sequence number of a first packet can have any value.
     assert_eq!(response.len(), 11, "response packet: {response:02x?}");
-    assert_eq!(
-        (response[0] & 0x0f, response[1], response[2]),
-        (0x01, HOST_EID, OWN_EID),
-        "header version, destination and source"
-    );
-    assert_eq!(
-        response[3] & 0xcf,
-        0xc0 | MCTP_TAG,
-        "start and end of message, no tag owner, the tag of the request"
-    );
+    check_response_header(&response);
     // The control message type, the instance ID without the request bit, the
     // command, the completion code for success, the endpoint ID, the
     // endpoint type (a simple endpoint whose endpoint ID is its static one)
@@ -394,5 +433,41 @@ fn answers_an_mctp_control_request() {
         response[4..],
         [0x00, MCTP_INSTANCE_ID, 0x02, 0x00, OWN_EID, 0x02, 0x00],
         "Get Endpoint ID response"
+    );
+}
+
+#[test]
+fn answers_an_spdm_get_version_request() {
+    let (mut hw, mut stream, target_addr) = boot_with_i3c_controller();
+    let log = run_until(&mut hw, |_, log| log.contains(SPDM_READY));
+    assert!(log.contains(SPDM_READY), "the SPDM responder did not start");
+
+    // One MCTP packet with the SPDM message type, then GET_VERSION:
+    // [version][code][param1][param2].
+    let request = vec![
+        0x01,
+        OWN_EID,
+        HOST_EID,
+        0xc8 | MCTP_TAG,
+        MCTP_MSG_TYPE_SPDM,
+        SPDM_10,
+        GET_VERSION,
+        0,
+        0,
+    ];
+    let response = exchange_packet(&mut hw, &mut stream, target_addr, request);
+
+    check_response_header(&response);
+    assert_eq!(response[4], MCTP_MSG_TYPE_SPDM, "MCTP message type");
+    // VERSION: [version][code][param1][param2][reserved][count][entries...]
+    let spdm = &response[5..];
+    assert_eq!(spdm[..2], [SPDM_10, VERSION], "VERSION header: {spdm:02x?}");
+    let count = usize::from(spdm[5]);
+    assert_eq!(spdm.len(), 6 + 2 * count, "VERSION length: {spdm:02x?}");
+    // Each entry is 16 bits, little-endian. The high byte has the major
+    // version in its high four bits and the minor in its low four.
+    assert!(
+        spdm[6..].chunks(2).any(|entry| entry[1] == SPDM_12),
+        "the responder does not support SPDM 1.2: {spdm:02x?}"
     );
 }
