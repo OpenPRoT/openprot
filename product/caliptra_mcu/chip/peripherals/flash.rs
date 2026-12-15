@@ -1,18 +1,11 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Flash driver for the flash controllers of the Caliptra MCU emulator and
-//! FPGA.
-//!
-//! The emulator has a primary and a secondary flash controller. They are
-//! implemented in software by `DummyFlashCtrl` in caliptra-mcu-sw
-//! `emulator/periph`, which keeps the flash contents in a file on the host.
-//! A controller transfers one 256-byte page at a time between that file and a
-//! page buffer in MCU RAM. Its registers are described in caliptra-mcu-sw
-//! `hw/flash_ctrl.rdl`.
-//!
-//! The FPGA has two controllers with the same registers and a page buffer
-//! after them. [`FpgaFlashCtrl`] describes how they are implemented.
+//! Flash driver for software flash controllers: controllers that a program
+//! on the host implements, which transfer one 256-byte page at a time between
+//! flash and a page buffer. Their registers are described in caliptra-mcu-sw
+//! `hw/flash_ctrl.rdl`. A product's directory has the driver for its
+//! controllers, which implements [`PageController`].
 //!
 //! [`SoftFlash`] implements `hal_flash_driver::FlashDriver` for a controller.
 //! It presents the controller as NOR flash with a 256-byte program window and
@@ -33,15 +26,6 @@ use util_types::{Blocking, PowerOf2Usize};
 use veer_mmio::Register;
 pub use veer_mmio::{Mmio, MmioBlock};
 
-mod flash_emulator;
-mod flash_fpga;
-
-pub use flash_emulator::EmulatorFlashCtrl;
-pub use flash_fpga::{
-    BufWord, FpgaFlashCtrl, FpgaMmio, FpgaMmioBlock, FPGA_PRIMARY_FLASH_CTRL_ADDR,
-    FPGA_SECONDARY_FLASH_CTRL_ADDR,
-};
-
 /// Size of the page that a controller transfers, and of the program window.
 pub const PAGE_SIZE: usize = 256;
 
@@ -55,12 +39,11 @@ pub const FLASH_VEER_TIMEOUT: ErrorCode = FLASH_VEER.from_pw(0, Error::DeadlineE
 /// The controller reported that an operation failed.
 pub const FLASH_VEER_OP_FAILED: ErrorCode = FLASH_VEER.from_pw(1, Error::Internal);
 
-/// Maximum number of status polls for one operation. The emulator completes an
-/// operation within a few hundred instructions. On the FPGA, completion time
+/// Maximum number of status polls for one operation. The completion time
 /// depends on the host, so the limit allows for several seconds of polling.
-const POLL_LIMIT: u32 = 10_000_000;
+pub const POLL_LIMIT: u32 = 10_000_000;
 
-/// A register that both controllers have. Each value is its offset, from
+/// A register of a software flash controller. Each value is its offset, from
 /// caliptra-mcu-sw `hw/flash_ctrl.rdl`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -76,8 +59,8 @@ pub enum Reg {
 }
 
 /// `FL_CONTROL.OP` values.
-#[derive(Clone, Copy)]
-enum Op {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
     Read = 1,
     Write = 2,
     Erase = 3,
@@ -85,7 +68,7 @@ enum Op {
 
 impl Op {
     /// The `FL_CONTROL` value that starts this operation.
-    fn start(self) -> u32 {
+    pub fn start(self) -> u32 {
         (FlControl::Op.val(self as u32) + FlControl::Start::SET).into()
     }
 }
@@ -98,7 +81,7 @@ impl Register for Reg {
 
 /// Returns the range of `len` bytes at `offset` in a page, or an error if the
 /// range does not fit in a page.
-fn page_range(offset: usize, len: usize) -> Result<Range<usize>, ErrorCode> {
+pub fn page_range(offset: usize, len: usize) -> Result<Range<usize>, ErrorCode> {
     match offset.checked_add(len) {
         Some(end) if end <= PAGE_SIZE => Ok(offset..end),
         _ => Err(error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS),

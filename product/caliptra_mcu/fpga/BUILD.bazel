@@ -3,7 +3,7 @@
 
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//product/caliptra_mcu:product.bzl", "caliptra_mcu_product")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact")
 
@@ -19,11 +19,64 @@ rust_library(
     edition = "2024",
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
-        "//product/caliptra_mcu/chip/peripherals:flash",
+        ":flash",
     ] + select({
         "@platforms//os:none": ["@rust_caliptra_crates//:caliptra-mcu-config-fpga"],
         "//conditions:default": ["@rust_caliptra_crates_host//:caliptra-mcu-config-fpga"],
     }),
+)
+
+# The driver for the FPGA's flash controllers.
+rust_library(
+    name = "flash",
+    srcs = ["flash.rs"],
+    crate_name = "caliptra_mcu_fpga_flash",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:flash",
+        "//product/caliptra_mcu/chip/peripherals:mmio",
+        "//product/caliptra_mcu/chip/registers",
+        "//util/error",
+    ],
+)
+
+rust_test(
+    name = "flash_test",
+    crate = ":flash",
+)
+
+# Tests the FPGA flash driver against a copy of the caliptra-sw host code that
+# implements the FPGA's flash controllers.
+rust_test(
+    name = "flash_model_test",
+    srcs = ["flash_model_test.rs"],
+    edition = "2024",
+    deps = [
+        ":flash",
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu/chip/peripherals:flash",
+        "//third_party/caliptra:crate_tock-registers",
+        "//third_party/caliptra/caliptra-sw:caliptra_hw_model_fpga_regs",
+        "//util/error",
+        "//util/types",
+    ],
+)
+
+# The driver for the AxUSER value of the AXI CDMA's transfers, which the FPGA
+# wrapper sets.
+rust_library(
+    name = "axi_cdma_user",
+    srcs = ["axi_cdma_user.rs"],
+    crate_name = "caliptra_mcu_fpga_axi_cdma_user",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = ["//product/caliptra_mcu/chip/peripherals:mmio"],
+)
+
+rust_test(
+    name = "axi_cdma_user_test",
+    crate = ":axi_cdma_user",
 )
 
 # Symlink the external @caliptra_fpga_bitstream PDI into this package so it

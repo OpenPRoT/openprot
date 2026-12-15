@@ -9,7 +9,8 @@
 pub use caliptra_mcu_config_fpga::{
     FPGA_MCU_STRAPS as MCU_STRAPS, FPGA_MEMORY_MAP as MCU_MEMORY_MAP,
 };
-use veer_flash::{FPGA_PRIMARY_FLASH_CTRL_ADDR, FPGA_SECONDARY_FLASH_CTRL_ADDR};
+pub use caliptra_mcu_fpga_flash::FpgaFlashCtrl as FlashCtrl;
+use caliptra_mcu_fpga_flash::{FPGA_PRIMARY_FLASH_CTRL_ADDR, FPGA_SECONDARY_FLASH_CTRL_ADDR};
 
 /// Rate of the system clock, which is also the rate of `mtime`. Matches
 /// `TIMER_FREQUENCY_HZ` in

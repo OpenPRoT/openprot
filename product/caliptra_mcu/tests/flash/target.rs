@@ -1,9 +1,8 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Erases, programs and reads back the primary flash of the emulator or the
-//! FPGA through the flash HAL. The `fpga` feature selects the FPGA's
-//! controller.
+//! Erases, programs and reads back the primary flash of the product the build
+//! is for through the flash HAL.
 //!
 //! The emulator stores flash contents in a file, which can exist from an
 //! earlier run, so the test does not assume that the flash starts out erased.
@@ -11,14 +10,11 @@
 #![no_std]
 #![no_main]
 
+use caliptra_mcu_product::FlashCtrl;
 use entry::exit;
 use hal_flash::{BlockingFlash, Flash, FlashAddress};
 use target_common::{declare_target, TargetInterface};
 use util_types::PowerOf2Usize;
-#[cfg(not(feature = "fpga"))]
-use veer_flash::EmulatorFlashCtrl as FlashCtrl;
-#[cfg(feature = "fpga")]
-use veer_flash::FpgaFlashCtrl as FlashCtrl;
 use veer_flash::{NoWait, SoftFlash, ERASE_SIZE, PAGE_SIZE};
 use {codegen as _, console_backend as _};
 

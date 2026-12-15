@@ -10,6 +10,14 @@ load("//product:app_no_panics_test.bzl", "app_no_panics_test")
 load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
+# The AST1080's flash controller is the ASPEED SPI FMC, which `veer_flash`
+# does not drive. The test builds only for the products whose crate exports
+# `FlashCtrl`.
+SOFT_FLASH_ONLY = TARGET_COMPATIBLE_WITH + select({
+    "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 # A flash server that serves the primary flash with the VeeR flash driver, and
 # a client that tests it over IPC.
 veer_system_image(
@@ -27,15 +35,12 @@ rust_app(
     name = "flash_server",
     srcs = ["server_main.rs"],
     codegen_crate_name = "app_flash_server",
-    crate_features = select({
-        "//product/caliptra_mcu/fpga:product": ["fpga"],
-        "//conditions:default": [],
-    }),
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = SOFT_FLASH_ONLY,
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu:product_crate",
         "//product/caliptra_mcu/chip/peripherals:flash",
         "//services/flash/server:flash_server_lib",
         "//services/flash/server-runtime:flash_server_runtime",
@@ -51,7 +56,7 @@ rust_app(
     codegen_crate_name = "app_flash_client",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = SOFT_FLASH_ONLY,
     deps = [
         "//hal/blocking/flash",
         "//product/caliptra_mcu/chip/peripherals:flash",
@@ -86,7 +91,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = SOFT_FLASH_ONLY,
     deps = [
         ":codegen",
         ":linker_script",
