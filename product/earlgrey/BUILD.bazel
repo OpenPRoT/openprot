@@ -1,39 +1,28 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
-
-string_flag(
-    name = "target_type",
-    build_setting_default = "silicon",
-    values = [
-        "silicon",
-        "fpga",
-        "qemu",
-        "verilator",
-    ],
-)
-
-config_setting(
-    name = "silicon",
-    flag_values = {":target_type": "silicon"},
+# Which product of the class a build is for. Each product directory defines
+# one value, `:product`, and its Bazel platform has that value.
+constraint_setting(
+    name = "product",
     visibility = [":__subpackages__"],
 )
 
-config_setting(
-    name = "fpga",
-    flag_values = {":target_type": "fpga"},
+# The `earlgrey_product` crate of the product a build is for. The crate gives
+# the chip code the product's clock rates. A product's Bazel platform sets this
+# flag to the crate in the product's directory. product.bzl lists what the
+# crate exports.
+label_flag(
+    name = "product_crate",
+    build_setting_default = ":no_product",
     visibility = [":__subpackages__"],
 )
 
-config_setting(
-    name = "qemu",
-    flag_values = {":target_type": "qemu"},
-    visibility = [":__subpackages__"],
-)
-
-config_setting(
-    name = "verilator",
-    flag_values = {":target_type": "verilator"},
+# What `product_crate` points at in a build that is not for a product, such as
+# a build for the build machine or for //product/earlgrey/chip:earlgrey. A
+# target that needs a product is incompatible with such a build.
+filegroup(
+    name = "no_product",
+    target_compatible_with = ["@platforms//:incompatible"],
     visibility = [":__subpackages__"],
 )

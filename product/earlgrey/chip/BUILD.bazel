@@ -1,11 +1,15 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@pigweed//pw_build:merge_flags.bzl", "flags_from_dict")
 load("@pigweed//pw_kernel:flags.bzl", "KERNEL_DEVICE_COMMON_FLAGS")
 load("@rules_rust//rust:defs.bzl", "rust_library")
 load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
 
+# The Bazel platform of the chip. A product's platform has it as its parent
+# and adds the product's constraint value and flags. Firmware is built for a
+# product's platform, not for this one.
 platform(
     name = "earlgrey",
     constraint_values = [
@@ -23,12 +27,26 @@ platform(
     flags = flags_from_dict(
         KERNEL_DEVICE_COMMON_FLAGS | {
             "@pigweed//pw_kernel/arch/riscv:exceptions_reload_pmp": True,
-            "@pigweed//pw_kernel/config:kernel_config": ":config",
-            "@pigweed//pw_kernel/subsys/console:console_backend": ":console",
+            "@pigweed//pw_kernel/config:kernel_config": "//product/earlgrey/chip:config",
+            "@pigweed//pw_kernel/subsys/console:console_backend": "//product/earlgrey/chip:console",
             "@pigweed//pw_log/rust:pw_log_backend": "@pigweed//pw_kernel:log_backend_basic",
         },
     ),
     visibility = ["//product/earlgrey:__subpackages__"],
+)
+
+# Whether the image has a fake ROM_EXT manifest and trampoline in front of the
+# kernel, which `entry.rs` adds. The test ROM of a simulated product boots it
+# without checking a signature. The platforms of those products set the flag.
+bool_flag(
+    name = "fake_rom_ext",
+    build_setting_default = False,
+    visibility = ["//product/earlgrey:__subpackages__"],
+)
+
+config_setting(
+    name = "fake_rom_ext_enabled",
+    flag_values = {":fake_rom_ext": "True"},
 )
 
 constraint_value(
@@ -47,10 +65,7 @@ rust_library(
         "epmp.rs",
     ],
     crate_features = select({
-        "//product/earlgrey:fpga": ["fpga"],
-        "//product/earlgrey:qemu": ["qemu"],
-        "//product/earlgrey:silicon": ["silicon"],
-        "//product/earlgrey:verilator": ["verilator"],
+        ":fake_rom_ext_enabled": ["fake_rom_ext"],
         "//conditions:default": [],
     }),
     edition = "2024",
@@ -109,32 +124,20 @@ rust_library(
     ],
 )
 
+# The clock rates of the product a build is for.
 rust_library(
     name = "clock_domain",
     srcs = ["clock_domain.rs"],
-    crate_features = select({
-        "//product/earlgrey:fpga": ["fpga"],
-        "//product/earlgrey:qemu": ["qemu"],
-        "//product/earlgrey:silicon": ["silicon"],
-        "//product/earlgrey:verilator": ["verilator"],
-        "//conditions:default": [],
-    }),
     crate_name = "earlgrey_clock_domain",
     edition = "2024",
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
+    deps = ["//product/earlgrey:product_crate"],
 )
 
 rust_library(
     name = "config",
     srcs = ["config.rs"],
-    crate_features = select({
-        "//product/earlgrey:fpga": ["fpga"],
-        "//product/earlgrey:qemu": ["qemu"],
-        "//product/earlgrey:silicon": ["silicon"],
-        "//product/earlgrey:verilator": ["verilator"],
-        "//conditions:default": [],
-    }),
     crate_name = "kernel_config",
     edition = "2024",
     target_compatible_with = TARGET_COMPATIBLE_WITH,

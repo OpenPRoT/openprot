@@ -1,0 +1,20 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/earlgrey:product.bzl", "earlgrey_product")
+
+# The Verilator simulation of Earl Grey. Its test ROM boots the fake ROM_EXT.
+earlgrey_product(
+    name = "verilator",
+    flags = {"//product/earlgrey/chip:fake_rom_ext": True},
+)
+
+# The product's crate.
+rust_library(
+    name = "product_crate",
+    srcs = ["product.rs"],
+    crate_name = "earlgrey_product",
+    edition = "2024",
+    visibility = ["//product/earlgrey:__subpackages__"],
+)
