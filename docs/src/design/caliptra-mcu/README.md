@@ -44,6 +44,9 @@ lists them.
   about it.
 - [**MCU mailbox**](./mcu-mailbox.md): how an agent of the SoC sends a
   command to the MCU, and what the mailbox driver does.
+- [**MCU mailbox service**](./mcu-mailbox-service.md): the commands that the
+  runtime image answers in the MCU mailboxes, how each command is assigned to
+  mailboxes, and how the service waits for a command.
 - [**Flash partition service**](./flash-partition-service.md): how the
   runtime image divides the flash into partitions, limits each client to the
   partitions it needs, and lets clients read and change the A/B partition
