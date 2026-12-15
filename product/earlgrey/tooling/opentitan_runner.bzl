@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo")
-load("//product/earlgrey/tooling:qemu.bzl", "gen_flash")
+load("//product/earlgrey/qemu:qemu.bzl", "gen_flash")
 load("//product/earlgrey/tooling/signing:defs.bzl", "KeySetInfo", "sign_binary")
 
 def _target_type_transition_impl(_, attr):
@@ -187,10 +187,10 @@ _QEMU_ATTRS = {
         default = "//third_party/qemu:qemu-system-riscv32",
     ),
     "_qemu_cfg": attr.label(
-        default = "//product/earlgrey/tooling:qemu_earlgrey_cfg",
+        default = "//product/earlgrey/qemu:qemu_earlgrey_cfg",
     ),
     "_qemu_otp": attr.label(
-        default = "//product/earlgrey/tooling:qemu_rma_otp",
+        default = "//product/earlgrey/qemu:qemu_rma_otp",
     ),
     "_qemu_rom": attr.label(
         allow_single_file = True,
@@ -200,12 +200,12 @@ _QEMU_ATTRS = {
     "_qemu_runner": attr.label(
         executable = True,
         cfg = "exec",
-        default = "//product/earlgrey/tooling:qemu_runner",
+        default = "//product/earlgrey/qemu:qemu_runner",
     ),
     "_qemu_start": attr.label(
         allow_single_file = True,
         cfg = "exec",
-        default = "//product/earlgrey/tooling:qemu_start.sh",
+        default = "//product/earlgrey/qemu:qemu_start.sh",
     ),
 }
 

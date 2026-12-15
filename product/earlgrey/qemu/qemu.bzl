@@ -142,7 +142,7 @@ qemu_cfg = rule(
             executable = True,
             cfg = "exec",
             allow_files = True,
-            default = Label("//product/earlgrey/tooling:qemu_cfg_gen"),
+            default = Label("//product/earlgrey/qemu:qemu_cfg_gen"),
             doc = "qemu_cfg_gen.py py_binary target.",
         ),
         "qemu_constants": attr.label(
