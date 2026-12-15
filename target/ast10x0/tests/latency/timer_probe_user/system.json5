@@ -1,0 +1,55 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// AST10x0 timer probe, userspace side: a process owns the timer 8 interrupt
+// (IRQ 23) and maps the timer block.
+{
+    arch: {
+        type: "armv7m",
+        vector_table_start_address: 0x00000000,
+        vector_table_size_bytes: 1280,
+    },
+    kernel: {
+        flash_start_address: 0x00000500,
+        flash_size_bytes: 129792,
+        ram_start_address: 0x00040000,
+        ram_size_bytes: 360448,
+    },
+    apps: [
+        {
+            name: "timer_probe_user",
+            flash_size_bytes: 131072,
+            processes: [
+                {
+                    name: "timer_probe_user_process",
+                    ram_size_bytes: 32768,
+                    objects: [
+                        {
+                            name: "timer_irq",
+                            type: "interrupt",
+                            irqs: [
+                                {
+                                    name: "timer8",
+                                    number: 23,
+                                },
+                            ],
+                        },
+                        {
+                            type: "thread",
+                            name: "timer_probe_user_thread",
+                            kernel_stack_size_bytes: 4096,
+                        },
+                    ],
+                    memory_mappings: [
+                        {
+                            name: "timer_regs",
+                            type: "device",
+                            start_address: 0x7e782000,
+                            size_bytes: 0x1000,
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+}

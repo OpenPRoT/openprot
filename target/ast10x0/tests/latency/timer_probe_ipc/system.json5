@@ -1,0 +1,80 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// AST10x0 timer probe, IPC: a client process sends register writes to a server
+// process that owns the RAM register file. Both map the timer block to read it.
+{
+    arch: {
+        type: "armv7m",
+        vector_table_start_address: 0x00000000,
+        vector_table_size_bytes: 1280,
+    },
+    kernel: {
+        flash_start_address: 0x00000500,
+        flash_size_bytes: 129792,
+        ram_start_address: 0x00060000,
+        ram_size_bytes: 196608,
+    },
+    apps: [
+        {
+            name: "ipc_client",
+            flash_size_bytes: 131072,
+            processes: [
+                {
+                    name: "ipc_client_process",
+                    ram_size_bytes: 32768,
+                    objects: [
+                        {
+                            name: "ipc",
+                            type: "channel_initiator",
+                            handler_process: "ipc_server_process",
+                            handler_object_name: "ipc",
+                        },
+                        {
+                            type: "thread",
+                            name: "ipc_client_thread",
+                            kernel_stack_size_bytes: 4096,
+                        },
+                    ],
+                    memory_mappings: [
+                        {
+                            name: "timer_regs",
+                            type: "device",
+                            start_address: 0x7e782000,
+                            size_bytes: 0x1000,
+                        },
+                    ],
+                },
+            ],
+        },
+        {
+            name: "ipc_server",
+            flash_size_bytes: 131072,
+            processes: [
+                {
+                    name: "ipc_server_process",
+                    ram_size_bytes: 32768,
+                    objects: [
+                        {
+                            name: "ipc",
+                            type: "channel_handler",
+                        },
+                        {
+                            type: "thread",
+                            name: "ipc_server_thread",
+                            kernel_stack_size_bytes: 4096,
+                        },
+                    ],
+                    memory_mappings: [
+                        {
+                            name: "timer_regs",
+                            type: "device",
+                            start_address: 0x7e782000,
+                            size_bytes: 0x1000,
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+}
