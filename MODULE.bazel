@@ -40,7 +40,7 @@ local_path_override(
 # has Pigweed's IPC test handler read the request before it responds.
 git_override(
     module_name = "pigweed",
-    commit = "85c24d3190133090b7a94f245c6b5036f39fb885",
+    commit = "4b642c8c361dda7a3cc0cfe384d17287d8cbe05b",
     patch_strip = 1,
     patches = [
         "//third_party/pigweed:channel_respond_after_read.patch",
