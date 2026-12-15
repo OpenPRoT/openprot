@@ -65,6 +65,8 @@ py_binary(
 py_binary(
     name = "qemu_constants_dumper",
     srcs = ["qemu_constants_dumper.py"],
+    # A host tool. Its hjson wheel has no build for the chip.
+    target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "//third_party/qemu:ot",
         requirement("hjson"),
