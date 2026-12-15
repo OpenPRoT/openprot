@@ -397,3 +397,428 @@ impl<S: FifoSink> Transport for FlowLoopback<'_, S> {
         Ok(server.serve_flow(req, response))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ram_staging::RamStaging;
+    use crate::registers::RecoveryDeviceConfig;
+    use core::mem::offset_of;
+    use openprot_ocp_recovery_api::command::{self, RecoveryCommand, MAX_REGISTER_RESPONSE};
+    use openprot_ocp_recovery_api::regs::{
+        Capabilities, ComponentMemorySpace, DeviceReset, DeviceState, FifoEntryCount, FifoSize,
+        HeartbeatPeriod, IndirectFifoStatus, InterfaceControl, MaxResponseTime, MaxTransferSize,
+        RecoveryCtrl, RecoveryImageActivation, RecoveryImageSelection, RecoveryReason,
+        RecoveryReasonCode, RecoveryRegister,
+    };
+
+    /// The length of the fixed fields of `DEVICE_ID`, with no vendor data:
+    /// the shortest `DEVICE_ID` that `RecoveryInterface::new` accepts.
+    const DEVICE_ID_LEN: usize = 24;
+
+    const DEVICE_ID: &[u8; DEVICE_ID_LEN] = &[0; DEVICE_ID_LEN];
+
+    /// A FIFO size that `IndirectFifoStatus::code_region` accepts with
+    /// `MAX_TRANSFER`. The tests push no image, so each pair of sizes that
+    /// `code_region` accepts fits the tests.
+    const FIFO_SIZE: FifoSize = FifoSize {
+        entry_count: FifoEntryCount::new(64),
+    };
+
+    /// A max transfer size below `FIFO_SIZE`.
+    const MAX_TRANSFER: MaxTransferSize = MaxTransferSize {
+        entry_count: FifoEntryCount::new(8),
+    };
+
+    /// The offset of the state byte in a `SetDeviceStateRequest`: the op
+    /// byte, then byte 0 of `DEVICE_STATUS`.
+    const STATE_OFFSET: usize = offset_of!(SetDeviceStateRequest, device_status);
+
+    /// The offset of the protocol error byte in a `SetDeviceStateRequest`:
+    /// byte 1 of `DEVICE_STATUS`.
+    const PROTOCOL_ERROR_OFFSET: usize = STATE_OFFSET + 1;
+
+    /// The `PROT_CAP` bits that `RECOVERY_STATUS` and `DEVICE_RESET` check.
+    const CAPABILITIES: Capabilities = Capabilities::IDENTIFICATION
+        .union(Capabilities::DEVICE_STATUS)
+        .union(Capabilities::PUSH_C_IMAGE_SUPPORT)
+        .union(Capabilities::DEVICE_RESET)
+        .union(Capabilities::FORCED_RECOVERY);
+
+    /// The test pushes no image, so the staging memory holds no byte.
+    const STAGING_CAPACITY: usize = 0;
+
+    /// The component memory space the activation selects.
+    const CMS: ComponentMemorySpace = ComponentMemorySpace::new(0);
+
+    const REASON: RecoveryReasonCode =
+        RecoveryReasonCode::spec(RecoveryReason::FlashlessStreamingBoot);
+
+    /// The response of `FlowLoopback` to a refused request: the status byte
+    /// alone.
+    const MALFORMED_REQUEST_RESPONSE: [u8; 1] = [FlowStatus::MalformedRequest as u8];
+
+    /// A `Done` response with a body of 1 byte, which no op returns.
+    const DONE_WITH_1_BYTE_BODY: [u8; 2] = [FlowStatus::Done as u8, 0x00];
+
+    type Server = RecoveryDeviceServer<RamStaging<STAGING_CAPACITY>>;
+
+    fn server() -> RefCell<Server> {
+        let indirect_fifo_status = IndirectFifoStatus::code_region(FIFO_SIZE, MAX_TRANSFER)
+            .expect("the sizes are a valid code region");
+        let config = RecoveryDeviceConfig {
+            capabilities: CAPABILITIES,
+            cms_count: 1,
+            max_response_time: MaxResponseTime { exponent: 0 },
+            heartbeat_period: HeartbeatPeriod::NOT_SUPPORTED,
+            device_id: DEVICE_ID,
+            indirect_fifo_status,
+        };
+        RefCell::new(RecoveryDeviceServer::new(config, RamStaging::new()))
+    }
+
+    fn first_image() -> RecoveryImageIndex {
+        RecoveryImageIndex::new(0).expect("the image index 0 fits")
+    }
+
+    /// Reads the register `R` as the Recovery Agent does.
+    fn read<R: RecoveryRegister>(server: &RefCell<Server>) -> R {
+        let mut resp = [0u8; MAX_REGISTER_RESPONSE];
+        let len = server
+            .borrow_mut()
+            .dispatch_read(R::COMMAND as u8, &mut resp)
+            .expect("`CAPABILITIES` cover the register");
+        R::parse(&resp[..len]).expect("the response parses as the register")
+    }
+
+    /// Writes `bytes` to `command` as the Recovery Agent does.
+    fn write(server: &RefCell<Server>, command: RecoveryCommand, bytes: &[u8]) {
+        server
+            .borrow_mut()
+            .dispatch_write(command as u8, bytes, command::Transport::Smbus);
+    }
+
+    /// The bytes of a `SetDeviceStateRequest` that writes `RecoveryMode`.
+    fn set_device_state_bytes() -> [u8; size_of::<SetDeviceStateRequest>()] {
+        let mut device_status = DeviceStatus::status_pending();
+        device_status.set_device_status(ReportedState::RecoveryMode(REASON));
+        let set = SetDeviceStateRequest {
+            op: FlowOp::SetDeviceState,
+            device_status,
+        };
+        let mut bytes = [0; size_of::<SetDeviceStateRequest>()];
+        bytes.copy_from_slice(set.as_bytes());
+        bytes
+    }
+
+    /// Passes `request` to `serve_flow` and returns the response.
+    fn serve(server: &RefCell<Server>, request: &[u8]) -> ([u8; MAX_FLOW_RESPONSE_LEN], usize) {
+        let mut response = [0; MAX_FLOW_RESPONSE_LEN];
+        let len = server.borrow_mut().serve_flow(request, &mut response);
+        (response, len)
+    }
+
+    /// A `Transport` that returns `response` for each request.
+    struct FixedResponse<'a>(&'a [u8]);
+
+    impl Transport for FixedResponse<'_> {
+        fn transact(&mut self, _req: &[u8], resp: &mut [u8]) -> Result<usize, TransportError> {
+            let dst = resp
+                .get_mut(..self.0.len())
+                .ok_or(TransportError::TooLarge)?;
+            dst.copy_from_slice(self.0);
+            Ok(self.0.len())
+        }
+    }
+
+    /// A `Transport` whose round trip fails.
+    struct BrokenChannel;
+
+    impl Transport for BrokenChannel {
+        fn transact(&mut self, _req: &[u8], _resp: &mut [u8]) -> Result<usize, TransportError> {
+            Err(TransportError::Failed)
+        }
+    }
+
+    #[test]
+    fn set_device_state_and_set_recovery_status_write_the_registers_the_recovery_agent_reads() {
+        let server = server();
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+
+        flow.set_device_state(ReportedState::RecoveryPending(REASON))
+            .expect("the loopback serves the device state");
+        flow.set_recovery_status(DeviceRecoveryStatus::BootingRecoveryImage, first_image())
+            .expect("the loopback serves the recovery status");
+
+        let device_status: DeviceStatus = read(&server);
+        assert_eq!(
+            device_status.reported(),
+            ReportedState::RecoveryPending(REASON)
+        );
+        let recovery_status: RecoveryStatus = read(&server);
+        assert_eq!(
+            recovery_status.device_recovery_status(),
+            Ok(DeviceRecoveryStatus::BootingRecoveryImage)
+        );
+        assert_eq!(recovery_status.recovery_image_index(), first_image());
+    }
+
+    #[test]
+    fn take_activation_returns_the_activation_once_and_none_before_the_write() {
+        let server = server();
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(flow.take_activation(), Ok(None));
+
+        write(
+            &server,
+            RecoveryCommand::RecoveryCtrl,
+            &RecoveryCtrl::agent_write(
+                CMS,
+                RecoveryImageSelection::UseRecoveryImageFromCms,
+                RecoveryImageActivation::ActivateRecoveryImage,
+            ),
+        );
+
+        assert_eq!(
+            flow.take_activation(),
+            Ok(Some(ActivationRequest {
+                cms: CMS,
+                selection: RecoveryImageSelection::UseRecoveryImageFromCms,
+            }))
+        );
+        assert_eq!(flow.take_activation(), Ok(None));
+    }
+
+    #[test]
+    fn take_reset_request_returns_the_reset_with_the_forced_recovery_field_once() {
+        let server = server();
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(flow.take_reset_request(), Ok(None));
+
+        write(
+            &server,
+            RecoveryCommand::DeviceReset,
+            &DeviceReset::agent_write(
+                DeviceResetControl::ResetDevice,
+                ForcedRecovery::EnterRecoveryMode,
+                InterfaceControl::DisableInterfaceMastering,
+            ),
+        );
+
+        assert_eq!(
+            flow.take_reset_request(),
+            Ok(Some(ResetRequest {
+                control: DeviceResetControl::ResetDevice,
+                forced_recovery: ForcedRecovery::EnterRecoveryMode,
+            }))
+        );
+        assert_eq!(flow.take_reset_request(), Ok(None));
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_empty_request_and_an_undefined_op_byte() {
+        let server = server();
+        for request in [&[][..], &[0x00], &[0x05]] {
+            let (response, len) = serve(&server, request);
+            assert_eq!(
+                response.get(..len),
+                Some(&MALFORMED_REQUEST_RESPONSE[..]),
+                "{request:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_take_op_with_a_body_and_keeps_the_activation() {
+        let server = server();
+        write(
+            &server,
+            RecoveryCommand::RecoveryCtrl,
+            &RecoveryCtrl::agent_write(
+                CMS,
+                RecoveryImageSelection::UseRecoveryImageFromCms,
+                RecoveryImageActivation::ActivateRecoveryImage,
+            ),
+        );
+
+        let (response, len) = serve(&server, &[FlowOp::TakeActivation as u8, 0x00]);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(
+            flow.take_activation(),
+            Ok(Some(ActivationRequest {
+                cms: CMS,
+                selection: RecoveryImageSelection::UseRecoveryImageFromCms,
+            }))
+        );
+    }
+
+    /// Passes `request` to `serve_flow` and checks that `serve_flow` refused
+    /// the request and kept the `StatusPending` that `new` wrote.
+    #[track_caller]
+    fn assert_set_device_state_refused(request: &[u8]) {
+        let server = server();
+
+        let (response, len) = serve(&server, request);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        assert_eq!(server.borrow().device_state(), DeviceState::StatusPending);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_short_set_device_state_and_keeps_the_state() {
+        let bytes = set_device_state_bytes();
+        let (_, short) = bytes.split_last().expect("the request has bytes");
+        assert_set_device_state_refused(short);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_set_device_state_with_a_trailing_byte() {
+        let mut long = [0; size_of::<SetDeviceStateRequest>() + 1];
+        let (_, head) = long.split_last_mut().expect("the request has bytes");
+        head.copy_from_slice(&set_device_state_bytes());
+        assert_set_device_state_refused(&long);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_undefined_device_state() {
+        let mut bytes = set_device_state_bytes();
+        // 0x6 lies between `RunningRecoveryImage` and `BootFailure`, where
+        // OCP Recovery 1.2 defines no device state.
+        *bytes
+            .get_mut(STATE_OFFSET)
+            .expect("the request holds the state") = 0x06;
+        assert_set_device_state_refused(&bytes);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_undefined_protocol_error_it_does_not_write() {
+        let mut bytes = set_device_state_bytes();
+        // 0x5 lies between `CrcError` and `GeneralProtocolError`, where OCP
+        // Recovery 1.2 defines no protocol error.
+        *bytes
+            .get_mut(PROTOCOL_ERROR_OFFSET)
+            .expect("the request holds the protocol error") = 0x05;
+        assert_set_device_state_refused(&bytes);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_set_recovery_status_with_a_trailing_byte() {
+        let server = server();
+        let mut recovery_status = RecoveryStatus::default();
+        recovery_status.set(DeviceRecoveryStatus::AwaitingRecoveryImage, first_image());
+        let set = SetRecoveryStatusRequest {
+            op: FlowOp::SetRecoveryStatus,
+            recovery_status,
+        };
+        let mut long = [0; size_of::<SetRecoveryStatusRequest>() + 1];
+        let (_, head) = long.split_last_mut().expect("the request has bytes");
+        head.copy_from_slice(set.as_bytes());
+
+        let (response, len) = serve(&server, &long);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        let recovery_status: RecoveryStatus = read(&server);
+        assert_eq!(
+            recovery_status.device_recovery_status(),
+            Ok(DeviceRecoveryStatus::NotInRecoveryMode)
+        );
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_undefined_device_recovery_status() {
+        let server = server();
+        // 0x4 lies between `RecoverySuccessful` and `RecoveryFailed`, where
+        // OCP Recovery 1.2 defines no Device Recovery Status.
+        let request = [FlowOp::SetRecoveryStatus as u8, 0x04, 0x00];
+
+        let (response, len) = serve(&server, &request);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        let recovery_status: RecoveryStatus = read(&server);
+        assert_eq!(
+            recovery_status.device_recovery_status(),
+            Ok(DeviceRecoveryStatus::NotInRecoveryMode)
+        );
+    }
+
+    #[test]
+    fn recovery_flow_returns_malformed_request_for_the_malformed_request_status() {
+        let mut flow = RecoveryFlow::new(FixedResponse(&MALFORMED_REQUEST_RESPONSE));
+        assert_eq!(flow.take_activation(), Err(FlowError::MalformedRequest));
+    }
+
+    #[test]
+    fn recovery_flow_returns_malformed_response_for_an_undefined_status_or_body() {
+        let mut undefined_status = RecoveryFlow::new(FixedResponse(&[0x02]));
+        assert_eq!(
+            undefined_status.take_activation(),
+            Err(FlowError::MalformedResponse)
+        );
+        let mut empty = RecoveryFlow::new(FixedResponse(&[]));
+        assert_eq!(empty.take_activation(), Err(FlowError::MalformedResponse));
+        let mut short_body = RecoveryFlow::new(FixedResponse(&DONE_WITH_1_BYTE_BODY));
+        assert_eq!(
+            short_body.take_reset_request(),
+            Err(FlowError::MalformedResponse)
+        );
+        let mut set_with_body = RecoveryFlow::new(FixedResponse(&DONE_WITH_1_BYTE_BODY));
+        assert_eq!(
+            set_with_body.set_device_state(ReportedState::DeviceHealthy),
+            Err(FlowError::MalformedResponse)
+        );
+    }
+
+    #[test]
+    fn recovery_flow_returns_the_transport_error_of_a_broken_channel() {
+        let mut flow = RecoveryFlow::new(BrokenChannel);
+        assert_eq!(
+            flow.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, first_image()),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+    }
+
+    #[test]
+    fn flow_loopback_returns_failed_while_the_serving_loop_holds_the_server() {
+        let server = server();
+        let mut loopback = FlowLoopback::new(&server);
+        let _serving_loop = server.borrow_mut();
+        let mut response = [0; MAX_FLOW_RESPONSE_LEN];
+
+        assert_eq!(
+            loopback.transact(FlowOp::TakeActivation.as_bytes(), &mut response),
+            Err(TransportError::Failed)
+        );
+    }
+
+    #[test]
+    fn flow_loopback_returns_too_large_for_a_short_response_buffer_and_keeps_the_activation() {
+        let server = server();
+        write(
+            &server,
+            RecoveryCommand::RecoveryCtrl,
+            &RecoveryCtrl::agent_write(
+                CMS,
+                RecoveryImageSelection::UseRecoveryImageFromCms,
+                RecoveryImageActivation::ActivateRecoveryImage,
+            ),
+        );
+        let mut loopback = FlowLoopback::new(&server);
+        let mut short = [0; MAX_FLOW_RESPONSE_LEN - 1];
+
+        assert_eq!(
+            loopback.transact(FlowOp::TakeActivation.as_bytes(), &mut short),
+            Err(TransportError::TooLarge)
+        );
+
+        let mut flow = RecoveryFlow::new(loopback);
+        assert_eq!(
+            flow.take_activation(),
+            Ok(Some(ActivationRequest {
+                cms: CMS,
+                selection: RecoveryImageSelection::UseRecoveryImageFromCms,
+            }))
+        );
+    }
+}
