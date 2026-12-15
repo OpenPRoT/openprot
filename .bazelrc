@@ -153,10 +153,21 @@ common:release --stamp=false
 # Don't leak the invoking shell's environment (PATH, etc.) into build actions.
 common:release --incompatible_strict_action_env
 
-# --- Earl Grey RISC-V kernel target ---
-# Platform setup for building //product/earlgrey/* artifacts.
-common:k_earlgrey --platforms=//product/earlgrey/chip:earlgrey
-build:k_earlgrey --build_tag_filters=-do_not_build,-kernel_doc_test
+# ── Earl Grey products ──
+# Each config builds for the Bazel platform of one product. An image target
+# without a product suffix, such as //product/earlgrey/tests/uart:uart, is then
+# that product's image.
+common:earlgrey_fpga --platforms=//product/earlgrey/fpga
+build:earlgrey_fpga --build_tag_filters=-do_not_build,-kernel_doc_test
+common:earlgrey_qemu --platforms=//product/earlgrey/qemu
+build:earlgrey_qemu --build_tag_filters=-do_not_build,-kernel_doc_test
+common:earlgrey_silicon --platforms=//product/earlgrey/silicon
+build:earlgrey_silicon --build_tag_filters=-do_not_build,-kernel_doc_test
+common:earlgrey_verilator --platforms=//product/earlgrey/verilator
+build:earlgrey_verilator --build_tag_filters=-do_not_build,-kernel_doc_test
+
+# Old name. It selected the chip's platform, which built for silicon.
+common:k_earlgrey --config=earlgrey_silicon
 
 # Site-local overrides. Kept last so developer machine-specific settings (e.g. a
 # local QEMU source override via --override_repository) take precedence. This

@@ -5,24 +5,8 @@ load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo")
 load("//product/earlgrey/qemu:qemu.bzl", "gen_flash")
 load("//product/earlgrey/tooling/signing:defs.bzl", "KeySetInfo", "sign_binary")
 
-def _target_type_transition_impl(_, attr):
-    if attr.interface == "hyper310" or attr.interface == "hyper340":
-        return {"//product/earlgrey:target_type": "fpga"}
-    if attr.interface == "verilator":
-        return {"//product/earlgrey:target_type": "verilator"}
-    if attr.interface == "qemu":
-        return {"//product/earlgrey:target_type": "qemu"}
-
-    return {"//product/earlgrey:target_type": "silicon"}
-
-_target_type_transition = transition(
-    implementation = _target_type_transition_impl,
-    inputs = [],
-    outputs = ["//product/earlgrey:target_type"],
-)
-
 def _opentitan_runner_impl(ctx):
-    system_image_info = ctx.attr.target[0][SystemImageInfo]
+    system_image_info = ctx.attr.target[SystemImageInfo]
     elf_file = system_image_info.elf
     bin_file = system_image_info.bin
     runner = ctx.executable._opentitan_runner
@@ -153,10 +137,9 @@ _BASE_ATTRS = {
         doc = "SPX public key to validate this image",
     ),
     "target": attr.label(
-        doc = "The system_image target to run.",
+        doc = "The system_image target to run, built for the product that `interface` runs: `<image>_fpga` for hyper310 and hyper340, `<image>_qemu`, `<image>_silicon` for teacup, or `<image>_verilator`.",
         mandatory = True,
         providers = [SystemImageInfo],
-        cfg = _target_type_transition,
     ),
     "_opentitan_runner": attr.label(
         executable = True,

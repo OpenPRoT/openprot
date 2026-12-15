@@ -1,19 +1,17 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH", "earlgrey_system_image")
 load("//product/earlgrey/signing/keys:defs.bzl", "FPGA_ECDSA_KEY", "SILICON_ECDSA_KEY")
 load("//product/earlgrey/tooling:opentitan_runner.bzl", "opentitan_test")
 
-system_image(
+earlgrey_system_image(
     name = "threads",
     kernel = ":target",
-    platform = "//product/earlgrey/chip:earlgrey",
 )
 
 target_linker_script(
@@ -41,7 +39,7 @@ opentitan_test(
         "hardware",
         "hyper310",
     ],
-    target = ":threads",
+    target = ":threads_fpga",
 )
 
 opentitan_test(
@@ -52,7 +50,7 @@ opentitan_test(
         "hardware",
         "hyper340",
     ],
-    target = ":threads",
+    target = ":threads_fpga",
 )
 
 opentitan_test(
@@ -64,7 +62,7 @@ opentitan_test(
         "nightly_test",
         "verilator",
     ],
-    target = ":threads",
+    target = ":threads_verilator",
 )
 
 opentitan_test(
@@ -75,7 +73,7 @@ opentitan_test(
         "earlgrey_silicon",
         "hardware",
     ],
-    target = ":threads",
+    target = ":threads_silicon",
 )
 
 opentitan_test(
@@ -83,7 +81,7 @@ opentitan_test(
     timeout = "moderate",
     interface = "qemu",
     tags = ["qemu"],
-    target = ":threads",
+    target = ":threads_qemu",
 )
 
 filegroup(

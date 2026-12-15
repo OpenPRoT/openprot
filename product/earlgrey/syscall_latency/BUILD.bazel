@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH", "earlgrey_system_image")
 load("//product/earlgrey/signing/keys:defs.bzl", "FPGA_ECDSA_KEY", "SILICON_ECDSA_KEY")
 load("//product/earlgrey/tooling:opentitan_runner.bzl", "opentitan_runner")
 
@@ -16,13 +15,6 @@ rust_app(
         "main.rs",
     ],
     codegen_crate_name = "syscall_latency_codegen",
-    crate_features = select({
-        "//product/earlgrey:fpga": ["fpga"],
-        "//product/earlgrey:qemu": ["qemu"],
-        "//product/earlgrey:silicon": ["silicon"],
-        "//product/earlgrey:verilator": ["verilator"],
-        "//conditions:default": [],
-    }),
     crate_name = "syscall_latency",
     edition = "2024",
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -38,13 +30,12 @@ rust_app(
     ],
 )
 
-system_image(
-    name = "measure_syscall_latency",
+earlgrey_system_image(
+    name = "measure_syscall_latency_image",
     apps = [
         ":syscall_latency",
     ],
     kernel = ":target",
-    platform = "//product/earlgrey/chip:earlgrey",
     system_config = ":system_config",
     tags = ["kernel"],
 )
@@ -92,21 +83,21 @@ rust_binary(
 opentitan_runner(
     name = "measure_syscall_latency_verilator",
     interface = "verilator",
-    target = ":measure_syscall_latency",
+    target = ":measure_syscall_latency_image_verilator",
 )
 
 opentitan_runner(
     name = "measure_syscall_latency_hyper310",
     ecdsa_key = FPGA_ECDSA_KEY,
     interface = "hyper310",
-    target = ":measure_syscall_latency",
+    target = ":measure_syscall_latency_image_fpga",
 )
 
 opentitan_runner(
     name = "measure_syscall_latency_hyper340",
     ecdsa_key = FPGA_ECDSA_KEY,
     interface = "hyper340",
-    target = ":measure_syscall_latency",
+    target = ":measure_syscall_latency_image_fpga",
 )
 
 opentitan_runner(
@@ -114,5 +105,5 @@ opentitan_runner(
     ecdsa_key = SILICON_ECDSA_KEY,
     interface = "teacup",
     tags = ["manual"],
-    target = ":measure_syscall_latency",
+    target = ":measure_syscall_latency_image_silicon",
 )

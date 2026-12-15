@@ -3,7 +3,24 @@
 
 load("@openprot_python_deps//:requirements.bzl", "requirement")
 load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/earlgrey:product.bzl", "earlgrey_product")
 load("//product/earlgrey/qemu:qemu.bzl", "qemu_cfg", "qemu_otp")
+
+# Earl Grey in QEMU. Its test ROM boots the fake ROM_EXT.
+earlgrey_product(
+    name = "qemu",
+    flags = {"//product/earlgrey/chip:fake_rom_ext": True},
+)
+
+# The product's crate.
+rust_library(
+    name = "product_crate",
+    srcs = ["product.rs"],
+    crate_name = "earlgrey_product",
+    edition = "2024",
+    visibility = ["//product/earlgrey:__subpackages__"],
+)
 
 # `opentitan_test` in //product/earlgrey/tooling runs a QEMU test with these
 # two targets, `qemu_runner` and `qemu_start.sh`.

@@ -1,0 +1,17 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/earlgrey:product.bzl", "earlgrey_product")
+
+# Earl Grey silicon.
+earlgrey_product(name = "silicon")
+
+# The product's crate.
+rust_library(
+    name = "product_crate",
+    srcs = ["product.rs"],
+    crate_name = "earlgrey_product",
+    edition = "2024",
+    visibility = ["//product/earlgrey:__subpackages__"],
+)
