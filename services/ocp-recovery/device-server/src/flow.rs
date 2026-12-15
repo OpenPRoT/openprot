@@ -544,8 +544,15 @@ mod tests {
     /// The test pushes no image, so the staging memory holds no byte.
     const STAGING_CAPACITY: usize = 0;
 
+    /// The CMS count in `PROT_CAP`. A Recovery Agent write that changes the
+    /// activation between a take and the acknowledge selects `SECOND_CMS`.
+    const CMS_COUNT: u8 = 2;
+
     /// The component memory space the activation selects.
     const CMS: ComponentMemorySpace = ComponentMemorySpace::new(0);
+
+    /// The last component memory space below `CMS_COUNT`.
+    const SECOND_CMS: ComponentMemorySpace = ComponentMemorySpace::new(CMS_COUNT - 1);
 
     const REASON: RecoveryReasonCode =
         RecoveryReasonCode::spec(RecoveryReason::FlashlessStreamingBoot);
@@ -571,7 +578,7 @@ mod tests {
             .expect("the sizes are a valid code region");
         let config = RecoveryDeviceConfig {
             capabilities: CAPABILITIES,
-            cms_count: 1,
+            cms_count: CMS_COUNT,
             max_response_time: MaxResponseTime { exponent: 0 },
             heartbeat_period: HeartbeatPeriod::NOT_SUPPORTED,
             device_id: DEVICE_ID,
@@ -592,6 +599,21 @@ mod tests {
             .dispatch_read(R::COMMAND as u8, &mut resp)
             .expect("`CAPABILITIES` cover the register");
         R::parse(&resp[..len]).expect("the response parses as the register")
+    }
+
+    /// Reads `command` as the Recovery Agent does, for a register that has no
+    /// `RecoveryRegister` impl, such as `RECOVERY_CTRL` and `DEVICE_RESET`.
+    fn read_command<R: TryFromBytes + KnownLayout + Immutable>(
+        server: &RefCell<Server>,
+        command: RecoveryCommand,
+    ) -> R {
+        let mut resp = [0u8; MAX_REGISTER_RESPONSE];
+        let len = server
+            .borrow_mut()
+            .dispatch_read(command as u8, &mut resp)
+            .expect("`CAPABILITIES` cover the register");
+        let bytes = resp.get(..len).expect("dispatch_read fits the response");
+        R::try_read_from_bytes(bytes).expect("the response parses as the register")
     }
 
     /// Writes `bytes` to `command` as the Recovery Agent does.
@@ -633,6 +655,128 @@ mod tests {
             Ok(self.0.len())
         }
     }
+
+    /// A `Transport` that passes each request to `FlowLoopback` and loses the
+    /// response to the request at index `lost_response_index`, as an IPC
+    /// channel that breaks after the serving loop answered. `sent_ops` records
+    /// the op byte of each request, and `None` for an empty request.
+    struct LostResponse<'s> {
+        loopback: FlowLoopback<'s, RamStaging<STAGING_CAPACITY>>,
+        lost_response_index: usize,
+        sent_ops: Vec<Option<u8>>,
+    }
+
+    impl<'s> LostResponse<'s> {
+        fn new(server: &'s RefCell<Server>, lost_response_index: usize) -> Self {
+            Self {
+                loopback: FlowLoopback::new(server),
+                lost_response_index,
+                sent_ops: Vec::new(),
+            }
+        }
+    }
+
+    impl Transport for LostResponse<'_> {
+        fn transact(&mut self, req: &[u8], resp: &mut [u8]) -> Result<usize, TransportError> {
+            let index = self.sent_ops.len();
+            self.sent_ops.push(req.first().copied());
+            let len = self.loopback.transact(req, resp)?;
+            if index == self.lost_response_index {
+                return Err(TransportError::Failed);
+            }
+            Ok(len)
+        }
+    }
+
+    /// The index of the take request in the sequence of `take_activation`
+    /// and `take_reset_request`.
+    const TAKE_INDEX: usize = 0;
+
+    /// The index of the acknowledge request, which follows the take.
+    const ACKNOWLEDGE_INDEX: usize = 1;
+
+    /// The activation that `write_activation` requests for `cms`.
+    fn activation(cms: ComponentMemorySpace) -> ActivationRequest {
+        ActivationRequest {
+            cms,
+            selection: RecoveryImageSelection::UseRecoveryImageFromCms,
+        }
+    }
+
+    /// Writes `RECOVERY_CTRL` as the Recovery Agent does, activating the
+    /// image in `cms`.
+    fn write_activation(server: &RefCell<Server>, cms: ComponentMemorySpace) {
+        write(
+            server,
+            RecoveryCommand::RecoveryCtrl,
+            &RecoveryCtrl::agent_write(
+                cms,
+                RecoveryImageSelection::UseRecoveryImageFromCms,
+                RecoveryImageActivation::ActivateRecoveryImage,
+            ),
+        );
+    }
+
+    /// The reset that the Recovery Agent writes in the reset tests.
+    const RESET: ResetRequest = ResetRequest {
+        control: DeviceResetControl::ResetDevice,
+        forced_recovery: ForcedRecovery::EnterRecoveryMode,
+    };
+
+    /// `RESET` with another forced recovery value.
+    const RESET_NO_FORCED_RECOVERY: ResetRequest = ResetRequest {
+        control: RESET.control,
+        forced_recovery: ForcedRecovery::NoForcedRecovery,
+    };
+
+    /// Writes `DEVICE_RESET` as the Recovery Agent does, requesting `reset`.
+    fn write_reset(server: &RefCell<Server>, reset: ResetRequest) {
+        write(
+            server,
+            RecoveryCommand::DeviceReset,
+            &DeviceReset::agent_write(
+                reset.control,
+                reset.forced_recovery,
+                InterfaceControl::DisableInterfaceMastering,
+            ),
+        );
+    }
+
+    /// The bytes of an `AcknowledgeActivation` request for `activation`.
+    fn acknowledge_activation_bytes(
+        activation: ActivationRequest,
+    ) -> [u8; size_of::<AcknowledgeActivationRequest>()] {
+        let acknowledge = AcknowledgeActivationRequest {
+            op: FlowOp::AcknowledgeActivation,
+            activation,
+        };
+        let mut bytes = [0; size_of::<AcknowledgeActivationRequest>()];
+        bytes.copy_from_slice(acknowledge.as_bytes());
+        bytes
+    }
+
+    /// The bytes of an `AcknowledgeReset` request for `reset`.
+    fn acknowledge_reset_bytes(reset: ResetRequest) -> [u8; size_of::<AcknowledgeResetRequest>()] {
+        let acknowledge = AcknowledgeResetRequest {
+            op: FlowOp::AcknowledgeReset,
+            reset,
+        };
+        let mut bytes = [0; size_of::<AcknowledgeResetRequest>()];
+        bytes.copy_from_slice(acknowledge.as_bytes());
+        bytes
+    }
+
+    /// The offset of the image selection byte in an
+    /// `AcknowledgeActivationRequest`.
+    const SELECTION_OFFSET: usize = offset_of!(AcknowledgeActivationRequest, activation)
+        + offset_of!(ActivationRequest, selection);
+
+    /// The offset of the reset control byte in an `AcknowledgeResetRequest`.
+    const RESET_CONTROL_OFFSET: usize =
+        offset_of!(AcknowledgeResetRequest, reset) + offset_of!(ResetRequest, control);
+
+    /// The response of `FlowLoopback` to an applied request with no body.
+    const DONE_RESPONSE: [u8; 1] = [FlowStatus::Done as u8];
 
     /// A `Transport` whose round trip fails.
     struct BrokenChannel;
@@ -716,6 +860,309 @@ mod tests {
             }))
         );
         assert_eq!(flow.take_reset_request(), Ok(None));
+    }
+
+    #[test]
+    fn take_activation_after_a_lost_take_response_returns_the_activation_the_register_kept() {
+        let server = server();
+        write_activation(&server, CMS);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, TAKE_INDEX));
+
+        assert_eq!(
+            flow.take_activation(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+        let ctrl: RecoveryCtrl = read_command(&server, RecoveryCommand::RecoveryCtrl);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::ActivateRecoveryImage
+        );
+
+        assert_eq!(flow.take_activation(), Ok(Some(activation(CMS))));
+        assert_eq!(flow.take_activation(), Ok(None));
+        let ctrl: RecoveryCtrl = read_command(&server, RecoveryCommand::RecoveryCtrl);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::DoNotActivateRecoveryImage
+        );
+    }
+
+    #[test]
+    fn take_activation_after_a_lost_acknowledge_response_sends_only_the_acknowledge_and_returns_the_activation(
+    ) {
+        let server = server();
+        write_activation(&server, CMS);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, ACKNOWLEDGE_INDEX));
+
+        assert_eq!(
+            flow.take_activation(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+        let ctrl: RecoveryCtrl = read_command(&server, RecoveryCommand::RecoveryCtrl);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::DoNotActivateRecoveryImage
+        );
+
+        assert_eq!(flow.take_activation(), Ok(Some(activation(CMS))));
+        assert_eq!(
+            flow.transport.sent_ops,
+            [
+                Some(FlowOp::TakeActivation as u8),
+                Some(FlowOp::AcknowledgeActivation as u8),
+                Some(FlowOp::AcknowledgeActivation as u8),
+            ]
+        );
+        assert_eq!(flow.take_activation(), Ok(None));
+    }
+
+    #[test]
+    fn take_reset_request_after_a_lost_take_response_returns_the_reset_the_register_kept() {
+        let server = server();
+        write_reset(&server, RESET);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, TAKE_INDEX));
+
+        assert_eq!(
+            flow.take_reset_request(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+        assert_eq!(flow.take_reset_request(), Ok(Some(RESET)));
+        assert_eq!(flow.take_reset_request(), Ok(None));
+        let device_reset: DeviceReset = read_command(&server, RecoveryCommand::DeviceReset);
+        assert_eq!(device_reset.reset_control(), DeviceResetControl::NoReset);
+    }
+
+    #[test]
+    fn take_reset_request_after_a_lost_acknowledge_response_sends_only_the_acknowledge_and_returns_the_reset(
+    ) {
+        let server = server();
+        write_reset(&server, RESET);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, ACKNOWLEDGE_INDEX));
+
+        assert_eq!(
+            flow.take_reset_request(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+        assert_eq!(flow.take_reset_request(), Ok(Some(RESET)));
+        assert_eq!(
+            flow.transport.sent_ops,
+            [
+                Some(FlowOp::TakeResetRequest as u8),
+                Some(FlowOp::AcknowledgeReset as u8),
+                Some(FlowOp::AcknowledgeReset as u8),
+            ]
+        );
+        assert_eq!(flow.take_reset_request(), Ok(None));
+    }
+
+    #[test]
+    fn take_activation_after_a_lost_acknowledge_response_clears_an_identical_activation_the_recovery_agent_wrote_after_the_acknowledge(
+    ) {
+        let server = server();
+        write_activation(&server, CMS);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, ACKNOWLEDGE_INDEX));
+        assert_eq!(
+            flow.take_activation(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+
+        write_activation(&server, CMS);
+
+        assert_eq!(flow.take_activation(), Ok(Some(activation(CMS))));
+        assert_eq!(flow.take_activation(), Ok(None));
+    }
+
+    #[test]
+    fn take_reset_request_after_a_lost_acknowledge_response_clears_an_identical_reset_the_recovery_agent_wrote_after_the_acknowledge(
+    ) {
+        let server = server();
+        write_reset(&server, RESET);
+        let mut flow = RecoveryFlow::new(LostResponse::new(&server, ACKNOWLEDGE_INDEX));
+        assert_eq!(
+            flow.take_reset_request(),
+            Err(FlowError::Transport(TransportError::Failed))
+        );
+
+        write_reset(&server, RESET);
+
+        assert_eq!(flow.take_reset_request(), Ok(Some(RESET)));
+        assert_eq!(flow.take_reset_request(), Ok(None));
+    }
+
+    #[test]
+    fn serve_flow_returns_the_same_activation_for_a_repeated_take_op() {
+        let server = server();
+        write_activation(&server, CMS);
+
+        let first = serve(&server, FlowOp::TakeActivation.as_bytes());
+        let second = serve(&server, FlowOp::TakeActivation.as_bytes());
+
+        assert_eq!(first, second);
+        let (response, len) = first;
+        let (status, body) = response
+            .get(..len)
+            .and_then(<[u8]>::split_first)
+            .expect("the take response holds the status byte");
+        assert_eq!(*status, FlowStatus::Done as u8);
+        assert_eq!(body, activation(CMS).as_bytes());
+    }
+
+    #[test]
+    fn acknowledge_activation_keeps_a_different_activation_the_recovery_agent_wrote_after_the_take()
+    {
+        let server = server();
+        write_activation(&server, CMS);
+        let (response, len) = serve(&server, FlowOp::TakeActivation.as_bytes());
+        assert_eq!(
+            response.get(..len).and_then(<[u8]>::split_first),
+            Some((&(FlowStatus::Done as u8), activation(CMS).as_bytes()))
+        );
+        write_activation(&server, SECOND_CMS);
+
+        let (response, len) = serve(&server, &acknowledge_activation_bytes(activation(CMS)));
+
+        assert_eq!(response.get(..len), Some(&DONE_RESPONSE[..]));
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(flow.take_activation(), Ok(Some(activation(SECOND_CMS))));
+    }
+
+    #[test]
+    fn acknowledge_activation_clears_an_identical_activation_the_recovery_agent_wrote_after_the_take(
+    ) {
+        let server = server();
+        write_activation(&server, CMS);
+        serve(&server, FlowOp::TakeActivation.as_bytes());
+        write_activation(&server, CMS);
+
+        let (response, len) = serve(&server, &acknowledge_activation_bytes(activation(CMS)));
+
+        assert_eq!(response.get(..len), Some(&DONE_RESPONSE[..]));
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(flow.take_activation(), Ok(None));
+    }
+
+    #[test]
+    fn serve_flow_returns_the_same_reset_for_a_repeated_take_op() {
+        let server = server();
+        write_reset(&server, RESET);
+
+        let first = serve(&server, FlowOp::TakeResetRequest.as_bytes());
+        let second = serve(&server, FlowOp::TakeResetRequest.as_bytes());
+
+        assert_eq!(first, second);
+        let (response, len) = first;
+        assert_eq!(
+            response.get(..len).and_then(<[u8]>::split_first),
+            Some((&(FlowStatus::Done as u8), RESET.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn acknowledge_reset_request_keeps_a_reset_with_another_forced_recovery_the_recovery_agent_wrote_after_the_take(
+    ) {
+        let server = server();
+        write_reset(&server, RESET);
+        let (response, len) = serve(&server, FlowOp::TakeResetRequest.as_bytes());
+        assert_eq!(
+            response.get(..len).and_then(<[u8]>::split_first),
+            Some((&(FlowStatus::Done as u8), RESET.as_bytes()))
+        );
+        write_reset(&server, RESET_NO_FORCED_RECOVERY);
+
+        let (response, len) = serve(&server, &acknowledge_reset_bytes(RESET));
+
+        assert_eq!(response.get(..len), Some(&DONE_RESPONSE[..]));
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        assert_eq!(
+            flow.take_reset_request(),
+            Ok(Some(RESET_NO_FORCED_RECOVERY))
+        );
+    }
+
+    /// Writes an activation, passes `request` to `serve_flow` and checks that
+    /// `serve_flow` refused the request and kept the activation byte set.
+    #[track_caller]
+    fn assert_acknowledge_activation_refused(request: &[u8]) {
+        let server = server();
+        write_activation(&server, CMS);
+
+        let (response, len) = serve(&server, request);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        let ctrl: RecoveryCtrl = read_command(&server, RecoveryCommand::RecoveryCtrl);
+        assert_eq!(
+            ctrl.activation(),
+            RecoveryImageActivation::ActivateRecoveryImage
+        );
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_short_acknowledge_activation_and_keeps_the_activation(
+    ) {
+        let bytes = acknowledge_activation_bytes(activation(CMS));
+        let (_, short) = bytes.split_last().expect("the request has bytes");
+        assert_acknowledge_activation_refused(short);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_acknowledge_activation_with_a_trailing_byte() {
+        let mut long = [0; size_of::<AcknowledgeActivationRequest>() + 1];
+        let (_, head) = long.split_last_mut().expect("the request has bytes");
+        head.copy_from_slice(&acknowledge_activation_bytes(activation(CMS)));
+        assert_acknowledge_activation_refused(&long);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_acknowledge_activation_with_an_undefined_selection(
+    ) {
+        let mut bytes = acknowledge_activation_bytes(activation(CMS));
+        // 0x3 lies above `UseRecoveryImageStoredOnDevice`, where OCP Recovery
+        // 1.2 defines no image selection.
+        *bytes
+            .get_mut(SELECTION_OFFSET)
+            .expect("the request holds the selection") = 0x03;
+        assert_acknowledge_activation_refused(&bytes);
+    }
+
+    /// Writes `RESET`, passes `request` to `serve_flow` and checks that
+    /// `serve_flow` refused the request and kept the reset control byte set.
+    #[track_caller]
+    fn assert_acknowledge_reset_refused(request: &[u8]) {
+        let server = server();
+        write_reset(&server, RESET);
+
+        let (response, len) = serve(&server, request);
+
+        assert_eq!(response.get(..len), Some(&MALFORMED_REQUEST_RESPONSE[..]));
+        let device_reset: DeviceReset = read_command(&server, RecoveryCommand::DeviceReset);
+        assert_eq!(device_reset.reset_control(), RESET.control);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_a_short_acknowledge_reset_and_keeps_the_reset() {
+        let bytes = acknowledge_reset_bytes(RESET);
+        let (_, short) = bytes.split_last().expect("the request has bytes");
+        assert_acknowledge_reset_refused(short);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_acknowledge_reset_with_a_trailing_byte() {
+        let mut long = [0; size_of::<AcknowledgeResetRequest>() + 1];
+        let (_, head) = long.split_last_mut().expect("the request has bytes");
+        head.copy_from_slice(&acknowledge_reset_bytes(RESET));
+        assert_acknowledge_reset_refused(&long);
+    }
+
+    #[test]
+    fn serve_flow_answers_malformed_request_for_an_acknowledge_reset_with_an_undefined_reset_control(
+    ) {
+        let mut bytes = acknowledge_reset_bytes(RESET);
+        // 0x3 lies above `ResetManagement`, where OCP Recovery 1.2 defines no
+        // reset control.
+        *bytes
+            .get_mut(RESET_CONTROL_OFFSET)
+            .expect("the request holds the reset control") = 0x03;
+        assert_acknowledge_reset_refused(&bytes);
     }
 
     #[test]
