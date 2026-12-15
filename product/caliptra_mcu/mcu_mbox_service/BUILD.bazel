@@ -1,0 +1,32 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# The commands of the MCU mailbox service and the adapter from the MCU
+# mailbox driver to the command server. The process that waits for commands
+# is in the image.
+rust_library(
+    name = "mcu_mbox_service",
+    srcs = ["lib.rs"],
+    crate_name = "veer_mcu_mbox_service",
+    edition = "2024",
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
+        "//product/caliptra_mcu/mcu_mbox_service/api:mcu_mbox_api",
+        "//product/caliptra_mcu/mcu_mbox_service/server:mcu_mbox_server",
+        "@rust_caliptra_crates//:caliptra-api",
+        "@rust_caliptra_crates//:caliptra-mcu-config",
+        "@rust_caliptra_crates//:caliptra-mcu-mbox-common",
+        "@rust_caliptra_crates//:zerocopy",
+    ],
+)
+
+rust_test(
+    name = "mcu_mbox_service_test",
+    crate = ":mcu_mbox_service",
+    edition = "2024",
+)

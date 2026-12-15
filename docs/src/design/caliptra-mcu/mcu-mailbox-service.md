@@ -7,7 +7,7 @@ both.
 
 This page describes the service as designed in
 [openprot#823](https://github.com/OpenPRoT/openprot/issues/823). Of the parts
-below, only the `api` and `server` crates are in OpenPRoT so far.
+below, the process of the runtime image is not in OpenPRoT yet.
 
 The commands and their format are those of the MCU mailbox service of
 [caliptra-mcu-sw](https://github.com/chipsalliance/caliptra-mcu-sw), so a
@@ -28,7 +28,7 @@ come from caliptra-mcu-sw's `caliptra-mcu-mbox-common` crate
 |---|---|---|
 | [`product/caliptra_mcu/mcu_mbox_service/api`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/mcu_mbox_service/api) | `openprot_mcu_mbox_api` | The version text and the 64 bytes of capabilities, which caliptra-mcu-sw builds in its runtime and not in a shared crate. |
 | [`product/caliptra_mcu/mcu_mbox_service/server`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/mcu_mbox_service/server) | `openprot_mcu_mbox_server` | Reads a request, checks its checksum and its route, calls the handler of the command and writes the checksum of the response. |
-| `product/caliptra_mcu/mcu_mbox_service` | `veer_mcu_mbox_service` | The commands of the Caliptra MCU, and the adapter from the `veer_mcu_mbox` driver to the server. |
+| [`product/caliptra_mcu/mcu_mbox_service`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/mcu_mbox_service) | `veer_mcu_mbox_service` | The commands of the Caliptra MCU, and the adapter from the `veer_mcu_mbox` driver to the server. |
 | `product/caliptra_mcu/runtime/mcu_mbox.rs` | | The process of the runtime image: its routes, and the loop that waits for commands. |
 
 The `api` and `server` crates do not depend on the mailbox hardware or on
