@@ -21,9 +21,9 @@ rust_app(
     visibility = ["//visibility:public"],
     deps = [
         "//hal/blocking",
-        "//product/earlgrey/drivers:gpio",
-        "//product/earlgrey/drivers:pinmux",
-        "//product/earlgrey/registers",
+        "//product/earlgrey/chip/drivers:gpio",
+        "//product/earlgrey/chip/drivers:pinmux",
+        "//product/earlgrey/chip/registers",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
@@ -36,7 +36,7 @@ system_image(
         ":test_gpio",
     ],
     kernel = ":target",
-    platform = "//product/earlgrey",
+    platform = "//product/earlgrey/chip:earlgrey",
     system_config = ":system_config",
     tags = ["kernel"],
 )
@@ -45,7 +45,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/earlgrey:linker_script_template",
+    template = "//product/earlgrey/chip:linker_script_template",
 )
 
 filegroup(
@@ -70,7 +70,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/earlgrey:entry",
+        "//product/earlgrey/chip:entry",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",

@@ -4,6 +4,6 @@
 """
 
 TARGET_COMPATIBLE_WITH = select({
-    "//product/earlgrey:target_earlgrey": [],
+    "//product/earlgrey/chip:target_earlgrey": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })

@@ -14,7 +14,7 @@ rust_library(
     deps = [
         ":pinmux",
         "//hal/blocking",
-        "//product/earlgrey/registers",
+        "//product/earlgrey/chip/registers",
         "@ureg",
     ],
 )
@@ -27,7 +27,7 @@ rust_library(
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
-        "//product/earlgrey/registers",
+        "//product/earlgrey/chip/registers",
         "@ureg",
     ],
 )
