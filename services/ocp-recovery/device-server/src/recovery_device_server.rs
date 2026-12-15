@@ -4,15 +4,15 @@
 //! The type that the firmware of a Device builds from 1 config and drives.
 
 use openprot_ocp_recovery_api::command::Transport;
-use openprot_ocp_recovery_api::regs::{
-    DeviceRecoveryStatus, DeviceResetControl, DeviceState, ForcedRecovery, HwStatus,
-    RecoveryImageIndex, ReportedState,
-};
+use openprot_ocp_recovery_api::regs::{DeviceState, HwStatus};
 
 use crate::dispatch::{dispatch_read, dispatch_write};
+use crate::flow::{self, MAX_FLOW_RESPONSE_LEN};
+#[cfg(doc)]
+use crate::flow::{FlowError, FlowLoopback, RecoveryFlow};
 #[cfg(doc)]
 use crate::ram_staging::RamStaging;
-use crate::registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
+use crate::registers::{RecoveryDeviceConfig, RecoveryInterface};
 use crate::staging::FifoSink;
 
 /// The recovery interface of the Device and the FIFO sink that stages each
@@ -20,21 +20,22 @@ use crate::staging::FifoSink;
 ///
 /// The transport server hands each register access of the Recovery Agent to
 /// [`RecoveryDeviceServer::dispatch_write`] or
-/// [`RecoveryDeviceServer::dispatch_read`]. The firmware reports the recovery
-/// state with [`RecoveryDeviceServer::set_device_state`] and
-/// [`RecoveryDeviceServer::set_recovery_status`] and polls
-/// [`RecoveryDeviceServer::take_activation`] after each access.
+/// [`RecoveryDeviceServer::dispatch_read`]. [`RecoveryFlow`] describes how
+/// the recovery flow reports the recovery state and polls for the commands of
+/// the Recovery Agent through [`RecoveryDeviceServer::serve_flow`].
 ///
 /// # Examples
 ///
 /// The firmware of a Device builds the `RecoveryDeviceServer` from a
-/// [`RecoveryDeviceConfig`] and a [`RamStaging`], and reports recovery mode.
-/// The transport server hands the writes of the Recovery Agent to
-/// `dispatch_write`: the image size, the image in 1 chunk and the activation.
-/// The doc test compiles the example, and the unit tests of the module run
-/// the same sequence.
+/// [`RecoveryDeviceConfig`] and a [`RamStaging`], and the recovery flow
+/// reports recovery mode. The serving loop hands the writes of the Recovery
+/// Agent to `dispatch_write`: the image size, the image in 1 chunk and the
+/// activation. [`FlowLoopback`] stands in for the IPC between the 2 contexts,
+/// so the example drives both in 1 thread. The doc test compiles the
+/// example, and the unit tests of the module run the same sequence.
 ///
 /// ```
+/// # use core::cell::RefCell;
 /// # use openprot_ocp_recovery_api::command::{RecoveryCommand, Transport};
 /// # use openprot_ocp_recovery_api::regs::{
 /// #     ComponentMemorySpace, DeviceRecoveryStatus, FifoEntryCount, FifoReset, IndirectFifoCtrl,
@@ -42,7 +43,8 @@ use crate::staging::FifoSink;
 /// #     RecoveryReason, RecoveryReasonCode, ReportedState,
 /// # };
 /// # use openprot_ocp_recovery_server::{
-/// #     ActivationRequest, RamStaging, RecoveryDeviceConfig, RecoveryDeviceServer,
+/// #     ActivationRequest, FlowError, FlowLoopback, RamStaging, RecoveryDeviceConfig,
+/// #     RecoveryDeviceServer, RecoveryFlow,
 /// # };
 /// # fn serve<const N: usize, const CAPACITY: usize>(
 /// #     config: RecoveryDeviceConfig<N>,
@@ -50,11 +52,12 @@ use crate::staging::FifoSink;
 /// #     image: &[u8],
 /// #     image_size: FifoEntryCount,
 /// #     first_image: RecoveryImageIndex,
-/// # ) {
-/// let mut device = RecoveryDeviceServer::new(config, staging);
+/// # ) -> Result<(), FlowError> {
+/// let device = RefCell::new(RecoveryDeviceServer::new(config, staging));
+/// let mut flow = RecoveryFlow::new(FlowLoopback::new(&device));
 /// let reason = RecoveryReasonCode::spec(RecoveryReason::FlashlessStreamingBoot);
-/// device.set_device_state(ReportedState::RecoveryMode(reason));
-/// device.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, first_image);
+/// flow.set_device_state(ReportedState::RecoveryMode(reason))?;
+/// flow.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, first_image)?;
 ///
 /// let cms = ComponentMemorySpace::new(0);
 /// let selection = RecoveryImageSelection::UseRecoveryImageFromCms;
@@ -62,12 +65,16 @@ use crate::staging::FifoSink;
 /// let activate =
 ///     RecoveryCtrl::agent_write(cms, selection, RecoveryImageActivation::ActivateRecoveryImage);
 /// let transport = Transport::Smbus;
-/// device.dispatch_write(RecoveryCommand::IndirectFifoCtrl as u8, &size, transport);
-/// device.dispatch_write(RecoveryCommand::IndirectFifoData as u8, image, transport);
-/// device.dispatch_write(RecoveryCommand::RecoveryCtrl as u8, &activate, transport);
+/// let mut serving = device.borrow_mut();
+/// serving.dispatch_write(RecoveryCommand::IndirectFifoCtrl as u8, &size, transport);
+/// serving.dispatch_write(RecoveryCommand::IndirectFifoData as u8, image, transport);
+/// serving.dispatch_write(RecoveryCommand::RecoveryCtrl as u8, &activate, transport);
+/// assert!(serving.sink().is_complete());
+/// // `FlowLoopback` fails each flow request while `serving` holds `device`.
+/// drop(serving);
 ///
-/// assert!(device.sink().is_complete());
-/// assert_eq!(device.take_activation(), Some(ActivationRequest { cms, selection }));
+/// assert_eq!(flow.take_activation()?, Some(ActivationRequest { cms, selection }));
+/// # Ok(())
 /// # }
 /// ```
 pub struct RecoveryDeviceServer<S: FifoSink> {
@@ -108,19 +115,21 @@ impl<S: FifoSink> RecoveryDeviceServer<S> {
         &self.sink
     }
 
-    /// See [`RecoveryInterface::set_device_state`].
-    pub fn set_device_state(&mut self, reported: ReportedState) {
-        self.iface.set_device_state(reported);
-    }
-
-    /// See [`RecoveryInterface::set_recovery_status`].
-    pub fn set_recovery_status(
+    /// Serves 1 flow request of the recovery flow and writes the response
+    /// into `response`. Returns the length of the response.
+    ///
+    /// The serving loop calls `serve_flow` between 2 register accesses, for
+    /// each flow request that the transport of the recovery flow delivers.
+    /// For a request with an undefined op byte, length or field, `serve_flow`
+    /// changes no register and answers with the malformed request status,
+    /// which [`RecoveryFlow`] returns as [`FlowError::MalformedRequest`].
+    #[must_use]
+    pub fn serve_flow(
         &mut self,
-        device_recovery_status: DeviceRecoveryStatus,
-        recovery_image_index: RecoveryImageIndex,
-    ) {
-        self.iface
-            .set_recovery_status(device_recovery_status, recovery_image_index);
+        request: &[u8],
+        response: &mut [u8; MAX_FLOW_RESPONSE_LEN],
+    ) -> usize {
+        flow::serve_flow(&mut self.iface, request, response)
     }
 
     /// See [`RecoveryInterface::tick_heartbeat`].
@@ -131,21 +140,6 @@ impl<S: FifoSink> RecoveryDeviceServer<S> {
     /// See [`RecoveryInterface::hw_status_mut`].
     pub fn hw_status_mut(&mut self) -> &mut HwStatus {
         self.iface.hw_status_mut()
-    }
-
-    /// See [`RecoveryInterface::take_activation`].
-    pub fn take_activation(&mut self) -> Option<ActivationRequest> {
-        self.iface.take_activation()
-    }
-
-    /// See [`RecoveryInterface::take_reset_request`].
-    pub fn take_reset_request(&mut self) -> Option<DeviceResetControl> {
-        self.iface.take_reset_request()
-    }
-
-    /// See [`RecoveryInterface::forced_recovery`].
-    pub fn forced_recovery(&self) -> ForcedRecovery {
-        self.iface.forced_recovery()
     }
 
     /// See [`RecoveryInterface::set_crc_error`].
@@ -167,14 +161,18 @@ impl<S: FifoSink> RecoveryDeviceServer<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::{FlowLoopback, RecoveryFlow, ResetRequest};
     use crate::ram_staging::RamStaging;
+    use crate::registers::ActivationRequest;
+    use core::cell::RefCell;
     use openprot_ocp_recovery_api::command::{RecoveryCommand, MAX_REGISTER_RESPONSE};
     use openprot_ocp_recovery_api::regs::{
-        Capabilities, ComponentMemorySpace, DeviceReset, DeviceStatus, FifoEntryCount, FifoReset,
-        FifoSize, Heartbeat, HeartbeatPeriod, HwStatusBits, IndirectFifoCtrl, IndirectFifoStatus,
-        InterfaceControl, MaxResponseTime, MaxTransferSize, RecoveryCtrl, RecoveryImageActivation,
+        Capabilities, ComponentMemorySpace, DeviceRecoveryStatus, DeviceReset, DeviceResetControl,
+        DeviceStatus, FifoEntryCount, FifoReset, FifoSize, ForcedRecovery, Heartbeat,
+        HeartbeatPeriod, HwStatusBits, IndirectFifoCtrl, IndirectFifoStatus, InterfaceControl,
+        MaxResponseTime, MaxTransferSize, RecoveryCtrl, RecoveryImageActivation,
         RecoveryImageIndex, RecoveryImageSelection, RecoveryReason, RecoveryReasonCode,
-        RecoveryRegister,
+        RecoveryRegister, ReportedState,
     };
     use zerocopy::FromBytes;
 
@@ -211,6 +209,8 @@ mod tests {
     /// Capacity of the staging memory in the test.
     const STAGING_CAPACITY: usize = 0x100;
 
+    type Server = RecoveryDeviceServer<RamStaging<STAGING_CAPACITY>>;
+
     /// The config of the tests. A test that changes a field writes the field
     /// and takes the remaining fields from `default_config()` with struct
     /// update syntax.
@@ -227,25 +227,25 @@ mod tests {
         }
     }
 
-    /// A server in recovery mode, built from `config`.
-    fn recovery_mode_server(
-        config: RecoveryDeviceConfig<DEVICE_ID_LEN>,
-    ) -> RecoveryDeviceServer<RamStaging<STAGING_CAPACITY>> {
-        let mut server = RecoveryDeviceServer::new(config, RamStaging::new());
-        server.set_device_state(ReportedState::RecoveryMode(RecoveryReasonCode::spec(
+    /// A server in recovery mode, built from `config`. The recovery flow
+    /// reported the mode through a `FlowLoopback`.
+    fn recovery_mode_server(config: RecoveryDeviceConfig<DEVICE_ID_LEN>) -> RefCell<Server> {
+        let server = RefCell::new(RecoveryDeviceServer::new(config, RamStaging::new()));
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&server));
+        flow.set_device_state(ReportedState::RecoveryMode(RecoveryReasonCode::spec(
             RecoveryReason::FlashlessStreamingBoot,
-        )));
-        server.set_recovery_status(
+        )))
+        .expect("the loopback serves the device state");
+        flow.set_recovery_status(
             DeviceRecoveryStatus::AwaitingRecoveryImage,
             RecoveryImageIndex::new(0).expect("the image index 0 fits"),
-        );
+        )
+        .expect("the loopback serves the recovery status");
         server
     }
 
     /// Reads the register `T` through `RecoveryDeviceServer::dispatch_read`.
-    fn read<T: RecoveryRegister>(
-        server: &mut RecoveryDeviceServer<RamStaging<STAGING_CAPACITY>>,
-    ) -> T {
+    fn read<T: RecoveryRegister>(server: &mut Server) -> T {
         let mut resp = [0u8; MAX_REGISTER_RESPONSE];
         let len = server
             .dispatch_read(T::COMMAND as u8, &mut resp)
@@ -254,9 +254,10 @@ mod tests {
     }
 
     #[test]
-    fn the_forwards_of_recovery_device_server_change_the_registers_that_dispatch_read_serves_and_return_the_device_reset_write(
+    fn the_forwards_of_recovery_device_server_change_the_registers_that_dispatch_read_serves_and_the_recovery_flow_takes_the_device_reset_write(
     ) {
-        let mut server = recovery_mode_server(default_config());
+        let cell = recovery_mode_server(default_config());
+        let mut server = cell.borrow_mut();
 
         server.tick_heartbeat();
         server
@@ -283,22 +284,27 @@ mod tests {
         let (hw_status, _) = HwStatus::read_from_prefix(&resp[..len])
             .expect("the response holds the fixed fields of `HW_STATUS`");
         assert_eq!(hw_status.hw_status(), HwStatusBits::HARDWARE_SOFT_ERROR);
+        drop(server);
+
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&cell));
         assert_eq!(
-            server.take_reset_request(),
-            Some(DeviceResetControl::ResetManagement)
+            flow.take_reset_request(),
+            Ok(Some(ResetRequest {
+                control: DeviceResetControl::ResetManagement,
+                forced_recovery: ForcedRecovery::EnterRecoveryMode,
+            }))
         );
-        assert_eq!(server.take_reset_request(), None);
-        assert_eq!(server.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
+        assert_eq!(flow.take_reset_request(), Ok(None));
     }
 
     #[test]
-    fn the_image_size_a_single_image_write_and_the_activation_through_dispatch_write_complete_the_staged_image_and_take_activation_returns_the_activation_once(
+    fn the_image_size_a_single_image_write_and_the_activation_through_dispatch_write_complete_the_staged_image_and_the_recovery_flow_takes_the_activation_once(
     ) {
         /// The length of an image that fills the max transfer size, so the
         /// Recovery Agent pushes the image in 1 `INDIRECT_FIFO_DATA` write.
         const IMAGE_LEN: usize = MAX_TRANSFER.entry_count.size_in_bytes() as usize;
         const IMAGE: [u8; IMAGE_LEN] = [0x5a; IMAGE_LEN];
-        let mut server = recovery_mode_server(RecoveryDeviceConfig {
+        let cell = recovery_mode_server(RecoveryDeviceConfig {
             // `INDIRECT_FIFO_CTRL` and `INDIRECT_FIFO_DATA` require
             // `FIFO_CMS_SUPPORT` in `PROT_CAP`.
             capabilities: CAPABILITIES.union(Capabilities::FIFO_CMS_SUPPORT),
@@ -306,6 +312,7 @@ mod tests {
         });
         let selection = RecoveryImageSelection::UseRecoveryImageFromCms;
         let transport = Transport::Smbus;
+        let mut server = cell.borrow_mut();
 
         server.dispatch_write(
             RecoveryCommand::IndirectFifoCtrl as u8,
@@ -322,15 +329,18 @@ mod tests {
             ),
             transport,
         );
-
         assert!(server.sink().is_complete());
+        // `FlowLoopback` fails each flow request while `server` borrows `cell`.
+        drop(server);
+
+        let mut flow = RecoveryFlow::new(FlowLoopback::new(&cell));
         assert_eq!(
-            server.take_activation(),
-            Some(ActivationRequest {
+            flow.take_activation(),
+            Ok(Some(ActivationRequest {
                 cms: CMS,
                 selection
-            })
+            }))
         );
-        assert_eq!(server.take_activation(), None);
+        assert_eq!(flow.take_activation(), Ok(None));
     }
 }

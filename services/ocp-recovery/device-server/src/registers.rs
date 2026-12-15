@@ -14,13 +14,18 @@ use openprot_ocp_recovery_api::regs::{
     RecoveryImageActivation, RecoveryImageIndex, RecoveryImageSelection, RecoveryStatus,
     ReportedState,
 };
+use zerocopy::{Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 // ============================================================================
 // ActivationRequest
 // ============================================================================
 
 /// An activation the Recovery Agent requested through `RECOVERY_CTRL`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// A flow response carries the bytes of `ActivationRequest`, so the struct
+/// has a fixed layout.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ActivationRequest {
     /// The component memory space the Recovery Agent selected.
     pub cms: ComponentMemorySpace,

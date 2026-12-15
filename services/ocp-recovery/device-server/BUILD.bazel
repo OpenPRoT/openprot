@@ -7,6 +7,7 @@ rust_library(
     name = "ocp_recovery_server",
     srcs = [
         "src/dispatch.rs",
+        "src/flow.rs",
         "src/lib.rs",
         "src/ram_staging.rs",
         "src/recovery_device_server.rs",
@@ -19,6 +20,7 @@ rust_library(
     deps = [
         "//services/ocp-recovery/api:ocp_recovery_api",
         "//util/io",
+        "//util/transport",
         "@rust_crates//:zerocopy",
     ],
 )
