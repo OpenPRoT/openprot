@@ -1,0 +1,63 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The SpdmPal of the responder: MCTP transport and the Caliptra core through
+# its mailbox.
+rust_library(
+    name = "platform",
+    srcs = ["platform.rs"],
+    crate_name = "veer_spdm_platform",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        "//hal/blocking",
+        "//product/caliptra_mcu/chip/peripherals:cmk",
+        "//product/caliptra_mcu/chip/peripherals:dpe",
+        "//product/caliptra_mcu/chip/peripherals:ecdh",
+        "//product/caliptra_mcu/chip/peripherals:hkdf",
+        "//product/caliptra_mcu/chip/peripherals:hmac",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//product/caliptra_mcu/chip/peripherals:pcr_quote",
+        "//product/caliptra_mcu/chip/peripherals:rng",
+        "//product/caliptra_mcu/chip/peripherals:sha",
+        "//product/caliptra_mcu/chip/peripherals:spdm_aes_gcm",
+        "//services/mctp/api:mctp_api",
+        "//services/spdm/alloc:spdm_alloc",
+        "//services/spdm/transport-mctp:spdm_transport_mctp",
+        "@pigweed//pw_kernel/userspace",
+        "@rust_crates//:spdm-crypto",
+        "@rust_crates//:spdm-errors",
+        "@rust_crates//:spdm-traits",
+        "@rust_crates//:zerocopy",
+    ],
+)
+
+# The SPDM responder process: a client of the MCTP server on the channel
+# "mctp", with the Caliptra mailbox and SoC interface registers mapped as
+# "mbox" and "soc_ifc". An image that has it declares these in its system
+# config, under the process name "spdm_responder".
+rust_process(
+    name = "spdm_responder",
+    srcs = ["spdm_responder.rs"],
+    codegen_crate_name = "spdm_responder_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        ":platform",
+        "//hal/blocking",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:dpe",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//services/mctp/api:mctp_api",
+        "//services/mctp/client-ipc:mctp_client_ipc",
+        "//services/spdm/transport-mctp:spdm_transport_mctp",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@rust_crates//:spdm-stack",
+    ],
+)

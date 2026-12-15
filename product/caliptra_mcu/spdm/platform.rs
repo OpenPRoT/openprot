@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! The platform of this test's SPDM responder: a `SpdmPal`.
+//! The platform of the SPDM responder of the Caliptra MCU: a `SpdmPal`.
 //!
 //! The transport is the MCTP binding. The hash and the random number generator
 //! use the Caliptra core through its mailbox.
@@ -38,11 +38,14 @@
 //!
 //! The nonces of `CHALLENGE_AUTH` and `MEASUREMENTS` come from the Caliptra
 //! random number generator.
+//!
+//! The platform uses the Caliptra mailbox directly, so it must be the only
+//! user of the mailbox in its image.
 
-use core::cell::{Cell, RefCell, RefMut};
-use core::convert::Infallible;
+#![no_std]
+
+use core::cell::{Cell, RefCell};
 use core::marker::PhantomData;
-use core::ops::{Deref, DerefMut};
 
 use openprot_hal_blocking::certificate::{self, CertificateChain, CertificateStore, KeyAlgorithm};
 use openprot_hal_blocking::digest::owned::{DigestInit, DigestOp};
@@ -51,9 +54,10 @@ use openprot_hal_blocking::dpe::{CertificateFormat, CertifyKey, ContextHandle, S
 use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature};
 use openprot_hal_blocking::rng::CryptoRng;
 use openprot_mctp_api::MctpClient;
+use openprot_spdm_alloc::{Inline, LargeBuf, Never, Pool, SlotBuf};
 use openprot_spdm_transport_mctp::pal::{MctpPalIo, MctpPalTransport};
 use spdm_crypto::ApiAlloc;
-use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED, OUT_OF_MEMORY};
+use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED};
 use spdm_errors::PalResult;
 use spdm_traits::{
     MeasurementInfo, Milliseconds, SigningInput, SpdmPal, SpdmPalAlloc, SpdmPalAsymAlgo,
@@ -103,78 +107,6 @@ const MEASUREMENTS: [MeasurementInfo; 1] = [MeasurementInfo {
     is_raw: true,
     is_tcb: false,
 }];
-
-/// Scratch buffer borrowed from one pool slot; returned to the pool on drop.
-pub struct SlotBuf<'a> {
-    slot: RefMut<'a, [u8; SLOT_SIZE]>,
-    len: usize,
-}
-
-impl Deref for SlotBuf<'_> {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        &self.slot[..self.len]
-    }
-}
-
-impl DerefMut for SlotBuf<'_> {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.slot[..self.len]
-    }
-}
-
-/// An allocation that can never exist (unsupported allocator entry points).
-pub struct Never<'a, T: ?Sized>(Infallible, PhantomData<&'a T>);
-
-impl<T: ?Sized> Deref for Never<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        match self.0 {}
-    }
-}
-
-impl<T: ?Sized> DerefMut for Never<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        match self.0 {}
-    }
-}
-
-/// A persistent allocation: the value, held inline.
-pub struct Inline<T>(T);
-
-impl<T> Deref for Inline<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T> DerefMut for Inline<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.0
-    }
-}
-
-/// Owned response buffer. `SpdmPalAlloc::LargeBuf` has no borrow of the PAL, so
-/// the storage lives inline in the value. CHALLENGE_AUTH always builds its
-/// response in one, even when it is small.
-pub struct LargeBuf {
-    data: [u8; LARGE_SIZE],
-    len: usize,
-}
-
-impl Deref for LargeBuf {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        &self.data[..self.len]
-    }
-}
-
-impl DerefMut for LargeBuf {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.data[..self.len]
-    }
-}
 
 /// The slot of the certificate store.
 const SLOT: u8 = 0;
@@ -383,7 +315,7 @@ fn first_certificate_hash<S: CertificateStore>(
 pub struct VeerPal<'m, 's, C: MctpClient, S> {
     transport: MctpPalTransport<'s, C>,
     mailbox: &'m Mailbox,
-    slots: [RefCell<[u8; SLOT_SIZE]>; SLOTS],
+    pool: Pool<SLOTS, SLOT_SIZE>,
     store: RefCell<S>,
     key: LeafKey<'m>,
     /// SHA-384 hash of the first certificate of the chain.
@@ -408,7 +340,7 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
         Some(Self {
             transport,
             mailbox,
-            slots: [const { RefCell::new([0u8; SLOT_SIZE]) }; SLOTS],
+            pool: Pool::new(),
             store: RefCell::new(store),
             key,
             root_hash,
@@ -423,19 +355,6 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
             .ok()?
             .chain_len(SLOT, KeyAlgorithm::EcdsaP384)
             .ok()
-    }
-
-    fn take(&self, len: usize) -> PalResult<SlotBuf<'_>> {
-        if len > SLOT_SIZE {
-            return Err(OUT_OF_MEMORY);
-        }
-        for s in &self.slots {
-            if let Ok(mut slot) = s.try_borrow_mut() {
-                slot[..len].fill(0);
-                return Ok(SlotBuf { slot, len });
-            }
-        }
-        Err(OUT_OF_MEMORY)
     }
 }
 
@@ -512,12 +431,12 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> SpdmPalIoTransport for VeerPal<
 
 impl<C: MctpClient, S: CertificateStore> ApiAlloc for VeerPal<'_, '_, C, S> {
     type Buf<'a>
-        = SlotBuf<'a>
+        = SlotBuf<'a, SLOT_SIZE>
     where
         Self: 'a;
 
     fn alloc(&self, len: usize) -> PalResult<Self::Buf<'_>> {
-        self.take(len)
+        self.pool.take(len)
     }
 }
 
@@ -528,10 +447,12 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
         Self: 'a,
         T: 'a;
     type Bytes<'a>
-        = SlotBuf<'a>
+        = SlotBuf<'a, SLOT_SIZE>
     where
         Self: 'a;
-    type LargeBuf = LargeBuf;
+    /// CHALLENGE_AUTH always builds its response in one, even when it is
+    /// small.
+    type LargeBuf = LargeBuf<LARGE_SIZE>;
     type PersistentBox<T: Sized + 'static> = Inline<T>;
 
     fn alloc<T: Sized>(&self, _io: &impl SpdmPalIo, _value: T) -> PalResult<Self::Box<'_, T>> {
@@ -539,7 +460,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
     }
 
     fn alloc_bytes(&self, _io: &impl SpdmPalIo, len: usize) -> PalResult<Self::Bytes<'_>> {
-        self.take(len)
+        self.pool.take(len)
     }
 
     fn large_buffered_msg_capacity(&self) -> usize {
@@ -547,26 +468,15 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
     }
 
     fn alloc_large_buf(&self, len: usize) -> PalResult<Self::LargeBuf> {
-        if len > LARGE_SIZE {
-            return Err(OUT_OF_MEMORY);
-        }
-        Ok(LargeBuf {
-            data: [0u8; LARGE_SIZE],
-            len,
-        })
+        LargeBuf::new(len)
     }
 
     fn large_buf_into_bytes(&self, buf: Self::LargeBuf, len: usize) -> PalResult<Self::Bytes<'_>> {
-        if len > buf.len {
-            return Err(INVARIANT);
-        }
-        let mut bytes = self.take(len)?;
-        bytes.copy_from_slice(&buf[..len]);
-        Ok(bytes)
+        self.pool.take_from(&buf, len)
     }
 
     fn alloc_persistent<T: Sized + 'static>(&self, value: T) -> PalResult<Self::PersistentBox<T>> {
-        Ok(Inline(value))
+        Ok(Inline::new(value))
     }
 }
 
