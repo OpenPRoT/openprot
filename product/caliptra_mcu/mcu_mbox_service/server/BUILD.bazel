@@ -1,0 +1,26 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "mcu_mbox_server",
+    srcs = ["src/lib.rs"],
+    crate_name = "openprot_mcu_mbox_server",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = [
+        "@rust_caliptra_crates//:caliptra-mcu-mbox-common",
+        "@rust_crates//:zerocopy",
+    ],
+)
+
+rust_test(
+    name = "mcu_mbox_server_test",
+    srcs = ["tests/server.rs"],
+    edition = "2024",
+    deps = [
+        ":mcu_mbox_server",
+        "@rust_caliptra_crates//:caliptra-mcu-mbox-common",
+    ],
+)
