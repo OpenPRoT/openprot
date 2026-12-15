@@ -1,0 +1,112 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// One app, the MCU mailbox service, which serves both MCU mailboxes. It waits
+// on PIC line @MCU_MBOX_IRQ@, which the kernel raises when the MCI reports a
+// command in a mailbox.
+//
+// Addresses and sizes are rendered per platform (emulator or FPGA) by
+// `veer_system_config`.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      // IRQ 1 is the interrupt of the MCI.
+      table: {
+        "1": "mci_interrupt_handler",
+      }
+    },
+  },
+  apps: [
+    {
+      name: "app",
+      flash_size_bytes: 65536,
+      processes: [
+        {
+          name: "mcu_mbox_service",
+          ram_size_bytes: 8192,
+          objects: [
+            {
+              name: "mcu_mbox_irq",
+              type: "interrupt",
+              irqs: [{ name: "mcu_mbox", number: @MCU_MBOX_IRQ@ }],
+            },
+            {
+              type: "thread",
+              name: "main_thread",
+              kernel_stack_size_bytes: 2048,
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "mcu_mbox0_sram",
+              type: "device",
+              start_address: @MCU_MBOX0_BASE@,
+              size_bytes: @MCU_MBOX0_SRAM_SIZE@,
+            },
+            {
+              name: "mcu_mbox0_csr",
+              type: "device",
+              start_address: @MCU_MBOX0_CSR_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "mcu_mbox1_sram",
+              type: "device",
+              start_address: @MCU_MBOX1_BASE@,
+              size_bytes: @MCU_MBOX1_SRAM_SIZE@,
+            },
+            {
+              name: "mcu_mbox1_csr",
+              type: "device",
+              start_address: @MCU_MBOX1_CSR_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "mbox",
+              type: "device",
+              start_address: @MBOX_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "handoff",
+              type: "device",
+              start_address: @HANDOFF_BASE@,
+              size_bytes: 64,
+            },
+            {
+              name: "mci_fw_flow_status",
+              type: "device",
+              start_address: @MCI_FW_FLOW_STATUS@,
+              size_bytes: 4,
+            },
+          ],
+        },
+      ],
+      constants: [
+        {
+          name: "mcu_mbox0_sram_size",
+          type: "u32",
+          value: @MCU_MBOX0_SRAM_SIZE@,
+        },
+        {
+          name: "mcu_mbox1_sram_size",
+          type: "u32",
+          value: @MCU_MBOX1_SRAM_SIZE@,
+        },
+      ],
+    },
+  ],
+}
