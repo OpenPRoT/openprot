@@ -13,14 +13,14 @@ load("//product/earlgrey/tooling:opentitan_runner.bzl", "opentitan_test")
 system_image(
     name = "threads",
     kernel = ":target",
-    platform = "//product/earlgrey",
+    platform = "//product/earlgrey/chip:earlgrey",
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/earlgrey:linker_script_template",
+    template = "//product/earlgrey/chip:linker_script_template",
 )
 
 rust_binary_no_panics_test(
@@ -107,7 +107,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/earlgrey:entry",
+        "//product/earlgrey/chip:entry",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/subsys/console:console_backend",

@@ -77,7 +77,7 @@ _EXCLUDE_FROM_LICENSE_CHECK: Sequence[str] = (
     # keep-sorted: end
     # Generated files
     # keep-sorted: start
-    r"\bproduct/earlgrey/registers/.*",
+    r"\bproduct/earlgrey/chip/registers/.*",
     # keep-sorted: end
     # Generated third-party files
     # keep-sorted: start

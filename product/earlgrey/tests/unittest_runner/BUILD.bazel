@@ -12,14 +12,14 @@ load("//product/earlgrey/tooling:opentitan_runner.bzl", "opentitan_test")
 unittest_image(
     name = "unittest_runner",
     kernel = ":target",
-    platform = "//product/earlgrey",
+    platform = "//product/earlgrey/chip:earlgrey",
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    template = "//product/earlgrey:linker_script_template",
+    template = "//product/earlgrey/chip:linker_script_template",
 )
 
 opentitan_test(
@@ -65,7 +65,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/earlgrey:entry",
+        "//product/earlgrey/chip:entry",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/kernel/tests:integration_tests",
         "@pigweed//pw_kernel/lib/unittest:unittest_core",
