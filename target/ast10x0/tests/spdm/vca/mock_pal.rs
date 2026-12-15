@@ -11,16 +11,11 @@
 //! persistent allocators are unsupported (the test only runs VCA, so
 //! neither chunking nor sessions are exercised).
 
-use core::cell::RefCell;
-use core::cell::RefMut;
-use core::convert::Infallible;
-use core::marker::PhantomData;
-use core::ops::{Deref, DerefMut};
-
 use openprot_mctp_api::MctpClient;
+use openprot_spdm_alloc::{LargeBuf, Never, Pool, SlotBuf};
 use openprot_spdm_transport_mctp::pal::{MctpPalIo, MctpPalTransport};
 use spdm_crypto::ApiAlloc;
-use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED, OUT_OF_MEMORY};
+use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED};
 use spdm_errors::PalResult;
 use spdm_traits::{
     MeasurementInfo, Milliseconds, SigningInput, SpdmPal, SpdmPalAlloc, SpdmPalAsymAlgo,
@@ -37,62 +32,6 @@ const SLOTS: usize = 4;
 const SLOT_SIZE: usize = 2048;
 /// Largest single response the mock can build (matches the MCTP MTU).
 const LARGE_SIZE: usize = 2048;
-
-/// Scratch buffer borrowed from one pool slot; returned to the pool on drop.
-pub struct SlotBuf<'a> {
-    slot: RefMut<'a, [u8; SLOT_SIZE]>,
-    len: usize,
-}
-
-impl Deref for SlotBuf<'_> {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        &self.slot[..self.len]
-    }
-}
-
-impl DerefMut for SlotBuf<'_> {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.slot[..self.len]
-    }
-}
-
-/// An allocation that can never exist (unsupported allocator entry points).
-pub struct Never<'a, T: ?Sized>(Infallible, PhantomData<&'a T>);
-
-impl<T: ?Sized> Deref for Never<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        match self.0 {}
-    }
-}
-
-impl<T: ?Sized> DerefMut for Never<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        match self.0 {}
-    }
-}
-
-/// Owned response buffer. `SpdmPalAlloc::LargeBuf` has no borrow of the PAL, so
-/// the storage lives inline in the value. CHALLENGE_AUTH always builds its
-/// response in one, even when it is small.
-pub struct LargeBuf {
-    data: [u8; LARGE_SIZE],
-    len: usize,
-}
-
-impl Deref for LargeBuf {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        &self.data[..self.len]
-    }
-}
-
-impl DerefMut for LargeBuf {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.data[..self.len]
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Hash: same 4 KiB XOR mock as before
@@ -114,28 +53,15 @@ pub struct MockHashState {
 /// Mock platform: real MCTP transport, everything else fake.
 pub struct MockPal<'s, C: MctpClient> {
     transport: MctpPalTransport<'s, C>,
-    slots: [RefCell<[u8; SLOT_SIZE]>; SLOTS],
+    pool: Pool<SLOTS, SLOT_SIZE>,
 }
 
 impl<'s, C: MctpClient> MockPal<'s, C> {
     pub fn new(transport: MctpPalTransport<'s, C>) -> Self {
         Self {
             transport,
-            slots: [const { RefCell::new([0u8; SLOT_SIZE]) }; SLOTS],
+            pool: Pool::new(),
         }
-    }
-
-    fn take(&self, len: usize) -> PalResult<SlotBuf<'_>> {
-        if len > SLOT_SIZE {
-            return Err(OUT_OF_MEMORY);
-        }
-        for s in &self.slots {
-            if let Ok(mut slot) = s.try_borrow_mut() {
-                slot[..len].fill(0);
-                return Ok(SlotBuf { slot, len });
-            }
-        }
-        Err(OUT_OF_MEMORY)
     }
 }
 
@@ -182,12 +108,12 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MockPal<'s, C> {
 
 impl<C: MctpClient> ApiAlloc for MockPal<'_, C> {
     type Buf<'a>
-        = SlotBuf<'a>
+        = SlotBuf<'a, SLOT_SIZE>
     where
         Self: 'a;
 
     fn alloc(&self, len: usize) -> PalResult<Self::Buf<'_>> {
-        self.take(len)
+        self.pool.take(len)
     }
 }
 
@@ -198,10 +124,10 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
         Self: 'a,
         T: 'a;
     type Bytes<'a>
-        = SlotBuf<'a>
+        = SlotBuf<'a, SLOT_SIZE>
     where
         Self: 'a;
-    type LargeBuf = LargeBuf;
+    type LargeBuf = LargeBuf<LARGE_SIZE>;
     type PersistentBox<T: Sized + 'static> = Never<'static, T>;
 
     fn alloc<T: Sized>(&self, _io: &impl SpdmPalIo, _value: T) -> PalResult<Self::Box<'_, T>> {
@@ -209,7 +135,7 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
     }
 
     fn alloc_bytes(&self, _io: &impl SpdmPalIo, len: usize) -> PalResult<Self::Bytes<'_>> {
-        self.take(len)
+        self.pool.take(len)
     }
 
     fn large_buffered_msg_capacity(&self) -> usize {
@@ -217,22 +143,11 @@ impl<C: MctpClient> SpdmPalAlloc for MockPal<'_, C> {
     }
 
     fn alloc_large_buf(&self, len: usize) -> PalResult<Self::LargeBuf> {
-        if len > LARGE_SIZE {
-            return Err(OUT_OF_MEMORY);
-        }
-        Ok(LargeBuf {
-            data: [0u8; LARGE_SIZE],
-            len,
-        })
+        LargeBuf::new(len)
     }
 
     fn large_buf_into_bytes(&self, buf: Self::LargeBuf, len: usize) -> PalResult<Self::Bytes<'_>> {
-        if len > buf.len {
-            return Err(INVARIANT);
-        }
-        let mut bytes = self.take(len)?;
-        bytes.copy_from_slice(&buf[..len]);
-        Ok(bytes)
+        self.pool.take_from(&buf, len)
     }
 
     fn alloc_persistent<T: Sized + 'static>(&self, _value: T) -> PalResult<Self::PersistentBox<T>> {

@@ -1,0 +1,18 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "spdm_alloc",
+    srcs = ["src/lib.rs"],
+    crate_name = "openprot_spdm_alloc",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = ["@rust_crates//:spdm-errors"],
+)
+
+rust_test(
+    name = "spdm_alloc_test",
+    crate = ":spdm_alloc",
+)
