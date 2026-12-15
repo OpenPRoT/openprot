@@ -183,7 +183,7 @@ fn check_staging(cdma: &mut AxiCdma) -> Result<(), &'static str> {
 fn use_mcu_user() -> bool {
     // SAFETY: the image runs on the FPGA, in the kernel, which can access
     // the wrapper registers. Nothing else in the image uses these registers.
-    let mut user = unsafe { veer_axi_cdma::FpgaCdmaUser::new() };
+    let mut user = unsafe { caliptra_mcu_fpga_axi_cdma_user::FpgaCdmaUser::new() };
     if !user.is_present() {
         return false;
     }

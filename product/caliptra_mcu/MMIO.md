@@ -70,7 +70,7 @@ Specific to this target:
   implements it for a model of the peripheral and builds the driver with
   `with_mmio`.
 - A block that has more than fixed registers wraps `MmioBlock` in its own type
-  and checks the range before each access. `FpgaMmioBlock` in `flash_fpga.rs`
+  and checks the range before each access. `FpgaMmioBlock` in `fpga/flash.rs`
   (the page buffer, through `BufWord`) and `MboxMmioBlock` in `mcu_mbox.rs`
   (the mailbox SRAM) are the examples. The wrapper has no volatile access of
   its own.
@@ -111,7 +111,7 @@ Not MMIO here:
 
 - The tables that the ROM leaves in MCU SRAM, which `handoff.rs` reads.
 - The emulator flash controller's page buffer. It is a field of the driver,
-  and `flash_emulator.rs` accesses it with volatile operations because the
+  and `emulator/flash.rs` accesses it with volatile operations because the
   controller writes it.
 - The AXI address ranges handed to the CDMA (`Source` and `Destination` in
   `axi_cdma.rs`), and staging memory.

@@ -10,12 +10,12 @@
 #![no_std]
 
 use app_flash_partition_server::handle;
+use caliptra_mcu_emulator_flash::EmulatorFlashCtrl as FlashCtrl;
 use hal_flash::BlockingFlash;
 use pw_status::{Error, Result};
 use userspace::time::Instant;
 use userspace::{entry, syscall};
 use util_service::{Channel, Event, ServiceLoop};
-use veer_flash::EmulatorFlashCtrl as FlashCtrl;
 use veer_flash::{NoWait, SoftFlash};
 use veer_flash_layout::{Device, Partition};
 use veer_flash_partition::{Access, PartitionServer, Window};

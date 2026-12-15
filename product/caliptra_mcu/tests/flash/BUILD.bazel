@@ -8,6 +8,14 @@ load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
+# The AST1080's flash controller is the ASPEED SPI FMC, which `veer_flash`
+# does not drive. The test builds only for the products whose crate exports
+# `FlashCtrl`.
+SOFT_FLASH_ONLY = TARGET_COMPATIBLE_WITH + select({
+    "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 veer_system_image(
     name = "flash",
     kernel = ":target",
@@ -34,16 +42,13 @@ target_codegen(
 rust_binary(
     name = "target",
     srcs = ["target.rs"],
-    crate_features = select({
-        "//product/caliptra_mcu/fpga:product": ["fpga"],
-        "//conditions:default": [],
-    }),
     edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = SOFT_FLASH_ONLY,
     deps = [
         ":codegen",
         ":linker_script",
         "//hal/blocking/flash",
+        "//product/caliptra_mcu:product_crate",
         "//product/caliptra_mcu/chip:entry",
         "//product/caliptra_mcu/chip/peripherals:flash",
         "//util/types",

@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The flash controllers of the Caliptra MCU emulator.
+//!
+//! The emulator has a primary and a secondary flash controller. They are
+//! implemented in software by `DummyFlashCtrl` in caliptra-mcu-sw
+//! `emulator/periph`, which keeps the flash contents in a file on the host.
+//! A controller transfers one 256-byte page at a time between that file and a
+//! page buffer in MCU RAM.
+
+#![cfg_attr(not(test), no_std)]
 
 use core::num::NonZero;
 
@@ -10,7 +18,7 @@ use caliptra_ss_registers::primary_flash_ctrl::PRIMARY_FLASH_CTRL_ADDR;
 use caliptra_ss_registers::secondary_flash_ctrl::SECONDARY_FLASH_CTRL_ADDR;
 use util_error::{self as error, ErrorCode};
 
-use crate::{
+use veer_flash::{
     page_range, Mmio, MmioBlock, Op, PageController, Reg, FLASH_VEER_OP_FAILED, FLASH_VEER_TIMEOUT,
     PAGE_SIZE, POLL_LIMIT,
 };

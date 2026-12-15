@@ -12,7 +12,9 @@
 //! The register definitions are in caliptra-infra,
 //! `hw/2.1/subsystem/fpga/src/caliptra_fpga_realtime_regs.rdl`.
 
-use crate::{Mmio, MmioBlock, Register};
+#![cfg_attr(not(test), no_std)]
+
+use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Address of the FPGA wrapper's `interface_regs` on the MCU's bus.
 pub const FPGA_WRAPPER_ADDR: usize = 0xA401_0000;

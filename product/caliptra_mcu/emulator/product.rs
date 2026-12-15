@@ -9,6 +9,7 @@
 pub use caliptra_mcu_config_emulator::{
     EMULATOR_MCU_STRAPS as MCU_STRAPS, EMULATOR_MEMORY_MAP as MCU_MEMORY_MAP,
 };
+pub use caliptra_mcu_emulator_flash::EmulatorFlashCtrl as FlashCtrl;
 use caliptra_ss_registers::{primary_flash_ctrl, secondary_flash_ctrl};
 
 /// Rate of the system clock, which is also the rate of `mtime`.

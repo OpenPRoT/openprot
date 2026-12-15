@@ -33,14 +33,17 @@ use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ops::Range;
 
 use caliptra_hw_model_fpga_regs::{FlashControl, FlashCtrlRegs, FlashOpStatus};
+use caliptra_mcu_fpga_flash::{
+    BufWord, FpgaFlashCtrl, FpgaMmio, FpgaMmioBlock, FPGA_PRIMARY_FLASH_CTRL_ADDR,
+    FPGA_SECONDARY_FLASH_CTRL_ADDR,
+};
 use hal_flash::{BlockingFlash, Flash, FlashAddress};
 use tock_registers::interfaces::{ReadWriteable, Readable, Writeable};
 use util_error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
 use util_types::PowerOf2Usize;
 use veer_flash::{
-    BufWord, FpgaFlashCtrl, FpgaMmio, FpgaMmioBlock, Mmio, NoWait, PageController, Reg, SoftFlash,
-    ERASE_SIZE, FLASH_VEER_OP_FAILED, FLASH_VEER_TIMEOUT, FPGA_PRIMARY_FLASH_CTRL_ADDR,
-    FPGA_SECONDARY_FLASH_CTRL_ADDR, PAGE_SIZE,
+    Mmio, NoWait, PageController, Reg, SoftFlash, ERASE_SIZE, FLASH_VEER_OP_FAILED,
+    FLASH_VEER_TIMEOUT, PAGE_SIZE,
 };
 
 /// Address of the FPGA wrapper on the AXI bus that the MCU and the host share.

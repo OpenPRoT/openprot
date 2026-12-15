@@ -30,8 +30,9 @@
 //! transfer.
 //!
 //! On the FPGA, a subordinate can check the AxUSER value of a transfer. The
-//! MCI does so for the MCU SRAM. [`FpgaCdmaUser`] sets the value that the
-//! CDMA's transfers carry.
+//! MCI does so for the MCU SRAM. `FpgaCdmaUser` in
+//! `//product/caliptra_mcu/fpga:axi_cdma_user` sets the value that the CDMA's
+//! transfers carry.
 //!
 //! The emulator's model differs from the core:
 //!
@@ -49,10 +50,6 @@ use core::mem::offset_of;
 use caliptra_ss_registers::axicdma;
 use veer_mailbox::AxiAddr;
 pub use veer_mmio::{Mmio, MmioBlock, Register};
-
-mod axi_cdma_fpga;
-
-pub use axi_cdma_fpga::{FpgaCdmaUser, WrapperReg, FPGA_WRAPPER_ADDR};
 
 /// Address of the CDMA's registers on the MCU's bus, on the FPGA and on the
 /// emulator.

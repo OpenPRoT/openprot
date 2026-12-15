@@ -19,6 +19,10 @@ MCU and for the build machine. It exports:
 - `STAGING_BASE: u32`, the MCU's address of the staging memory.
 - `REPORTS_EXIT: bool`, whether a host takes the exit code of a test.
 
+A product whose flash controllers `veer_flash` can drive also exports
+`FlashCtrl`, the driver for them. It implements `veer_flash::PageController`
+and has the unsafe constructors `primary()` and `secondary()`.
+
 In a build for the MCU it also exports:
 
 - `console_write_all(buf: &[u8])`, which writes to the console. It takes no

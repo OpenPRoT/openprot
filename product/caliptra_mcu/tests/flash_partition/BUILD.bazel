@@ -41,6 +41,7 @@ rust_app(
     deps = [
         "//hal/blocking/flash",
         "//product/caliptra_mcu/chip/peripherals:flash",
+        "//product/caliptra_mcu/emulator:flash",
         "//product/caliptra_mcu/flash_layout",
         "//product/caliptra_mcu/flash_partition",
         "//util/service",
@@ -60,6 +61,7 @@ rust_app(
     deps = [
         "//hal/blocking/flash",
         "//product/caliptra_mcu/chip/peripherals:flash",
+        "//product/caliptra_mcu/emulator:flash",
         "//product/caliptra_mcu/flash_layout",
         "//services/flash/client-ipc:flash_client_ipc",
         "//util/ipc",

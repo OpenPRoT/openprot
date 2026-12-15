@@ -11,15 +11,18 @@
 //! contents are in host memory, the page buffer is part of the registers, and
 //! an erase clears one page.
 
+#![cfg_attr(not(test), no_std)]
+
 use core::num::NonZero;
 
 use caliptra_ss_registers::primary_flash_ctrl::bits::OpStatus;
 use util_error::{self as error, ErrorCode};
 
-use crate::{
-    page_range, Mmio, MmioBlock, Op, PageController, Reg, Register, FLASH_VEER_OP_FAILED,
-    FLASH_VEER_TIMEOUT, PAGE_SIZE, POLL_LIMIT,
+use veer_flash::{
+    page_range, Mmio, MmioBlock, Op, PageController, Reg, FLASH_VEER_OP_FAILED, FLASH_VEER_TIMEOUT,
+    PAGE_SIZE, POLL_LIMIT,
 };
+use veer_mmio::Register;
 
 /// Address of the primary flash controller's registers on the MCU's bus. The
 /// registers are in the FPGA wrapper. The address is from caliptra-mcu-sw
