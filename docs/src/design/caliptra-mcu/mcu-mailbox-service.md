@@ -7,7 +7,7 @@ both.
 
 This page describes the service as designed in
 [openprot#823](https://github.com/OpenPRoT/openprot/issues/823). Of the parts
-below, only the `api` crate is in OpenPRoT so far.
+below, only the `api` and `server` crates are in OpenPRoT so far.
 
 The commands and their format are those of the MCU mailbox service of
 [caliptra-mcu-sw](https://github.com/chipsalliance/caliptra-mcu-sw), so a
@@ -27,7 +27,7 @@ come from caliptra-mcu-sw's `caliptra-mcu-mbox-common` crate
 | Part | Crate | What it does |
 |---|---|---|
 | [`product/caliptra_mcu/mcu_mbox_service/api`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/mcu_mbox_service/api) | `openprot_mcu_mbox_api` | The version text and the 64 bytes of capabilities, which caliptra-mcu-sw builds in its runtime and not in a shared crate. |
-| `product/caliptra_mcu/mcu_mbox_service/server` | `openprot_mcu_mbox_server` | Reads a request, checks its checksum and its route, calls the handler of the command and writes the checksum of the response. |
+| [`product/caliptra_mcu/mcu_mbox_service/server`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/mcu_mbox_service/server) | `openprot_mcu_mbox_server` | Reads a request, checks its checksum and its route, calls the handler of the command and writes the checksum of the response. |
 | `product/caliptra_mcu/mcu_mbox_service` | `veer_mcu_mbox_service` | The commands of the Caliptra MCU, and the adapter from the `veer_mcu_mbox` driver to the server. |
 | `product/caliptra_mcu/runtime/mcu_mbox.rs` | | The process of the runtime image: its routes, and the loop that waits for commands. |
 
@@ -110,8 +110,11 @@ have.
 The service sends `VERSION` and `CAPABILITIES` to Caliptra through the
 Caliptra mailbox, which is the mailbox in which the MCU is the requester and
 Caliptra answers. It uses the `veer_mailbox` driver, which polls for the
-response. The service is the only user of the Caliptra mailbox in the
-runtime image.
+response. The SPDM responder of the runtime image also maps the Caliptra
+mailbox and uses it directly, and nothing coordinates the two. Until a
+Caliptra mailbox service owns the mailbox
+([openprot#803](https://github.com/OpenPRoT/openprot/issues/803)), no image
+runs both, and the runtime image does not run the MCU mailbox service.
 
 ## Waiting for a command
 
