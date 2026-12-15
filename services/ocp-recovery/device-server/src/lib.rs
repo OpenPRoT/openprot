@@ -42,8 +42,8 @@ mod registers;
 mod staging;
 
 pub use dispatch::{dispatch_read, dispatch_write};
-pub use flow::{FlowError, FlowLoopback, RecoveryFlow, ResetRequest, MAX_FLOW_RESPONSE_LEN};
+pub use flow::{FlowError, FlowLoopback, RecoveryFlow, MAX_FLOW_RESPONSE_LEN};
 pub use ram_staging::RamStaging;
 pub use recovery_device_server::RecoveryDeviceServer;
-pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
+pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface, ResetRequest};
 pub use staging::{FifoSink, StagingError};

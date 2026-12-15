@@ -10,23 +10,23 @@
 use core::cell::RefCell;
 
 use openprot_ocp_recovery_api::regs::{
-    DeviceRecoveryStatus, DeviceResetControl, DeviceStatus, ForcedRecovery, RecoveryImageIndex,
-    RecoveryStatus, ReportedState, UndefinedDeviceRecoveryStatus,
+    DeviceRecoveryStatus, DeviceStatus, RecoveryImageIndex, RecoveryStatus, ReportedState,
+    UndefinedDeviceRecoveryStatus,
 };
 use util_transport::{Transport, TransportError};
 use zerocopy::{ConvertError, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 use crate::recovery_device_server::RecoveryDeviceServer;
-use crate::registers::{ActivationRequest, RecoveryInterface};
+use crate::registers::{ActivationRequest, RecoveryInterface, ResetRequest};
 use crate::staging::FifoSink;
 
 /// The operation of a flow request, in the first byte.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
 enum FlowOp {
-    /// [`RecoveryInterface::take_activation`]. The request has no body.
+    /// [`RecoveryInterface::pending_activation`]. The request has no body.
     TakeActivation = 0x01,
-    /// [`RecoveryInterface::take_reset_request`]. The request has no body.
+    /// [`RecoveryInterface::pending_reset_request`]. The request has no body.
     TakeResetRequest = 0x02,
     /// [`RecoveryInterface::set_device_state`], with a
     /// [`SetDeviceStateRequest`].
@@ -34,6 +34,12 @@ enum FlowOp {
     /// [`RecoveryInterface::set_recovery_status`], with a
     /// [`SetRecoveryStatusRequest`].
     SetRecoveryStatus = 0x04,
+    /// [`RecoveryInterface::acknowledge_activation`], with an
+    /// [`AcknowledgeActivationRequest`].
+    AcknowledgeActivation = 0x05,
+    /// [`RecoveryInterface::acknowledge_reset_request`], with an
+    /// [`AcknowledgeResetRequest`].
+    AcknowledgeReset = 0x06,
 }
 
 /// The result of a flow request, in the first byte of the response.
@@ -42,7 +48,8 @@ enum FlowOp {
 enum FlowStatus {
     /// `serve_flow` applied the request. The body holds the
     /// [`ActivationRequest`] or the [`ResetRequest`] that a take op returned,
-    /// and is empty for a take op that found no request and for a set op.
+    /// and is empty for a take op that found no request, for an acknowledge op
+    /// and for a set op.
     Done = 0x00,
     /// `serve_flow` refused the request and changed no register, because
     /// the op byte, the length or a field of the body is undefined.
@@ -67,15 +74,22 @@ struct SetRecoveryStatusRequest {
     recovery_status: RecoveryStatus,
 }
 
-/// A reset the Recovery Agent requested through `DEVICE_RESET`, with the
-/// forced recovery field of the same write.
+/// The `AcknowledgeActivation` request. The body is the activation that the
+/// take returned.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
-pub struct ResetRequest {
-    /// The reset the Recovery Agent requested.
-    pub control: DeviceResetControl,
-    /// Whether the Device enters recovery mode after the reset.
-    pub forced_recovery: ForcedRecovery,
+#[derive(TryFromBytes, IntoBytes, Immutable, KnownLayout)]
+struct AcknowledgeActivationRequest {
+    op: FlowOp,
+    activation: ActivationRequest,
+}
+
+/// The `AcknowledgeReset` request. The body is the reset that the take
+/// returned.
+#[repr(C)]
+#[derive(TryFromBytes, IntoBytes, Immutable, KnownLayout)]
+struct AcknowledgeResetRequest {
+    op: FlowOp,
+    reset: ResetRequest,
 }
 
 const fn max(a: usize, b: usize) -> usize {
@@ -96,8 +110,9 @@ pub const MAX_FLOW_RESPONSE_LEN: usize =
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlowError {
     /// The transport did not complete the round trip. Each `RecoveryFlow`
-    /// call can return the error. After a take op, the serving loop may have
-    /// cleared the request that the lost response carried.
+    /// call can return the error. A take keeps the request in the register
+    /// until the acknowledge, so the next take call returns the request that
+    /// the lost response carried.
     Transport(TransportError),
     /// The serving loop refused the request and changed no register, because
     /// the op byte, the length or a field of the body is undefined. Each
@@ -116,7 +131,7 @@ impl From<TransportError> for FlowError {
 
 /// The reply that [`apply`] built for a request it applied.
 enum FlowReply {
-    /// A set op, or a take op that found no request.
+    /// A set op, an acknowledge op, or a take op that found no request.
     Empty,
     Activation(ActivationRequest),
     Reset(ResetRequest),
@@ -161,20 +176,22 @@ fn apply(iface: &mut RecoveryInterface, request: &[u8]) -> Result<FlowReply, Mal
     let (op, body) = FlowOp::try_read_from_prefix(request)?;
     match op {
         FlowOp::TakeActivation if body.is_empty() => Ok(iface
-            .take_activation()
+            .pending_activation()
             .map_or(FlowReply::Empty, FlowReply::Activation)),
-        FlowOp::TakeResetRequest if body.is_empty() => {
-            let forced_recovery = iface.forced_recovery();
-            Ok(iface
-                .take_reset_request()
-                .map_or(FlowReply::Empty, |control| {
-                    FlowReply::Reset(ResetRequest {
-                        control,
-                        forced_recovery,
-                    })
-                }))
-        }
+        FlowOp::TakeResetRequest if body.is_empty() => Ok(iface
+            .pending_reset_request()
+            .map_or(FlowReply::Empty, FlowReply::Reset)),
         FlowOp::TakeActivation | FlowOp::TakeResetRequest => Err(MalformedRequest),
+        FlowOp::AcknowledgeActivation => {
+            let acknowledge = AcknowledgeActivationRequest::try_read_from_bytes(request)?;
+            iface.acknowledge_activation(acknowledge.activation);
+            Ok(FlowReply::Empty)
+        }
+        FlowOp::AcknowledgeReset => {
+            let acknowledge = AcknowledgeResetRequest::try_read_from_bytes(request)?;
+            iface.acknowledge_reset_request(acknowledge.reset);
+            Ok(FlowReply::Empty)
+        }
         FlowOp::SetDeviceState => {
             let set = SetDeviceStateRequest::try_read_from_bytes(request)?;
             iface.set_device_state(set.device_status.reported());
@@ -211,8 +228,8 @@ fn write_response(
 }
 
 /// The handle of the recovery flow: reads the commands of the Recovery Agent
-/// and writes the state and the status that the Recovery Agent reads, each
-/// through 1 flow request on `T`.
+/// and writes the state and the status that the Recovery Agent reads, through
+/// flow requests on `T`.
 ///
 /// The serving loop owns the [`RecoveryDeviceServer`] and serves the register
 /// accesses of the Recovery Agent. The recovery flow runs in a second context
@@ -229,46 +246,87 @@ fn write_response(
 /// drives the serving loop and the recovery flow in 1 thread.
 pub struct RecoveryFlow<T: Transport> {
     transport: T,
+    /// The activation that a take returned and that no acknowledge has
+    /// cleared yet.
+    unacknowledged_activation: Option<ActivationRequest>,
+    /// The reset that a take returned and that no acknowledge has cleared yet.
+    unacknowledged_reset: Option<ResetRequest>,
 }
 
 impl<T: Transport> RecoveryFlow<T> {
     /// Sends each flow request through `transport`.
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            unacknowledged_activation: None,
+            unacknowledged_reset: None,
+        }
     }
 
     /// Returns the activation that the Recovery Agent wrote to
-    /// `RECOVERY_CTRL` and clears the activation field, as
-    /// [`RecoveryInterface::take_activation`] describes. Returns `None` while
-    /// no activation is pending.
+    /// `RECOVERY_CTRL`, and clears the activation field with an acknowledge
+    /// before `take_activation` returns. Returns `None` while no activation is
+    /// pending.
+    ///
+    /// `take_activation` sends a take, which returns the activation and keeps
+    /// the field set, and then an acknowledge, which clears the field as
+    /// [`RecoveryInterface::acknowledge_activation`] describes. The handle
+    /// keeps the activation until the acknowledge succeeds. After an error on
+    /// the acknowledge, the next call sends only the acknowledge and returns
+    /// the same activation, so the recovery flow gets each activation once.
+    /// After an error on the take, the next call sends the take again.
     ///
     /// # Errors
     ///
-    /// `take_activation` returns [`FlowError::MalformedResponse`] for a
-    /// response with an undefined status byte or a body that is no
-    /// [`ActivationRequest`], and [`FlowError::Transport`] or
+    /// `take_activation` returns [`FlowError::MalformedResponse`] for:
+    ///
+    /// - The status byte: a value that `FlowStatus` does not define.
+    /// - [`ActivationRequest`]: a take response with a body that is no
+    ///   `ActivationRequest`.
+    /// - The acknowledge response: a response with a body.
+    ///
+    /// `take_activation` returns [`FlowError::Transport`] or
     /// [`FlowError::MalformedRequest`] as the variants describe.
     pub fn take_activation(&mut self) -> Result<Option<ActivationRequest>, FlowError> {
-        let mut response = [0; MAX_FLOW_RESPONSE_LEN];
-        let body = self.request(FlowOp::TakeActivation.as_bytes(), &mut response)?;
-        optional_body(body)
+        self.take_and_acknowledge(
+            FlowOp::TakeActivation,
+            |flow| &mut flow.unacknowledged_activation,
+            |activation| AcknowledgeActivationRequest {
+                op: FlowOp::AcknowledgeActivation,
+                activation,
+            },
+        )
     }
 
-    /// Returns the reset that the Recovery Agent wrote to `DEVICE_RESET` and
-    /// clears the reset control field, as
-    /// [`RecoveryInterface::take_reset_request`] describes. Returns `None`
-    /// while no reset is pending.
+    /// Returns the reset that the Recovery Agent wrote to `DEVICE_RESET`, and
+    /// clears the reset control field with an acknowledge before
+    /// `take_reset_request` returns. Returns `None` while no reset is pending.
+    ///
+    /// `take_reset_request` sends a take and then an acknowledge, as
+    /// [`Self::take_activation`] describes for the activation. The acknowledge
+    /// clears the field as [`RecoveryInterface::acknowledge_reset_request`]
+    /// describes.
     ///
     /// # Errors
     ///
-    /// `take_reset_request` returns [`FlowError::MalformedResponse`] for a
-    /// response with an undefined status byte or a body that is no
-    /// [`ResetRequest`], and [`FlowError::Transport`] or
+    /// `take_reset_request` returns [`FlowError::MalformedResponse`] for:
+    ///
+    /// - The status byte: a value that `FlowStatus` does not define.
+    /// - [`ResetRequest`]: a take response with a body that is no
+    ///   `ResetRequest`.
+    /// - The acknowledge response: a response with a body.
+    ///
+    /// `take_reset_request` returns [`FlowError::Transport`] or
     /// [`FlowError::MalformedRequest`] as the variants describe.
     pub fn take_reset_request(&mut self) -> Result<Option<ResetRequest>, FlowError> {
-        let mut response = [0; MAX_FLOW_RESPONSE_LEN];
-        let body = self.request(FlowOp::TakeResetRequest.as_bytes(), &mut response)?;
-        optional_body(body)
+        self.take_and_acknowledge(
+            FlowOp::TakeResetRequest,
+            |flow| &mut flow.unacknowledged_reset,
+            |reset| AcknowledgeResetRequest {
+                op: FlowOp::AcknowledgeReset,
+                reset,
+            },
+        )
     }
 
     /// Writes `reported` into `DEVICE_STATUS`, as
@@ -316,6 +374,44 @@ impl<T: Transport> RecoveryFlow<T> {
         empty_body(self.request(set.as_bytes(), &mut response)?)
     }
 
+    /// Sends the take op `take` while the field that `unacknowledged` returns
+    /// holds no request, and stores the request that the take returned. Then
+    /// sends the acknowledge that `acknowledge` builds from the request, and
+    /// clears the field after the acknowledge succeeds.
+    ///
+    /// `unacknowledged` returns the field, not a `&mut` held across the
+    /// calls, because each `self.request` borrows the whole handle.
+    ///
+    /// # Errors
+    ///
+    /// `take_and_acknowledge` returns the errors of [`Self::request`], and
+    /// [`FlowError::MalformedResponse`] for a take body that is no `R` and for
+    /// an acknowledge response with a body.
+    fn take_and_acknowledge<R, A>(
+        &mut self,
+        take: FlowOp,
+        unacknowledged: fn(&mut Self) -> &mut Option<R>,
+        acknowledge: fn(R) -> A,
+    ) -> Result<Option<R>, FlowError>
+    where
+        R: TryFromBytes + Copy,
+        A: IntoBytes + Immutable,
+    {
+        if unacknowledged(self).is_none() {
+            let mut response = [0; MAX_FLOW_RESPONSE_LEN];
+            let body = self.request(take.as_bytes(), &mut response)?;
+            let taken = optional_body(body)?;
+            *unacknowledged(self) = taken;
+        }
+        let Some(taken) = *unacknowledged(self) else {
+            return Ok(None);
+        };
+        let mut response = [0; MAX_FLOW_RESPONSE_LEN];
+        empty_body(self.request(acknowledge(taken).as_bytes(), &mut response)?)?;
+        *unacknowledged(self) = None;
+        Ok(Some(taken))
+    }
+
     /// Sends `request` and returns the body of the response.
     ///
     /// # Errors
@@ -352,7 +448,7 @@ fn optional_body<R: TryFromBytes>(body: &[u8]) -> Result<Option<R>, FlowError> {
         .map_err(|_| FlowError::MalformedResponse)
 }
 
-/// Checks that the body of a set op is empty.
+/// Checks that the body of a set op or an acknowledge op is empty.
 fn empty_body(body: &[u8]) -> Result<(), FlowError> {
     if body.is_empty() {
         Ok(())
@@ -383,7 +479,7 @@ impl<S: FifoSink> Transport for FlowLoopback<'_, S> {
     /// Returns [`TransportError::TooLarge`] for a `resp` shorter than
     /// [`MAX_FLOW_RESPONSE_LEN`], and [`TransportError::Failed`] while the
     /// serving loop holds the borrow of the server. `transact` checks both
-    /// before `serve_flow` runs, so a take op that fails clears no request.
+    /// before `serve_flow` runs, so a failed `transact` changes no register.
     fn transact(&mut self, req: &[u8], resp: &mut [u8]) -> Result<usize, TransportError> {
         let response = resp
             .first_chunk_mut::<MAX_FLOW_RESPONSE_LEN>()
@@ -406,10 +502,10 @@ mod tests {
     use core::mem::offset_of;
     use openprot_ocp_recovery_api::command::{self, RecoveryCommand, MAX_REGISTER_RESPONSE};
     use openprot_ocp_recovery_api::regs::{
-        Capabilities, ComponentMemorySpace, DeviceReset, DeviceState, FifoEntryCount, FifoSize,
-        HeartbeatPeriod, IndirectFifoStatus, InterfaceControl, MaxResponseTime, MaxTransferSize,
-        RecoveryCtrl, RecoveryImageActivation, RecoveryImageSelection, RecoveryReason,
-        RecoveryReasonCode, RecoveryRegister,
+        Capabilities, ComponentMemorySpace, DeviceReset, DeviceResetControl, DeviceState,
+        FifoEntryCount, FifoSize, ForcedRecovery, HeartbeatPeriod, IndirectFifoStatus,
+        InterfaceControl, MaxResponseTime, MaxTransferSize, RecoveryCtrl, RecoveryImageActivation,
+        RecoveryImageSelection, RecoveryReason, RecoveryReasonCode, RecoveryRegister,
     };
 
     /// The length of the fixed fields of `DEVICE_ID`, with no vendor data:
@@ -457,6 +553,13 @@ mod tests {
     /// The response of `FlowLoopback` to a refused request: the status byte
     /// alone.
     const MALFORMED_REQUEST_RESPONSE: [u8; 1] = [FlowStatus::MalformedRequest as u8];
+
+    /// The op byte before the first `FlowOp`. The `FlowOp` values run from
+    /// `TakeActivation` to `AcknowledgeReset` without a gap.
+    const OP_BELOW_FIRST: u8 = FlowOp::TakeActivation as u8 - 1;
+
+    /// The op byte after the last `FlowOp`.
+    const OP_ABOVE_LAST: u8 = FlowOp::AcknowledgeReset as u8 + 1;
 
     /// A `Done` response with a body of 1 byte, which no op returns.
     const DONE_WITH_1_BYTE_BODY: [u8; 2] = [FlowStatus::Done as u8, 0x00];
@@ -618,7 +721,7 @@ mod tests {
     #[test]
     fn serve_flow_answers_malformed_request_for_an_empty_request_and_an_undefined_op_byte() {
         let server = server();
-        for request in [&[][..], &[0x00], &[0x05]] {
+        for request in [&[][..], &[OP_BELOW_FIRST], &[OP_ABOVE_LAST]] {
             let (response, len) = serve(&server, request);
             assert_eq!(
                 response.get(..len),

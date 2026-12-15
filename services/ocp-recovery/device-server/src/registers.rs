@@ -33,6 +33,20 @@ pub struct ActivationRequest {
     pub selection: RecoveryImageSelection,
 }
 
+/// A reset the Recovery Agent requested through `DEVICE_RESET`, with the
+/// forced recovery field of the same write.
+///
+/// A flow response carries the bytes of `ResetRequest`, so the struct has a
+/// fixed layout.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromBytes, IntoBytes, Immutable, KnownLayout)]
+pub struct ResetRequest {
+    /// The reset the Recovery Agent requested.
+    pub control: DeviceResetControl,
+    /// Whether the Device enters recovery mode after the reset.
+    pub forced_recovery: ForcedRecovery,
+}
+
 // ============================================================================
 // RecoveryDeviceConfig
 // ============================================================================
@@ -76,12 +90,13 @@ pub struct RecoveryDeviceConfig<const N: usize> {
 ///
 /// The recovery flow moves the state in `DEVICE_STATUS` with
 /// [`Self::set_device_state`] and the status in `RECOVERY_STATUS` with
-/// [`Self::set_recovery_status`], and reads
-/// the commands of the Recovery Agent with [`Self::take_activation`] and
-/// [`Self::take_reset_request`]. Both methods clear the field they
-/// return. The spec marks the activation field of `RECOVERY_CTRL` and the
-/// reset control field of `DEVICE_RESET` "Write 1, Device Clears", so the
-/// Recovery Agent reads the command value only until the eRoT has acted.
+/// [`Self::set_recovery_status`]. The recovery flow reads the commands of
+/// the Recovery Agent with [`Self::pending_activation`] and
+/// [`Self::pending_reset_request`], and clears each command with
+/// [`Self::acknowledge_activation`] and [`Self::acknowledge_reset_request`].
+/// The spec marks the activation field of `RECOVERY_CTRL` and the reset
+/// control field of `DEVICE_RESET` "Write 1, Device Clears", so the Recovery
+/// Agent reads the command value only until an acknowledge clears the byte.
 pub struct RecoveryInterface {
     /// The preformatted `DEVICE_ID` response that the board lays out.
     device_id: &'static [u8],
@@ -197,49 +212,87 @@ impl RecoveryInterface {
     }
 }
 
-/// The commands of the Recovery Agent, which the recovery flow takes.
+/// The commands of the Recovery Agent, which the recovery flow reads and
+/// acknowledges.
+///
+/// A read keeps the command, and only the acknowledge clears the field. A
+/// recovery flow that lost the response to a read then reads the same command
+/// again.
 impl RecoveryInterface {
-    /// Takes a pending activation request and clears the activation byte.
-    /// The Recovery Agent reads
+    /// The activation the Recovery Agent requested in `RECOVERY_CTRL`. The
+    /// activation byte keeps its value, so each call returns the same request
+    /// until [`Self::acknowledge_activation`] clears the byte.
+    ///
+    /// Returns `None` while the activation byte holds
+    /// [`RecoveryImageActivation::DoNotActivateRecoveryImage`].
+    pub fn pending_activation(&self) -> Option<ActivationRequest> {
+        match self.recovery_ctrl.activation() {
+            RecoveryImageActivation::DoNotActivateRecoveryImage => None,
+            RecoveryImageActivation::ActivateRecoveryImage => Some(ActivationRequest {
+                cms: self.recovery_ctrl.cms(),
+                selection: self.recovery_ctrl.recovery_image_selection(),
+            }),
+        }
+    }
+
+    /// Clears the activation byte while [`Self::pending_activation`] returns
+    /// `request`. The Recovery Agent reads
     /// [`RecoveryImageActivation::DoNotActivateRecoveryImage`] from
     /// `RECOVERY_CTRL` afterwards. The component memory space and the image
     /// selection keep their values.
     ///
-    /// Returns `None` while the activation byte holds
-    /// [`RecoveryImageActivation::DoNotActivateRecoveryImage`].
-    pub fn take_activation(&mut self) -> Option<ActivationRequest> {
-        match self.recovery_ctrl.activation() {
-            RecoveryImageActivation::DoNotActivateRecoveryImage => None,
-            RecoveryImageActivation::ActivateRecoveryImage => {
-                self.recovery_ctrl.clear_activation();
-                Some(ActivationRequest {
-                    cms: self.recovery_ctrl.cms(),
-                    selection: self.recovery_ctrl.recovery_image_selection(),
+    /// A repeated acknowledge finds the byte cleared and writes no byte. After
+    /// a Recovery Agent write with another component memory space or image
+    /// selection, the activation byte stays set, so the recovery flow reads the
+    /// new request next. A Recovery Agent write of the same request before the
+    /// acknowledge stores the same bytes, so the recovery flow gets 1 request
+    /// for the 2 writes. The same holds for a Recovery Agent write of the same
+    /// request after the acknowledge when the recovery flow lost the response
+    /// and sends the acknowledge again: the second acknowledge clears the byte
+    /// that the second write set.
+    pub fn acknowledge_activation(&mut self, request: ActivationRequest) {
+        if self.pending_activation() == Some(request) {
+            self.recovery_ctrl.clear_activation();
+        }
+    }
+
+    /// The reset the Recovery Agent requested in `DEVICE_RESET`, with the
+    /// forced recovery field of the register. The reset control byte keeps its
+    /// value, so each call returns the same request until
+    /// [`Self::acknowledge_reset_request`] clears the byte.
+    ///
+    /// Returns `None` while the reset control byte holds
+    /// [`DeviceResetControl::NoReset`].
+    pub fn pending_reset_request(&self) -> Option<ResetRequest> {
+        match self.device_reset.reset_control() {
+            DeviceResetControl::NoReset => None,
+            control @ (DeviceResetControl::ResetDevice | DeviceResetControl::ResetManagement) => {
+                Some(ResetRequest {
+                    control,
+                    forced_recovery: self.device_reset.forced_recovery(),
                 })
             }
         }
     }
 
-    /// Takes a pending reset request and clears the reset control byte of
-    /// `DEVICE_RESET`. The forced recovery byte and the interface control byte
-    /// keep their values, because the spec says the Device clears only the
-    /// reset control byte.
+    /// Clears the reset control byte of `DEVICE_RESET` while
+    /// [`Self::pending_reset_request`] returns `request`. The forced recovery
+    /// byte and the interface control byte keep their values, because the
+    /// spec says the Device clears only the reset control byte.
     ///
-    /// Returns `None` while the reset control byte holds
-    /// [`DeviceResetControl::NoReset`].
-    pub fn take_reset_request(&mut self) -> Option<DeviceResetControl> {
-        match self.device_reset.reset_control() {
-            DeviceResetControl::NoReset => None,
-            reset @ (DeviceResetControl::ResetDevice | DeviceResetControl::ResetManagement) => {
-                self.device_reset.clear_reset_control();
-                Some(reset)
-            }
+    /// A repeated acknowledge and a Recovery Agent write before the
+    /// acknowledge work as [`Self::acknowledge_activation`] describes, with
+    /// the reset and the forced recovery value in place of the component
+    /// memory space and the image selection.
+    pub fn acknowledge_reset_request(&mut self, request: ResetRequest) {
+        if self.pending_reset_request() == Some(request) {
+            self.device_reset.clear_reset_control();
         }
     }
 
     /// The forced recovery mode the Recovery Agent selected for the next
     /// platform reset. The byte keeps its value after the read, because
-    /// [`Self::take_reset_request`] clears only the reset control byte.
+    /// [`Self::acknowledge_reset_request`] clears only the reset control byte.
     pub fn forced_recovery(&self) -> ForcedRecovery {
         self.device_reset.forced_recovery()
     }
@@ -303,15 +356,16 @@ impl RecoveryInterface {
     }
 
     /// `RECOVERY_CTRL` as the Recovery Agent last wrote the register, or the
-    /// value `new` sets before the first write. `take_activation` clears the
-    /// activation byte of the register.
+    /// value `new` sets before the first write. `acknowledge_activation`
+    /// clears the activation byte of the register.
     pub fn recovery_ctrl(&self) -> &RecoveryCtrl {
         &self.recovery_ctrl
     }
 
     /// `DEVICE_RESET` as the Recovery Agent last wrote the register, or the
-    /// value `new` sets before the first write. `take_reset_request` clears
-    /// the reset control byte of the register.
+    /// value `new` sets before the first write.
+    /// `acknowledge_reset_request` clears the reset control byte of the
+    /// register.
     pub fn device_reset(&self) -> &DeviceReset {
         &self.device_reset
     }
@@ -464,18 +518,20 @@ mod tests {
     }
 
     #[test]
-    fn take_activation_returns_the_request_once_and_clears_the_activation_byte() {
+    fn pending_activation_returns_the_request_until_acknowledge_activation_clears_the_activation_byte(
+    ) {
         let mut iface = iface();
         write_recovery_ctrl(&mut iface, RecoveryImageActivation::ActivateRecoveryImage);
+        let request = ActivationRequest {
+            cms: IMAGE_CMS,
+            selection: IMAGE_SELECTION,
+        };
 
-        assert_eq!(
-            iface.take_activation(),
-            Some(ActivationRequest {
-                cms: IMAGE_CMS,
-                selection: IMAGE_SELECTION,
-            })
-        );
-        assert_eq!(iface.take_activation(), None);
+        assert_eq!(iface.pending_activation(), Some(request));
+        assert_eq!(iface.pending_activation(), Some(request));
+        iface.acknowledge_activation(request);
+
+        assert_eq!(iface.pending_activation(), None);
         let ctrl = iface.recovery_ctrl();
         assert_eq!(
             ctrl.activation(),
@@ -486,26 +542,34 @@ mod tests {
     }
 
     #[test]
-    fn take_activation_returns_none_while_the_activation_byte_holds_do_not_activate() {
+    fn pending_activation_returns_none_while_the_activation_byte_holds_do_not_activate() {
         let mut iface = iface();
         write_recovery_ctrl(
             &mut iface,
             RecoveryImageActivation::DoNotActivateRecoveryImage,
         );
-        assert_eq!(iface.take_activation(), None);
+        assert_eq!(iface.pending_activation(), None);
     }
 
     #[test]
-    fn take_reset_request_returns_each_reset_and_clears_only_the_reset_control() {
-        for reset in [
+    fn pending_reset_request_returns_each_reset_until_acknowledge_reset_request_clears_only_the_reset_control(
+    ) {
+        for control in [
             DeviceResetControl::ResetDevice,
             DeviceResetControl::ResetManagement,
         ] {
             let mut iface = iface();
-            write_device_reset(&mut iface, reset, ForcedRecovery::EnterRecoveryMode);
+            write_device_reset(&mut iface, control, ForcedRecovery::EnterRecoveryMode);
+            let request = ResetRequest {
+                control,
+                forced_recovery: ForcedRecovery::EnterRecoveryMode,
+            };
 
-            assert_eq!(iface.take_reset_request(), Some(reset));
-            assert_eq!(iface.take_reset_request(), None);
+            assert_eq!(iface.pending_reset_request(), Some(request));
+            assert_eq!(iface.pending_reset_request(), Some(request));
+            iface.acknowledge_reset_request(request);
+
+            assert_eq!(iface.pending_reset_request(), None);
             assert_eq!(
                 iface.device_reset().reset_control(),
                 DeviceResetControl::NoReset
@@ -519,13 +583,13 @@ mod tests {
     }
 
     #[test]
-    fn take_reset_request_returns_none_while_the_reset_control_holds_no_reset() {
+    fn pending_reset_request_returns_none_while_the_reset_control_holds_no_reset() {
         let mut iface = iface();
         write_device_reset(
             &mut iface,
             DeviceResetControl::NoReset,
             ForcedRecovery::EnterFlashlessBootMode,
         );
-        assert_eq!(iface.take_reset_request(), None);
+        assert_eq!(iface.pending_reset_request(), None);
     }
 }
