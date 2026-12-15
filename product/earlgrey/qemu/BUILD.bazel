@@ -1,0 +1,55 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@openprot_python_deps//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary")
+load("//product/earlgrey/qemu:qemu.bzl", "qemu_cfg", "qemu_otp")
+
+# `opentitan_test` in //product/earlgrey/tooling runs a QEMU test with these
+# two targets, `qemu_runner` and `qemu_start.sh`.
+
+# Canonical per-package cfg/otp targets; also serve as smoke tests for the
+# qemu_cfg and qemu_otp rules (all defaults).
+qemu_cfg(
+    name = "qemu_earlgrey_cfg",
+    testonly = True,
+    visibility = ["//product/earlgrey/tooling:__pkg__"],
+)
+
+qemu_otp(
+    name = "qemu_rma_otp",
+    testonly = True,
+    visibility = ["//product/earlgrey/tooling:__pkg__"],
+)
+
+exports_files(
+    ["qemu_start.sh"],
+    visibility = ["//product/earlgrey/tooling:__pkg__"],
+)
+
+py_binary(
+    name = "qemu_runner",
+    testonly = True,
+    srcs = ["qemu_runner.py"],
+    data = [":qemu_start.sh"],
+    main = "qemu_runner.py",
+    visibility = ["//product/earlgrey/tooling:__pkg__"],
+    deps = [
+        "@pigweed//pw_tokenizer/py:detokenize",
+    ],
+)
+
+py_binary(
+    name = "qemu_cfg_gen",
+    srcs = ["qemu_cfg_gen.py"],
+    main = "qemu_cfg_gen.py",
+)
+
+py_binary(
+    name = "qemu_constants_dumper",
+    srcs = ["qemu_constants_dumper.py"],
+    deps = [
+        "//third_party/qemu:ot",
+        requirement("hjson"),
+    ],
+)
