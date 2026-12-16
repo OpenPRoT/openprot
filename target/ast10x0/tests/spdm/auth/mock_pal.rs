@@ -20,9 +20,9 @@ use spdm_crypto::ApiAlloc;
 use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED};
 use spdm_errors::{domain, PalErrorCode, PalResult};
 use spdm_traits::{
-    MeasurementInfo, Milliseconds, SigningInput, SpdmPal, SpdmPalAlloc, SpdmPalAsymAlgo,
-    SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport,
-    SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
+    MeasurementInfo, Milliseconds, SecuredMessageBinding, SigningInput, SpdmPal, SpdmPalAlloc,
+    SpdmPalAsymAlgo, SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind,
+    SpdmPalIoTransport, SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
 
 /// Returned by `recv_request` once `MAX_ROUNDS` MEASUREMENTS have been sent,
@@ -79,8 +79,8 @@ impl<'s, C: MctpClient> MockPal<'s, C> {
 }
 
 impl<C: MctpClient> SpdmPal for MockPal<'_, C> {
-    fn generate_nonce(&self, io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
-        self.fill_random(io, out)
+    fn generate_nonce(&self, _io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
+        self.fill_random(out)
     }
 }
 
@@ -94,6 +94,10 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MockPal<'s, C> {
 
     fn secure_message_supported(&self) -> bool {
         self.transport.secure_message_supported()
+    }
+
+    fn secured_message_binding(&self) -> SecuredMessageBinding {
+        self.transport.secured_message_binding()
     }
     fn header_size(&self) -> usize {
         self.transport.header_size()
@@ -183,12 +187,7 @@ impl<C: MctpClient> SpdmPalHash for MockPal<'_, C> {
 
     // Ignore the `init` seed (only `update` bytes count), as `mock_requester.rs`
     // does, so both sides compute the same digests.
-    fn hash_init(
-        &self,
-        _io: &impl SpdmPalIo,
-        algo: SpdmPalHashAlgo,
-        _seed: &[u8],
-    ) -> PalResult<Self::State> {
+    fn hash_init(&self, algo: SpdmPalHashAlgo, _seed: &[u8]) -> PalResult<Self::State> {
         match algo {
             SpdmPalHashAlgo::Sha384 => Ok(MockHashState {
                 buffer: [0u8; HASH_BUF_SIZE],
@@ -197,28 +196,18 @@ impl<C: MctpClient> SpdmPalHash for MockPal<'_, C> {
         }
     }
 
-    fn hash_update(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        data: &[u8],
-    ) -> PalResult<()> {
+    fn hash_update(&self, state: &mut Self::State, data: &[u8]) -> PalResult<()> {
         let to_copy = data.len().min(HASH_BUF_SIZE - state.len);
         state.buffer[state.len..state.len + to_copy].copy_from_slice(&data[..to_copy]);
         state.len += to_copy;
         Ok(())
     }
 
-    fn hash_clone(&self, _io: &impl SpdmPalIo, state: &Self::State) -> PalResult<Self::State> {
+    fn hash_clone(&self, state: &Self::State) -> PalResult<Self::State> {
         Ok(state.clone())
     }
 
-    fn hash_finish(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        out: &mut [u8],
-    ) -> PalResult<()> {
+    fn hash_finish(&self, state: &mut Self::State, out: &mut [u8]) -> PalResult<()> {
         let size = SpdmPalHashAlgo::Sha384.hash_size();
         if out.len() < size {
             return Err(INVARIANT);
@@ -232,7 +221,7 @@ impl<C: MctpClient> SpdmPalHash for MockPal<'_, C> {
 // ---- rng -------------------------------------------------------------------
 
 impl<C: MctpClient> SpdmPalRng for MockPal<'_, C> {
-    fn fill_random(&self, _io: &impl SpdmPalIo, out: &mut [u8]) -> PalResult<()> {
+    fn fill_random(&self, out: &mut [u8]) -> PalResult<()> {
         for (i, b) in out.iter_mut().enumerate() {
             *b = (i & 0xFF) as u8;
         }
@@ -370,53 +359,36 @@ impl<C: MctpClient> SpdmPalMeasurements for MockPal<'_, C> {
 impl<C: MctpClient> SpdmPalSessionCrypto for MockPal<'_, C> {
     type Key = ();
 
-    fn ecdh_generate(&self, _: &impl SpdmPalIo, _: &mut [u8], _: &mut [u8]) -> PalResult<()> {
+    fn ecdh_generate(&self, _: &mut [u8], _: &mut [u8]) -> PalResult<()> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn ecdh_finish(&self, _: &impl SpdmPalIo, _: &[u8], _: &[u8]) -> PalResult<Self::Key> {
+    fn ecdh_finish(&self, _: &[u8], _: &[u8]) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn hkdf_extract_bytes(
-        &self,
-        _: &impl SpdmPalIo,
-        _: &[u8],
-        _: &Self::Key,
-    ) -> PalResult<Self::Key> {
+    fn hkdf_extract_bytes(&self, _: &[u8], _: &Self::Key) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn hkdf_extract_key(
-        &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: &Self::Key,
-    ) -> PalResult<Self::Key> {
+    fn hkdf_extract_key(&self, _: &Self::Key, _: &Self::Key) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn hkdf_expand(
-        &self,
-        _: &impl SpdmPalIo,
-        _: &Self::Key,
-        _: u32,
-        _: &[u8],
-    ) -> PalResult<Self::Key> {
+    fn hkdf_expand(&self, _: &Self::Key, _: u32, _: &[u8]) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn hmac(&self, _: &impl SpdmPalIo, _: &Self::Key, _: &[u8], _: &mut [u8]) -> PalResult<usize> {
+    fn hmac(&self, _: &Self::Key, _: &[u8], _: &mut [u8]) -> PalResult<usize> {
         Err(NOT_IMPLEMENTED)
     }
 
-    fn import_key(&self, _: &impl SpdmPalIo, _: &[u8]) -> PalResult<Self::Key> {
+    fn import_key(&self, _: &[u8]) -> PalResult<Self::Key> {
         Err(NOT_IMPLEMENTED)
     }
 
     fn aead_encrypt(
         &self,
-        _: &impl SpdmPalIo,
         _: &Self::Key,
         _: u8,
         _: u64,
@@ -429,7 +401,6 @@ impl<C: MctpClient> SpdmPalSessionCrypto for MockPal<'_, C> {
 
     fn aead_decrypt(
         &self,
-        _: &impl SpdmPalIo,
         _: &Self::Key,
         _: u8,
         _: u64,

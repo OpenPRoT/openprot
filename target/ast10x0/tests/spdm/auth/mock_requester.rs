@@ -11,7 +11,7 @@
 use spdm_errors::codes::INVARIANT;
 use spdm_errors::PalResult;
 use spdm_stack::requester::PeerVerifier;
-use spdm_traits::{SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalRng};
+use spdm_traits::{SpdmPalHash, SpdmPalHashAlgo, SpdmPalRng};
 
 const HASH_BUF_SIZE: usize = 4096;
 
@@ -28,12 +28,7 @@ impl SpdmPalHash for MockHash {
     type State = MockHashState;
 
     // Like the responder mock, ignore the seed: only `update` bytes count.
-    fn hash_init(
-        &self,
-        _io: &impl SpdmPalIo,
-        algo: SpdmPalHashAlgo,
-        _seed: &[u8],
-    ) -> PalResult<Self::State> {
+    fn hash_init(&self, algo: SpdmPalHashAlgo, _seed: &[u8]) -> PalResult<Self::State> {
         match algo {
             SpdmPalHashAlgo::Sha384 => Ok(MockHashState {
                 buffer: [0u8; HASH_BUF_SIZE],
@@ -42,28 +37,18 @@ impl SpdmPalHash for MockHash {
         }
     }
 
-    fn hash_update(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        data: &[u8],
-    ) -> PalResult<()> {
+    fn hash_update(&self, state: &mut Self::State, data: &[u8]) -> PalResult<()> {
         let n = data.len().min(HASH_BUF_SIZE - state.len);
         state.buffer[state.len..state.len + n].copy_from_slice(&data[..n]);
         state.len += n;
         Ok(())
     }
 
-    fn hash_clone(&self, _io: &impl SpdmPalIo, state: &Self::State) -> PalResult<Self::State> {
+    fn hash_clone(&self, state: &Self::State) -> PalResult<Self::State> {
         Ok(state.clone())
     }
 
-    fn hash_finish(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        out: &mut [u8],
-    ) -> PalResult<()> {
+    fn hash_finish(&self, state: &mut Self::State, out: &mut [u8]) -> PalResult<()> {
         let size = SpdmPalHashAlgo::Sha384.hash_size();
         if out.len() < size {
             return Err(INVARIANT);
@@ -77,7 +62,7 @@ impl SpdmPalHash for MockHash {
 pub struct MockRng;
 
 impl SpdmPalRng for MockRng {
-    fn fill_random(&self, _io: &impl SpdmPalIo, out: &mut [u8]) -> PalResult<()> {
+    fn fill_random(&self, out: &mut [u8]) -> PalResult<()> {
         for (i, b) in out.iter_mut().enumerate() {
             *b = (i & 0xFF) as u8;
         }
