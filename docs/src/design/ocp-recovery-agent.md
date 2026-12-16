@@ -230,7 +230,11 @@ the Caliptra core before the activation, as [Open
 questions](#open-questions) describes.
 
 After a failed access the eRoT repeats the same step, except in the
-cases below. Each case ends the sequence in `Failed`:
+cases below. Each case ends the sequence with the error of the access,
+which is `SequenceError::Push` for an access in the push,
+`SequenceError::RegisterAtActivation` for the `RECOVERY_CTRL` write
+with the activation and the `DEVICE_STATUS` read after that write, and
+`SequenceError::Register` for any other access:
 
 - A failed chunk write. The downstream device may have stored the chunk,
   so a second write could store the chunk twice.
@@ -241,13 +245,16 @@ cases below. Each case ends the sequence in `Failed`:
   response (section 9.1), so a second read can report no error for a
   write that the downstream device refused.
 
-A write that the downstream device refuses also ends the sequence in
-`Failed`. The eRoT reads the refusal as a protocol error in the
-`DEVICE_STATUS` read after the write. When the read back of
-`INDIRECT_FIFO_CTRL` returns another CMS or another image size, the eRoT
-repeats the read. The eRoT also repeats the `INDIRECT_FIFO_STATUS` read
-while the register reports a read-only or unsupported region type, or a
-max transfer size of 0.
+A write that the downstream device refuses also ends the sequence, with
+`SequenceError::Protocol` for a `RECOVERY_CTRL` write and
+`SequenceError::Push` for a write in the push, because a second write
+would carry the same bytes. The eRoT reads the refusal as a protocol
+error in the `DEVICE_STATUS` read after the write.
+The diagram draws the errors of the failed accesses and of the refused
+writes as `Failed`. When the read back of `INDIRECT_FIFO_CTRL` returns
+another CMS or another image size, the eRoT repeats the read. The eRoT
+also repeats the `INDIRECT_FIFO_STATUS` read while the register reports
+a read-only or unsupported region type, or a max transfer size of 0.
 
 The eRoT runs 1 sequence per boot cycle. After a sequence that ends in
 `Failed`, the Recovery Agent reports the failure, and the orchestrator
