@@ -10,11 +10,13 @@ use core::num::NonZero;
 mod flash;
 mod ipc;
 mod kernel;
+mod process;
 mod thread;
 
 pub use flash::*;
 pub use ipc::*;
 pub use kernel::*;
+pub use process::*;
 pub use thread::*;
 
 /// Represents an error module.

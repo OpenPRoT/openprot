@@ -1,0 +1,167 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:multi_process_app.bzl", "multi_process_app")
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
+load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
+load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
+load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//product:app_no_panics_test.bzl", "app_no_panics_test")
+load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_test")
+
+# Two images with the `shutdown` function of the runtime image, the loop of
+# its supervisor and one other process, which ends: `faulter` faults, and
+# `quitter` returns from its entry.
+# The images differ only in that process, so each target below is defined once
+# for each.
+CHILDREN = [
+    "faulter",
+    "quitter",
+]
+
+[
+    rust_process(
+        name = child,
+        srcs = [child + ".rs"],
+        codegen_crate_name = child + "_codegen",
+        edition = "2024",
+        tags = ["kernel"],
+        deps = [
+            "@pigweed//pw_kernel/userspace",
+            "@pigweed//pw_log/rust:pw_log",
+        ],
+    )
+    for child in CHILDREN
+]
+
+# The supervisor of both images. It watches the other process of its image.
+rust_process(
+    name = "supervisor",
+    srcs = ["supervisor.rs"],
+    codegen_crate_name = "supervisor_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        "//services/supervisor/fail-stop:supervisor_fail_stop",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+    ],
+)
+
+[
+    multi_process_app(
+        name = child + "_app",
+        processes = [
+            ":supervisor",
+            ":" + child,
+        ],
+        tags = ["kernel"],
+    )
+    for child in CHILDREN
+]
+
+# The system config of each image, from the one template.
+[
+    genrule(
+        name = child + "_system_config_template",
+        srcs = ["system.json5.tmpl.in"],
+        outs = [child + "_system.json5.tmpl"],
+        cmd = "sed 's/CHILD/{}/g' $< > $@".format(child),
+    )
+    for child in CHILDREN
+]
+
+[
+    veer_system_config(
+        name = child + "_system_config",
+        src = ":" + child + "_system_config_template",
+    )
+    for child in CHILDREN
+]
+
+[
+    target_linker_script(
+        name = child + "_linker_script",
+        system_config = ":" + child + "_system_config",
+        tags = ["kernel"],
+        template = "//product/caliptra_mcu/chip:linker_script_template",
+    )
+    for child in CHILDREN
+]
+
+[
+    target_codegen(
+        name = child + "_codegen",
+        arch = "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        system_config = ":" + child + "_system_config",
+    )
+    for child in CHILDREN
+]
+
+[
+    rust_binary(
+        name = child + "_target",
+        srcs = ["//product/caliptra_mcu/tests/shutdown:target.rs"],
+        aliases = {":" + child + "_codegen": "codegen"},
+        crate_root = "//product/caliptra_mcu/tests/shutdown:target.rs",
+        edition = "2024",
+        tags = ["kernel"],
+        target_compatible_with = TARGET_COMPATIBLE_WITH,
+        deps = [
+            ":" + child + "_codegen",
+            ":" + child + "_linker_script",
+            "//product/caliptra_mcu/chip:entry",
+            "//product/caliptra_mcu/chip:fatal_stop",
+            "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+            "@pigweed//pw_kernel/kernel",
+            "@pigweed//pw_kernel/subsys/console:console_backend",
+            "@pigweed//pw_kernel/target:target_common",
+            "@pigweed//pw_kernel/userspace",
+            "@pigweed//pw_log/rust:pw_log",
+        ],
+    )
+    for child in CHILDREN
+]
+
+[
+    veer_system_image(
+        name = child + "_image",
+        apps = [":" + child + "_app"],
+        kernel = ":" + child + "_target",
+        system_config = ":" + child + "_system_config",
+        tags = ["kernel"],
+    )
+    for child in CHILDREN
+]
+
+# The test program reads the MCI through caliptra_mcu_hw_model. Generates
+# <child>_test_emulator and <child>_test_fpga for each image.
+[
+    caliptra_test(
+        name = child + "_test",
+        srcs = ["host_test.rs"],
+        mcu_image = ":" + child + "_image",
+        deps = ["//product/caliptra_mcu/tests/fatal_stop_support"],
+    )
+    for child in CHILDREN
+]
+
+[
+    rust_binary_no_panics_test(
+        name = child + "_no_panics_test",
+        binary = ":" + child + "_image",
+        tags = ["kernel"],
+    )
+    for child in CHILDREN
+]
+
+[
+    app_no_panics_test(
+        name = child + "_app_no_panics_test",
+        image = ":" + child + "_image",
+        tags = ["kernel"],
+    )
+    for child in CHILDREN
+]

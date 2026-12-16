@@ -1,0 +1,56 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// System config of the fail-stop test. `supervisor` holds a process object
+// for the other process, which ends. The supervisor has the higher priority,
+// as in the runtime image. The build replaces CHILD with the name of the
+// other process.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "CHILD_app",
+      flash_size_bytes: 32768,
+      processes: [
+        {
+          name: "supervisor",
+          ram_size_bytes: 4096,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            // linked_process is the name in the #[process_entry] of the process.
+            { name: "child_process", type: "process", linked_process: "CHILD" },
+            {
+              type: "thread",
+              name: "supervisor_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level25",
+            },
+          ],
+        },
+        {
+          name: "CHILD",
+          ram_size_bytes: 4096,
+          objects: [
+            {
+              type: "thread",
+              name: "CHILD_thread",
+              kernel_stack_size_bytes: 1024,
+              priority: "Level15",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
