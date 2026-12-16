@@ -123,13 +123,23 @@ restarts the watchdog and writes the `RESET_REQUEST` register of the MCI to
 ask for the reset. Caliptra makes this request when it is about to replace
 the image in MCU SRAM.
 
+When a process calls the `debug_shutdown` syscall, the kernel calls the
+`shutdown` function of the image. The runtime image turns interrupts off,
+writes the code that the process passed to word 0 of
+`FW_EXTENDED_ERROR_INFO` and the code of the thread that made the syscall to
+word 1, writes the code `0xf000_0002` to `FW_ERROR_FATAL`, stops the
+watchdog and spins. The function is `stop_after_shutdown` in
+`product/caliptra_mcu/chip/fatal_stop.rs`. A process asks through the crate
+`util/shutdown`, which takes an error code of `util/error`.
+
 ### Fatal error codes
 
 | `FW_ERROR_FATAL` | Meaning | `FW_EXTENDED_ERROR_INFO` |
 |---|---|---|
 | `0xf000_0001` | An event that stops the image interrupted the MCU. | Word 0: the pending error events that stop the image, as bits of `ErrorEvents`. Word 1: the pending aggregated fatal errors that stop the image, as bits of `AggregatedErrors`. Words 2 to 7: 0. |
+| `0xf000_0002` | A process asked the kernel to shut down. | Word 0: the code that the process passed to `debug_shutdown`, which is an error code of `util/error`: a module in the upper 16 bits, which reads as two ASCII letters, and a value of the module in the lower 16 bits. Word 1: the code of the thread that made the syscall, the 32-bit FNV-1a hash of the thread name, which the supervision design of the Caliptra MCU lists for the threads of the runtime image. Words 2 to 7: 0. |
 
-The code is in the range that caliptra-mcu-sw keeps for vendors
+The codes are in the range that caliptra-mcu-sw keeps for vendors
 (`McuError::new_vendor`). The ROM writes its own codes to the same register;
 they are the `McuError` constants in `error/src/lib.rs` of caliptra-mcu-sw.
 
@@ -277,10 +287,12 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 | `//product/caliptra_mcu/chip/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
 | `//product/caliptra_mcu/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
+| `//product/caliptra_mcu/tests/shutdown:shutdown_test` | An image with the `shutdown` function of the runtime image and one process, which calls `debug_shutdown`. The test program reads the fatal code and the details from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
 
 The test program of the runtime test runs outside the MCU and reaches the
-MCI registers through the hardware model of caliptra-mcu-sw. The last two
-tests have an `_emulator` and an `_fpga` target each:
+MCI registers through the hardware model of caliptra-mcu-sw, as that of the
+shutdown test does. The last three tests have an `_emulator` and an `_fpga`
+target each:
 
 ```bash
 bazel test //product/caliptra_mcu/chip/peripherals:mci_test
@@ -298,5 +310,7 @@ The tests have these limits:
   [caliptra-mcu-sw issue 2378](https://github.com/chipsalliance/caliptra-mcu-sw/issues/2378).
 - The runtime test raises the `INTERNAL` error event. None of these tests
   raises an aggregated fatal error against the runtime image.
+- No test makes a process of the runtime image call `debug_shutdown`. The
+  shutdown test runs the same `shutdown` function in an image of its own.
 - None of these tests resets the subsystem after the image has stopped to
   check what the image logs and acknowledges when it starts again.

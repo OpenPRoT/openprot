@@ -1,0 +1,19 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# What the host tests of the stop path have in common. See lib.rs.
+rust_library(
+    name = "fatal_stop_support",
+    srcs = ["lib.rs"],
+    edition = "2024",
+    tags = ["do_not_build"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//product/caliptra_mcu/tests:__subpackages__"],
+    deps = [
+        "//product/caliptra_mcu/tooling:test_boot_files",
+        "//third_party/caliptra/caliptra-mcu-sw:mcu_hw_model",
+        "//util/error",
+    ],
+)
