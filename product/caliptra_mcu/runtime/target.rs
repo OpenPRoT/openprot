@@ -16,6 +16,10 @@
 //!   [`FATAL_AGGREGATED_ERRORS`]. The handler reports a fatal firmware error
 //!   to the SoC and stops the MCU.
 //!
+//! When a process asks the kernel to shut down, the image reports a fatal
+//! firmware error to the SoC and stops the MCU: see `stop_after_shutdown` in
+//! `product/caliptra_mcu/chip/fatal_stop.rs`.
+//!
 //! The image does not enable the interrupt for ECC errors in the MCU
 //! mailboxes, which it does not use, or for the timeouts of the watchdog.
 //!
@@ -231,6 +235,10 @@ impl TargetInterface for Target {
                 .unwrap_or(kernel::Instant::MAX);
             let _ = kernel::sleep_until(Arch, deadline);
         }
+    }
+
+    fn shutdown(code: u32) -> ! {
+        veer_fatal_stop::stop_after_shutdown(code)
     }
 }
 

@@ -1,0 +1,38 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// System config of the shutdown test: one process, which asks the kernel to
+// shut down.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "shutdown_app",
+      flash_size_bytes: 32768,
+      processes: [
+        {
+          name: "stopper",
+          ram_size_bytes: 4096,
+          objects: [
+            {
+              type: "thread",
+              name: "stopper_thread",
+              kernel_stack_size_bytes: 1024,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}

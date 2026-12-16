@@ -1,7 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -12,6 +12,7 @@ rust_library(
         "ipc.rs",
         "kernel.rs",
         "lib.rs",
+        "thread.rs",
     ],
     crate_name = "util_error",
     edition = "2024",
@@ -22,5 +23,10 @@ rust_library(
 
 rust_doc(
     name = "error_doc",
+    crate = ":error",
+)
+
+rust_test(
+    name = "error_test",
     crate = ":error",
 )
