@@ -85,7 +85,7 @@
           "--keep_going",
           "--build_tag_filters=-hardware,-disabled,-verilator,-emulator,-qemu,-fpga",
           "--test_tag_filters=-hardware,-disabled,-verilator,-emulator,-qemu,-fpga",
-          "--test_output=streamed",
+          "--test_output=errors",
           "--build_event_json_file=${BUILD_ROOT}/pw_ci_tests_bep.json"
         ],
         "driver_options": {
@@ -108,7 +108,7 @@
           "--keep_going",
           "--build_tag_filters=+verilator,-nightly_test",
           "--test_tag_filters=+verilator,-nightly_test",
-          "--test_output=streamed"
+          "--test_output=errors"
         ],
         "driver_options": {
           "@type": "pw.build.proto.BazelDriverOptions",
@@ -129,7 +129,7 @@
           "--keep_going",
           "--build_tag_filters=+emulator,-disabled",
           "--test_tag_filters=+emulator,-disabled",
-          "--test_output=streamed"
+          "--test_output=errors"
         ],
         "driver_options": {
           "@type": "pw.build.proto.BazelDriverOptions",
@@ -170,7 +170,7 @@
           "--keep_going",
           "--build_tag_filters=+qemu",
           "--test_tag_filters=+qemu",
-          "--test_output=streamed"
+          "--test_output=errors"
         ],
         "driver_options": {
           "@type": "pw.build.proto.BazelDriverOptions",
@@ -191,7 +191,7 @@
           "--keep_going",
           "--config=virt_ast10x0",
           "--test_tag_filters=-hardware,-do_not_run_test",
-          "--test_output=streamed"
+          "--test_output=errors"
         ],
         "driver_options": {
           "@type": "pw.build.proto.BazelDriverOptions",

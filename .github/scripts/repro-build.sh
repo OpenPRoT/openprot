@@ -20,13 +20,9 @@ bazel --nosystem_rc --nohome_rc build \
     --platforms="${RELEASE_PLATFORM}" \
     ${RELEASE_TARGETS}
 
-# cquery inherits the `test` rc settings (--platform_suffix=test,
-# enable_tests=true); reset them so the paths match the build above.
 bazel --nosystem_rc --nohome_rc cquery \
     --config=release \
     --platforms="${RELEASE_PLATFORM}" \
-    --platform_suffix= \
-    --@pigweed//pw_kernel:enable_tests=false \
     --output=files \
     ${RELEASE_TARGETS} \
   | sort -u > "${out}.paths"
