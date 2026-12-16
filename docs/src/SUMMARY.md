@@ -36,6 +36,7 @@
   * [Pigweed Integration Overview](./design/pigweed-overview.md)
   * [pw_kernel IPC](./design/pw-kernel-ipc.md)
   * [Thread Priorities](./design/thread-priorities.md)
+  * [Supervision](./design/supervision.md)
   * [MMIO Policy](./design/mmio.md)
   * [OCP Recovery: the eRoT as Device](./design/ocp-recovery-device.md)
   * [OCP Recovery: the eRoT as Recovery Agent](./design/ocp-recovery-agent.md)
