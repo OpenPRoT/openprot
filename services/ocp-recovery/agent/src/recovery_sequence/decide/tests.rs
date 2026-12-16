@@ -18,10 +18,10 @@ use crate::script::{prot_cap_with_response_time, BusFault, VecImage};
 use crate::{
     ActivationCount, AgentError, FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress,
     FifoPushWait, ImageLookup, ImageSizeAlignment, MaxActivationCount, RecoveryImageSource,
-    RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress, SequenceWait,
+    RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress, SequenceWait, StepError,
 };
 
-type StepResult = Result<SequenceProgress, SequenceError<BusFault>>;
+type StepResult = Result<SequenceProgress, StepError<BusFault>>;
 
 /// The component memory space of the sequence. No row writes a register, so
 /// any value serves.
@@ -69,7 +69,11 @@ fn to_done(outcome: SequenceOutcome) -> (Phase, StepResult) {
 }
 
 fn to_ended(error: SequenceError<BusFault>) -> (Phase, StepResult) {
-    (Phase::EndedWithError, Err(error))
+    (Phase::EndedWithError, Err(StepError::Ended(error)))
+}
+
+fn repeating(error: SequenceError<BusFault>) -> StepResult {
+    Err(StepError::Repeating(error))
 }
 
 #[test]
@@ -112,7 +116,7 @@ fn decide_after_each_prot_cap_read_returns_the_transition_and_stores_max_respons
         error: BusFault,
     };
     let access_failed = || Observation::AccessFailed(access());
-    let register = || Err(SequenceError::Register(access()));
+    let register = || repeating(SequenceError::Register(access()));
     let missing = |bits| to_ended(SequenceError::MissingCapabilities(bits));
     let stored = Some(RESPONSE_TIME);
     #[rustfmt::skip]
@@ -179,7 +183,7 @@ fn decide_after_the_first_device_status_read_returns_the_transition_for_each_sta
         (status(S::BootFailure(REASON)),      to_done(SequenceOutcome::DeviceFailed { state: S::BootFailure(REASON) })),
         (status(S::FatalError),               to_done(SequenceOutcome::DeviceFailed { state: S::FatalError })),
         (with_protocol_error,                 (Phase::ReadProtCapForPush,  CONTINUE)),
-        (Observation::AccessFailed(access()), (read,                       Err(SequenceError::Register(access())))),
+        (Observation::AccessFailed(access()), (read,                       repeating(SequenceError::Register(access())))),
     ];
     let source = NoImages;
     for (row, (observation, (next, result))) in rows.into_iter().enumerate() {
@@ -222,7 +226,7 @@ fn decide_after_each_recovery_ctrl_write_returns_the_transition_and_the_activati
     let rows = [
         // phase                    observation                          next phase                           step result      activation count
         (write(DO_NOT_ACTIVATE),    Observation::RecoveryCtrlWritten,    (confirm(DO_NOT_ACTIVATE),           CONTINUE),       none),
-        (write(DO_NOT_ACTIVATE),    access_failed(),                     (write(DO_NOT_ACTIVATE),             Err(register)),  none),
+        (write(DO_NOT_ACTIVATE),    access_failed(),                     (write(DO_NOT_ACTIVATE),             repeating(register)),  none),
         (write(ACTIVATE),           Observation::RecoveryCtrlWritten,    (confirm(ACTIVATE),                  CONTINUE),       none),
         (write(ACTIVATE),           access_failed(),                     to_ended(at_activation),                              none),
         (confirm(DO_NOT_ACTIVATE),  access_failed(),                     to_ended(register),                                   none),
@@ -281,7 +285,14 @@ fn decide_from_the_recovery_status_read_to_the_activation_write_returns_the_tran
         image: index,
     };
     let lookup = Observation::Image;
-    let push = Observation::Push;
+    let push = |result| Observation::Push {
+        result,
+        failed: false,
+    };
+    let failed_push = |result| Observation::Push {
+        result,
+        failed: true,
+    };
     let below_limit = ActivationCount::NONE;
     // `at_limit` is the count after the activation that `MAX_ACTIVATIONS`
     // allows.
@@ -310,8 +321,8 @@ fn decide_from_the_recovery_status_read_to_the_activation_write_returns_the_tran
         (Phase::PushImage,                below_limit,       push(Ok(FifoPushProgress::ChunkWritten(chunk))),      (Phase::PushImage,                            Ok(SequenceProgress::ChunkWritten(chunk)))),
         (Phase::PushImage,                below_limit,       push(Ok(FifoPushProgress::Waiting(fifo_not_empty))),  (Phase::PushImage,                            Ok(SequenceProgress::Waiting(SequenceWait::PushImage(fifo_not_empty))))),
         (Phase::PushImage,                below_limit,       push(Ok(FifoPushProgress::Pushed)),                   (Phase::WaitForRecoveryPending,               CONTINUE)),
-        (Phase::PushImage,                below_limit,       push(Err(FifoPushError::Register(access()))),         (Phase::PushImage,                            Err(SequenceError::Push(FifoPushError::Register(access()))))),
-        (Phase::PushImage,                below_limit,       push(Err(FifoPushError::PushFailed)),                 to_ended(SequenceError::SequenceEnded)),
+        (Phase::PushImage,                below_limit,       push(Err(FifoPushError::Register(access()))),         (Phase::PushImage,                            repeating(SequenceError::Push(FifoPushError::Register(access()))))),
+        (Phase::PushImage,                below_limit,       failed_push(Err(FifoPushError::Register(access()))),  to_ended(SequenceError::Push(FifoPushError::Register(access())))),
         (Phase::WaitForRecoveryPending,   below_limit,       pending,                                              (Phase::WriteRecoveryCtrl(ACTIVATE),          CONTINUE)),
     ];
     let source = NoImages;
@@ -350,7 +361,7 @@ fn decide_with_an_observation_the_phase_does_not_accept_returns_sequence_ended()
         let transition = from_source(&source).decide(phase, observation);
         let expected = Transition {
             next: Phase::EndedWithError,
-            result: Err(SequenceError::SequenceEnded),
+            result: Err(StepError::Ended(SequenceError::SequenceEnded)),
         };
         assert_eq!(transition, expected, "phase {phase:?}");
     }
@@ -416,7 +427,7 @@ fn decide_in_wait_for_recovery_status_without_an_image_request_returns_the_trans
         (one,                status(R::InvalidComponentAddressSpace),     failed(R::InvalidComponentAddressSpace)),
         (none,               status(R::NotInRecoveryMode),                waiting(R::NotInRecoveryMode)),
         (one,                status(R::BootingRecoveryImage),             waiting(R::BootingRecoveryImage)),
-        (none,               Observation::AccessFailed(access()),         (wait,       Err(SequenceError::Register(access())))),
+        (none,               Observation::AccessFailed(access()),         (wait,       repeating(SequenceError::Register(access())))),
     ];
     let source = NoImages;
     for (row, (activation_count, observation, (next, result))) in rows.into_iter().enumerate() {
@@ -458,7 +469,7 @@ fn decide_in_wait_for_recovery_pending_and_both_activate_reads_returns_the_trans
         })
     };
     let register = |command| {
-        Err(SequenceError::Register(AgentError::Access {
+        repeating(SequenceError::Register(AgentError::Access {
             command,
             error: BusFault,
         }))
