@@ -4,7 +4,10 @@
 // System config of the OpenPRoT runtime image for the Caliptra MCU. The
 // services of the image are the processes of the `services` app:
 //
-//   i3c_server   -- owns the I3C peripheral and its interrupt.
+//   supervisor     -- waits for any of the other five to end and then asks
+//                     the kernel to shut down, so that the image reports a
+//                     fatal firmware error and stops.
+//   i3c_server     -- owns the I3C peripheral and its interrupt.
 //   mctp_server    -- runs the MCTP router over the i3c server and serves
 //                     MCTP clients on the channel handlers "mctp" and
 //                     "mctp_control".
@@ -18,6 +21,10 @@
 // The sources of the SPDM responder are in //product/caliptra_mcu/spdm, those
 // of the system info server in //product/caliptra_mcu/system_info, and those
 // of the other processes in //product/caliptra_mcu/tests/mctp_i3c.
+//
+// The position of a process in the list is its process ID, which the SoC
+// reads when the supervisor reports that the process ended. A new process
+// goes at the end. See docs/src/design/caliptra-mcu/supervision.md.
 //
 // Addresses are rendered per platform (emulator or FPGA) from upstream
 // caliptra-mcu-sw's memory maps by `veer_system_config`:
@@ -38,7 +45,7 @@
   },
   kernel: {
     flash_start_address: @KERNEL_FLASH_START@,
-    flash_size_bytes: 0x11000,
+    flash_size_bytes: 0x12000,
     ram_start_address: @KERNEL_RAM_START@,
     ram_size_bytes: 0x8000,
     interrupt_table: {
@@ -53,8 +60,29 @@
   apps: [
     {
       name: "services",
-      flash_size_bytes: 0x2f000,
+      flash_size_bytes: 0x2e000,
       processes: [
+        {
+          name: "supervisor",
+          ram_size_bytes: 0x1000,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            // linked_process is the name in the #[process_entry] of the process.
+            { name: "i3c_server_process", type: "process", linked_process: "i3c_server" },
+            { name: "mctp_server_process", type: "process", linked_process: "mctp_server" },
+            { name: "spdm_responder_process", type: "process", linked_process: "spdm_responder" },
+            { name: "mctp_control_process", type: "process", linked_process: "mctp_control" },
+            { name: "system_info_server_process", type: "process", linked_process: "system_info_server" },
+            {
+              // Above every service, so that the supervisor runs as soon as
+              // a service ends. It calls no service and no service calls it.
+              type: "thread",
+              name: "supervisor_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level25",
+            },
+          ],
+        },
         {
           name: "i3c_server",
           ram_size_bytes: 0x4000,

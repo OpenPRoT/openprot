@@ -138,6 +138,22 @@ error that they cannot handle. `i3c_server` and `mctp_server` ask with the
 `mctp_control` asks with its own code, in the module `MC`, when its endpoint
 ID is refused, and with a `KE` code when its listener fails.
 
+A service that faults cannot ask: the kernel ends the process and the other
+processes run on. The `supervisor` process of the image holds a `process`
+object for each service and waits for any of them to end. It then joins the
+service and asks for a shutdown with a code in the module `SV` of
+`util/error`, which has the reason in bits 15 to 8 (1 if the service exited,
+2 if it faulted or was terminated) and the process ID of the service in bits
+7 to 0. The process ID is the position of the process in `system.json5.tmpl`:
+0 is `supervisor`, 1 is `i3c_server`, 2 is `mctp_server` and 3 is
+`mctp_control`. The thread in the details is that of the supervisor. The
+supervisor starts no service again. Its loop is the crate
+`services/supervisor/fail-stop`.
+
+The supervisor sees that a service ended. It does not see a service that
+runs on without making progress, and a panic is such a case: the panic
+handler that Pigweed generates for the app is an empty loop.
+
 ### Fatal error codes
 
 | `FW_ERROR_FATAL` | Meaning | `FW_EXTENDED_ERROR_INFO` |
@@ -295,11 +311,13 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
 | `//product/caliptra_mcu/tests/shutdown:shutdown_test` | An image with the `shutdown` function of the runtime image and one process, which calls `debug_shutdown`. The test program reads the fatal code and the details from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
 | `//product/caliptra_mcu/tests/service_stop:service_stop_test` | An image with the `shutdown` function of the runtime image, the MCTP control responder of the runtime image, and a process in place of the MCTP server that refuses its requests. The responder cannot set its endpoint ID. The test program reads the fatal code, the code of the responder and the name of its thread from the MCI, then checks that the watchdog is stopped. |
+| `//product/caliptra_mcu/tests/fail_stop:faulter_test` and `:quitter_test` | Two images with the `shutdown` function of the runtime image, the loop of its supervisor and one other process. In the first the process executes an illegal instruction, and in the second it returns from its entry. The process ends after the wait of the supervisor has reached its deadline several times. The test program reads the fatal code, the code of the supervisor and the name of its thread from the MCI, then checks that the watchdog is stopped. |
+| `//util/error:error_test` | The code that the supervisor reports, with the reason and the process ID. It runs on the build machine. |
 
 The test program of the runtime test runs outside the MCU and reaches the
 MCI registers through the hardware model of caliptra-mcu-sw, as those of the
-shutdown and service-stop tests do. The last four tests have an `_emulator`
-and an `_fpga` target each:
+shutdown, service-stop and fail-stop tests do. Each of these tests, and the
+MCI driver test on the MCU, has an `_emulator` and an `_fpga` target:
 
 ```bash
 bazel test //product/caliptra_mcu/chip/peripherals:mci_test
@@ -322,5 +340,11 @@ The tests have these limits:
   images of their own.
 - The service-stop test covers one error of `mctp_control`. No test makes
   `i3c_server` or `mctp_server` end with an error.
+- No test makes a service of the runtime image fault or exit. The fail-stop
+  tests run the loop of its supervisor in images of their own. The runtime
+  test checks that the image still starts and answers with the supervisor in
+  it.
+- No test makes a supervised process end by a termination, or makes a syscall
+  of the supervisor fail.
 - None of these tests resets the subsystem after the image has stopped to
   check what the image logs and acknowledges when it starts again.

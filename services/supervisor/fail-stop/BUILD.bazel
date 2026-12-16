@@ -1,0 +1,24 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
+
+# The loop of a supervisor that stops the image when a process ends. It makes
+# pw_kernel syscalls, so the loop is verified on a target.
+rust_library(
+    name = "supervisor_fail_stop",
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = KERNEL_TARGET_COMPATIBLE_WITH,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//util/error",
+        "//util/shutdown",
+        "@pigweed//pw_kernel/syscall:exit_status",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)

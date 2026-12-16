@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:multi_process_app.bzl", "multi_process_app")
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
@@ -22,10 +23,12 @@ veer_system_image(
 
 # The services of the image: MCTP over I3C, the SPDM responder and the
 # system info server. The I3C server, the MCTP server and the MCTP control
-# responder are the processes of //product/caliptra_mcu/tests/mctp_i3c.
+# responder are the processes of //product/caliptra_mcu/tests/mctp_i3c. The
+# supervisor stops the image when one of them ends.
 multi_process_app(
     name = "services",
     processes = [
+        ":supervisor",
         "//product/caliptra_mcu/tests/mctp_i3c:i3c_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_control",
@@ -33,6 +36,18 @@ multi_process_app(
         "//product/caliptra_mcu/system_info:system_info_server",
     ],
     tags = ["kernel"],
+)
+
+rust_process(
+    name = "supervisor",
+    srcs = ["supervisor.rs"],
+    codegen_crate_name = "supervisor_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        "//services/supervisor/fail-stop:supervisor_fail_stop",
+        "@pigweed//pw_kernel/userspace",
+    ],
 )
 
 target_linker_script(
