@@ -74,7 +74,7 @@ fn a_first_prot_cap_without_the_status_bit_ends_the_sequence_with_missing_capabi
         run([
             (
                 Some(prot_cap_read(reported)),
-                Err(SequenceError::MissingCapabilities(
+                ended_with(SequenceError::MissingCapabilities(
                     RecoverySequence::CAPABILITIES_FOR_STATUS,
                 )),
             ),
@@ -98,7 +98,7 @@ fn a_second_prot_cap_without_a_push_bit_ends_the_sequence_with_missing_capabilit
                 Some(prot_cap_read(
                     RecoverySequence::CAPABILITIES_FOR_PUSH.difference(missing),
                 )),
-                Err(SequenceError::MissingCapabilities(missing)),
+                ended_with(SequenceError::MissingCapabilities(missing)),
             ),
             (None, ended()),
         ]);
@@ -157,7 +157,7 @@ fn max_response_time_holds_the_time_of_a_prot_cap_with_a_missing_bit() {
     const TIME: MaxResponseTime = MaxResponseTime { exponent: 10 };
     let sequence = run([(
         Some(prot_cap_read_with_time(Capabilities::empty(), TIME)),
-        Err(SequenceError::MissingCapabilities(
+        ended_with(SequenceError::MissingCapabilities(
             RecoverySequence::CAPABILITIES_FOR_STATUS,
         )),
     )]);
@@ -234,7 +234,7 @@ fn a_failure_state_before_the_first_activation_keeps_the_sequence_waiting() {
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::RecoveryStatus,
             )),
-            Err(access_failed(RecoveryCommand::RecoveryStatus)),
+            repeating(access_failed(RecoveryCommand::RecoveryStatus)),
         ),
         request,
     ]);
@@ -328,7 +328,7 @@ fn a_protocol_error_after_each_recovery_ctrl_write_ends_the_sequence_with_protoc
                     ReportedState::RecoveryMode(RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED),
                     ProtocolError::UnsupportedParameter,
                 )),
-                Err(SequenceError::Protocol {
+                ended_with(SequenceError::Protocol {
                     activation,
                     error: ProtocolError::UnsupportedParameter,
                 }),
@@ -349,7 +349,7 @@ fn device_status_bus_fault_after_the_first_recovery_ctrl_write_ends_the_sequence
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::DeviceStatus,
             )),
-            Err(access_failed(RecoveryCommand::DeviceStatus)),
+            ended_with(access_failed(RecoveryCommand::DeviceStatus)),
         ),
         (None, ended()),
     ]);
@@ -364,7 +364,7 @@ fn first_recovery_ctrl_write_bus_fault_then_the_write_repeats() {
         Some(ExpectedRegisterAccess::BusFault(
             RecoveryCommand::RecoveryCtrl,
         )),
-        Err(access_failed(RecoveryCommand::RecoveryCtrl)),
+        repeating(access_failed(RecoveryCommand::RecoveryCtrl)),
     ));
     // The repeated write and the steps after the write, as in
     // `until_request`.
@@ -380,7 +380,7 @@ fn activation_write_bus_fault_ends_the_sequence_with_register_at_activation() {
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::RecoveryCtrl,
             )),
-            Err(access_failed_at_activation(RecoveryCommand::RecoveryCtrl)),
+            ended_with(access_failed_at_activation(RecoveryCommand::RecoveryCtrl)),
         ),
         (None, ended()),
     ]);
@@ -410,7 +410,7 @@ fn chunk_write_bus_fault_ends_the_sequence_with_push_access() {
         Some(ExpectedRegisterAccess::BusFault(
             RecoveryCommand::IndirectFifoData,
         )),
-        Err(SequenceError::Push(FifoPushError::Register(
+        ended_with(SequenceError::Push(FifoPushError::Register(
             AgentError::Access {
                 command: RecoveryCommand::IndirectFifoData,
                 error: BusFault,
@@ -553,7 +553,7 @@ fn a_push_step_without_a_stored_push_returns_inconsistent_then_sequence_ended() 
     let mut scratch = [0u8; SCRATCH_BYTES];
     assert_eq!(
         sequence.step(&mut device, &mut scratch),
-        Err(SequenceError::Inconsistent),
+        ended_with(SequenceError::Inconsistent),
         "the push step without a stored push"
     );
     assert!(sequence.has_ended(), "`Inconsistent` ended the sequence");
@@ -661,7 +661,7 @@ fn has_ended_returns_true_after_done() {
 fn has_ended_returns_true_after_missing_capabilities() {
     let sequence = run([(
         Some(prot_cap_read(Capabilities::empty())),
-        Err(SequenceError::MissingCapabilities(
+        ended_with(SequenceError::MissingCapabilities(
             RecoverySequence::CAPABILITIES_FOR_STATUS,
         )),
     )]);

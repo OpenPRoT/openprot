@@ -62,9 +62,12 @@ const _: () = assert!(
             .bits()
 );
 
+/// The result of 1 [`RecoverySequence::step`] with the error type of
+/// [`ScriptedDevice`].
+pub(super) type StepResult = Result<SequenceProgress, StepError<BusFault>>;
+
 /// The result of a step that makes the next access.
-pub(super) const CONTINUE: Result<SequenceProgress, SequenceError<BusFault>> =
-    Ok(SequenceProgress::Continue);
+pub(super) const CONTINUE: StepResult = Ok(SequenceProgress::Continue);
 
 // ========================================================================
 // Step results
@@ -72,26 +75,34 @@ pub(super) const CONTINUE: Result<SequenceProgress, SequenceError<BusFault>> =
 
 /// The result of a step that reads a state the sequence waits to
 /// change.
-pub(super) fn waiting(wait: SequenceWait) -> Result<SequenceProgress, SequenceError<BusFault>> {
+pub(super) fn waiting(wait: SequenceWait) -> StepResult {
     Ok(SequenceProgress::Waiting(wait))
 }
 
 /// The result of a step at or after the end of the sequence with
 /// `outcome`.
-pub(super) fn done(outcome: SequenceOutcome) -> Result<SequenceProgress, SequenceError<BusFault>> {
+pub(super) fn done(outcome: SequenceOutcome) -> StepResult {
     Ok(SequenceProgress::Done(outcome))
 }
 
 /// The result of a step that reads `state` from a Device that failed.
-pub(super) fn device_failed(
-    state: ReportedState,
-) -> Result<SequenceProgress, SequenceError<BusFault>> {
+pub(super) fn device_failed(state: ReportedState) -> StepResult {
     done(SequenceOutcome::DeviceFailed { state })
 }
 
 /// The result of a step after an error that ended the sequence.
-pub(super) fn ended() -> Result<SequenceProgress, SequenceError<BusFault>> {
-    Err(SequenceError::SequenceEnded)
+pub(super) fn ended() -> StepResult {
+    ended_with(SequenceError::SequenceEnded)
+}
+
+/// The result of a step that ends the sequence with `error`.
+pub(super) fn ended_with(error: SequenceError<BusFault>) -> StepResult {
+    Err(StepError::Ended(error))
+}
+
+/// The result of a step whose access the next step repeats.
+pub(super) fn repeating(error: SequenceError<BusFault>) -> StepResult {
+    Err(StepError::Repeating(error))
 }
 
 /// The error of a step whose access to `command` fails with
@@ -162,10 +173,7 @@ pub(super) fn recovery_ctrl_write(activation: u8) -> ExpectedRegisterAccess {
 
 /// 1 step of a test: the access the step makes, or `None` for a step
 /// without access, and the result the step returns.
-pub(super) type ScriptedStep = (
-    Option<ExpectedRegisterAccess>,
-    Result<SequenceProgress, SequenceError<BusFault>>,
-);
+pub(super) type ScriptedStep = (Option<ExpectedRegisterAccess>, StepResult);
 
 /// The steps from the first `PROT_CAP` read to the `DEVICE_STATUS` read
 /// of `RecoveryMode`, before the read in `ReadProtCapForPush`. The
@@ -336,7 +344,7 @@ pub(super) fn max_transfer_below_fifo_size_steps() -> Vec<ScriptedStep> {
                 fifo_size(FIFO_SIZE_ENTRY_COUNT),
                 max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
             )),
-            Err(SequenceError::Push(
+            repeating(SequenceError::Push(
                 FifoPushError::MaxTransferSizeBelowFifoSize {
                     max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
                     fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
@@ -477,7 +485,7 @@ pub(super) fn prot_cap_that_does_not_parse() -> ScriptedStep {
             RecoveryCommand::ProtCap,
             zeros.to_vec(),
         )),
-        Err(SequenceError::Register(AgentError::Response(
+        repeating(SequenceError::Register(AgentError::Response(
             ResponseError::ProtCapMagicMismatch([0; PROT_CAP_MAGIC.len()]),
         ))),
     )
@@ -541,10 +549,7 @@ pub(super) fn from_source_with(
 
 /// The steps after an activation up to the `RECOVERY_STATUS` read that
 /// requests the image at `requested`, which returns `result`.
-pub(super) fn next_request(
-    requested: u8,
-    result: Result<SequenceProgress, SequenceError<BusFault>>,
-) -> Vec<ScriptedStep> {
+pub(super) fn next_request(requested: u8, result: StepResult) -> Vec<ScriptedStep> {
     vec![
         (
             Some(recovery_status(

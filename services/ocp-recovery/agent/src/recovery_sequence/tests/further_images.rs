@@ -46,7 +46,7 @@ fn an_unknown_index_ends_the_sequence_with_no_image_for_index() {
     let mut steps = until_activation();
     steps.extend(next_request(
         1,
-        Err(SequenceError::NoImageForIndex(index(1))),
+        ended_with(SequenceError::NoImageForIndex(index(1))),
     ));
     steps.push((None, ended()));
     let sequence = run_sequence(from_source(&source), steps);
@@ -87,7 +87,7 @@ fn an_image_size_the_push_refuses_ends_the_sequence_with_image_size() {
     let mut steps = until_activation();
     steps.extend(next_request(
         1,
-        Err(SequenceError::ImageSize {
+        ended_with(SequenceError::ImageSize {
             index: index(1),
             error: size_error,
         }),
@@ -112,7 +112,7 @@ fn new_passes_the_alignment_to_the_push_and_ends_with_image_size() {
     steps.extend([
         (
             request,
-            Err(SequenceError::ImageSize {
+            ended_with(SequenceError::ImageSize {
                 index: index(0),
                 error: size_error,
             }),
@@ -135,7 +135,7 @@ fn a_request_after_the_max_activation_count_ends_the_sequence_with_activation_li
     let mut steps = until_activation();
     steps.extend(next_request(
         1,
-        Err(SequenceError::ActivationLimit(index(1))),
+        ended_with(SequenceError::ActivationLimit(index(1))),
     ));
     steps.push((None, ended()));
     let sequence = run_sequence(
@@ -161,7 +161,7 @@ fn a_repeated_request_counts_toward_the_limit_and_ends_with_activation_limit() {
     }
     steps.extend(next_request(
         0,
-        Err(SequenceError::ActivationLimit(index(0))),
+        ended_with(SequenceError::ActivationLimit(index(0))),
     ));
     steps.push((None, ended()));
     let sequence = run_sequence(from_source(&source), steps);
@@ -191,7 +191,10 @@ fn a_limit_of_0_refuses_the_first_request_with_activation_limit_before_the_looku
     for sequence in sequences {
         let (mut steps, request) = until_request_read();
         steps.extend([
-            (request, Err(SequenceError::ActivationLimit(index(0)))),
+            (
+                request,
+                ended_with(SequenceError::ActivationLimit(index(0))),
+            ),
             (None, ended()),
         ]);
         run_sequence(sequence, steps);
@@ -239,7 +242,10 @@ fn an_unknown_index_at_the_first_request_ends_the_sequence_with_no_image_for_ind
     let source = TestSource::new([(1, FURTHER_IMAGE.as_slice())]);
     let (mut steps, request) = until_request_read();
     steps.extend([
-        (request, Err(SequenceError::NoImageForIndex(index(0)))),
+        (
+            request,
+            ended_with(SequenceError::NoImageForIndex(index(0))),
+        ),
         (None, ended()),
     ]);
     let sequence = run_sequence(from_source(&source), steps);
