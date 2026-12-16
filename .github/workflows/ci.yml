@@ -155,7 +155,14 @@ jobs:
     - name: Run cargo deny checks
       run: cd third_party/crates_io && cargo deny check
 
+  semgrep:
+    name: Semgrep
+    needs: presubmit
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.186.0@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
     - name: Run semgrep security scan
-      uses: returntocorp/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
-      with:
-        config: p/rust
+      run: semgrep scan --config p/rust --error --metrics=off
