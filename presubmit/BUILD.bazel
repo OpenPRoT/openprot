@@ -35,6 +35,20 @@ pw_py_test(
 )
 
 pw_py_binary(
+    name = "gen_sbom",
+    srcs = ["gen_sbom.py"],
+    main = "gen_sbom.py",
+)
+
+pw_py_test(
+    name = "gen_sbom_test",
+    srcs = ["gen_sbom_test.py"],
+    imports = [".."],
+    main = "gen_sbom_test.py",
+    deps = [":gen_sbom"],
+)
+
+pw_py_binary(
     name = "lockfile_check",
     srcs = ["lockfile_check.py"],
     main = "lockfile_check.py",
