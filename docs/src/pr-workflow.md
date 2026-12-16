@@ -6,9 +6,9 @@ pull request.
 [Contributing](contributing.md) and
 [Development Process](development-process.md) define what the project requires:
 the CLA, the RFC process for large changes, and fork-and-PR. CI runs
-`./pw presubmit`, `./pw ci` and `./pw default` on every pull request
-([Usage](usage.md) describes them), and the `main` ruleset requires linear
-history.
+`./pw presubmit`, `./pw ci`, and `./pw build caliptra_fpga_build` on every pull
+request ([Usage](usage.md) describes them), and the `main` ruleset requires
+linear history.
 
 The rest of this page describes how the maintainers who wrote it work. Several
 steps assume that an AI coding agent drafted part of the change.
@@ -64,8 +64,8 @@ to `upstream` (or `tracking`, its old name), a push of such a branch goes to
 
 - Run `bazel test` on the targets the change touches. [Usage](usage.md) has the
   tag filters for wildcard runs.
-- `./pw ci` runs what the CI `Test` job runs: the host tests and the QEMU and
-  Caliptra emulator tests.
+- `./pw ci` runs what the CI `Test and Build` job runs: the host tests, QEMU
+  and Caliptra emulator tests, and wildcard build.
 - Add tests for the error paths of the change as well as the success path.
 - Firmware code is panic-free; see [Coding Style](coding-style.md). When adding
   a system image, add a `rust_binary_no_panics_test` for it in the same
@@ -74,9 +74,9 @@ to `upstream` (or `tracking`, its old name), a push of such a branch goes to
 ### VeeR tests on the FPGA
 
 Each test under `product/caliptra_mcu/tests/` has an `_emulator` and an `_fpga` target.
-`./pw ci` runs the `_emulator` targets and builds the FPGA images. CI has no
-board, so an `_fpga` test runs only when someone runs it by hand on a VCK190
-board.
+`./pw ci` runs the `_emulator` targets, and `./pw build caliptra_fpga_build`
+builds the FPGA images. CI has no board, so an `_fpga` test runs only when
+someone runs it by hand on a VCK190 board.
 
 Run both targets for a change to code that runs on VeeR: drivers, services,
 `system.json5` files, the pinned Caliptra versions or the bitstream. Run the
