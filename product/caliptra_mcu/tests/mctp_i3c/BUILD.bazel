@@ -80,8 +80,11 @@ rust_process(
         "//product/caliptra_mcu/chip/peripherals/i3c",
         "//services/i3c/server:i3c_server",
         "//services/i3c/server-runtime:i3c_server_runtime",
+        "//util/error",
+        "//util/shutdown",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
     ],
 )
 
@@ -99,7 +102,9 @@ rust_process(
         "//services/mctp/server:mctp_server_lib",
         "//services/mctp/server-runtime:mctp_server_runtime",
         "//services/mctp/transport-i3c:mctp_transport_i3c",
+        "//util/error",
         "//util/pec_zbc",
+        "//util/shutdown",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
@@ -135,8 +140,11 @@ rust_process(
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
         "//services/mctp/control:mctp_control",
+        "//util/error",
+        "//util/shutdown",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
         "@rust_crates//:mctp-lib",
     ],
 )
