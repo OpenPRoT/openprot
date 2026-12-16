@@ -16,12 +16,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-and-deploy:
-    name: Build and Deploy to GitHub Pages
+  build:
+    name: Build GitHub Pages
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -47,6 +44,14 @@ jobs:
       with:
         path: ${{ steps.build-docs.outputs.path }}
 
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
     - name: Deploy to GitHub Pages
       id: deployment
       uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
