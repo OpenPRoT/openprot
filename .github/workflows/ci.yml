@@ -74,40 +74,39 @@ jobs:
 
   security-audit:
     name: Security Audit
-    needs: presubmit
     runs-on: ubuntu-latest
+    env:
+      # Keep cargo metadata on stable instead of downloading the nightly
+      # toolchain named in rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: stable
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-    # This installs stable only to get rustup. The steps below run in the
-    # checkout, so rustup then switches to the nightly that rust-toolchain.toml
-    # names, and cargo-audit and cargo-deny are built and run with that nightly.
-    # presubmit/rust_toolchain_check.py keeps that file in step with Bazel's rustc.
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      with:
-        components: clippy
 
-    - name: Cache cargo registry
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+    - name: Install cargo-audit and cargo-deny
+      run: |
+        mkdir -p "${HOME}/.local/bin"
+        curl -fsSL -o /tmp/cargo-audit.tgz \
+          https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz
+        echo "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428  /tmp/cargo-audit.tgz" | sha256sum -c -
+        tar -xzf /tmp/cargo-audit.tgz -C "${HOME}/.local/bin" --strip-components=1 \
+          cargo-audit-x86_64-unknown-linux-musl-v0.22.2/cargo-audit
 
-    - name: Install cargo-audit
-      run: cargo install cargo-audit --version 0.22.2 --locked
+        curl -fsSL -o /tmp/cargo-deny.tar.gz \
+          https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.0/cargo-deny-0.19.0-x86_64-unknown-linux-musl.tar.gz
+        echo "0e8c2aa59128612c90d9e09c02204e912f29a5b8d9a64671b94608cbe09e064f  /tmp/cargo-deny.tar.gz" | sha256sum -c -
+        tar -xzf /tmp/cargo-deny.tar.gz -C "${HOME}/.local/bin" --strip-components=1 \
+          cargo-deny-0.19.0-x86_64-unknown-linux-musl/cargo-deny
 
-    - name: Install cargo-deny
-      run: cargo install cargo-deny --version 0.19.0 --locked
+        echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
     - name: Run security audit
-      run: cd third_party/crates_io; cargo audit
+      run: cd third_party/crates_io && cargo audit
 
     - name: Run cargo deny checks
-      run: cd third_party/crates_io; cargo deny check
+      run: cd third_party/crates_io && cargo deny check
 
     - name: Run semgrep security scan
       uses: returntocorp/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
