@@ -241,11 +241,12 @@ pub enum SequenceError<E> {
     /// A step got a result that the phase does not accept, or a push step
     /// found no stored push, which means a bug in [`RecoverySequence`].
     /// The step ends the sequence with `Inconsistent` and may have made an
-    /// access in the same call. Every later step returns
-    /// [`SequenceError::SequenceEnded`] without an access.
+    /// access in the same call. Every later step returns [`StepError::Ended`]
+    /// with [`SequenceError::SequenceEnded`] without an access.
     Inconsistent,
     /// An earlier step ended the sequence with an error. A step after that
-    /// error makes no access and returns `SequenceEnded`.
+    /// error makes no access and returns `StepError::Ended` with
+    /// `SequenceEnded`.
     SequenceEnded,
 }
 
@@ -292,6 +293,30 @@ impl<E: core::fmt::Display> core::fmt::Display for SequenceError<E> {
 }
 
 impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for SequenceError<E> {}
+
+/// The error of a failed [`RecoverySequence::step`], and whether the step
+/// ended the sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepError<E> {
+    /// The step ended the sequence with the error. Every later step makes no
+    /// access and returns `Ended` with [`SequenceError::SequenceEnded`].
+    Ended(SequenceError<E>),
+    /// The sequence keeps the phase, and the next step repeats the step that
+    /// failed. The sequence counts no repeats, so the caller bounds the
+    /// repeats or the time they take.
+    Repeating(SequenceError<E>),
+}
+
+impl<E: core::fmt::Display> core::fmt::Display for StepError<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Ended(error) => write!(f, "sequence ended: {error}"),
+            Self::Repeating(error) => write!(f, "step repeats: {error}"),
+        }
+    }
+}
+
+impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for StepError<E> {}
 
 /// The access the next [`RecoverySequence::step`] makes, or the end of the
 /// sequence.
@@ -461,14 +486,14 @@ enum Phase {
 /// `run_with_retries` calls `run` again, up to `MAX_RETRY_COUNT` times, and
 /// `RecoverySequence::step` repeats the access that failed. When `has_ended`
 /// returns `true`, `run_with_retries` returns the error, and every later
-/// `RecoverySequence::step` returns [`SequenceError::SequenceEnded`]. When
-/// `run` returns an error after the `MAX_RETRY_COUNT` retries,
-/// `run_with_retries` returns that error.
+/// `RecoverySequence::step` returns [`StepError::Ended`] with
+/// [`SequenceError::SequenceEnded`]. When `run` returns an error after the
+/// `MAX_RETRY_COUNT` retries, `run_with_retries` returns that error.
 ///
 /// ```
 /// # use openprot_ocp_recovery_agent::{
-/// #     RecoverySequence, RegisterAccess, SequenceError, SequenceOutcome,
-/// #     SequenceProgress,
+/// #     RecoverySequence, RegisterAccess, SequenceOutcome, SequenceProgress,
+/// #     StepError,
 /// # };
 /// /// The scratch length in bytes, which caps the length of each chunk.
 /// const SCRATCH_BYTES: usize = 64;
@@ -478,7 +503,7 @@ enum Phase {
 /// fn run<R: RegisterAccess>(
 ///     sequence: &mut RecoverySequence<'_>,
 ///     regs: &mut R,
-/// ) -> Result<Option<SequenceOutcome>, SequenceError<R::Error>> {
+/// ) -> Result<Option<SequenceOutcome>, StepError<R::Error>> {
 ///     let mut scratch = [0u8; SCRATCH_BYTES];
 ///     for _ in 0..MAX_STEP_COUNT {
 ///         match sequence.step(regs, &mut scratch)? {
@@ -497,7 +522,7 @@ enum Phase {
 /// fn run_with_retries<R: RegisterAccess>(
 ///     sequence: &mut RecoverySequence<'_>,
 ///     regs: &mut R,
-/// ) -> Result<Option<SequenceOutcome>, SequenceError<R::Error>> {
+/// ) -> Result<Option<SequenceOutcome>, StepError<R::Error>> {
 ///     for _ in 0..MAX_RETRY_COUNT {
 ///         let result = run(sequence, regs);
 ///         // `Ok(None)`: `run` made `MAX_STEP_COUNT` steps without an error
@@ -617,7 +642,8 @@ impl<'a> RecoverySequence<'a> {
     /// `true` after a step returned [`SequenceProgress::Done`] or an error
     /// that ended the sequence. Every later step then makes no register
     /// access and returns `Done` with the same [`SequenceOutcome`], or
-    /// [`SequenceError::SequenceEnded`] after the error.
+    /// [`StepError::Ended`] with [`SequenceError::SequenceEnded`] after the
+    /// error.
     pub fn has_ended(&self) -> bool {
         // `Phase::action` returns `None` only for `Done` and `EndedWithError`.
         self.phase.action().is_none()
@@ -638,7 +664,9 @@ impl<'a> RecoverySequence<'a> {
     ///
     /// # Errors
     ///
-    /// `step` returns:
+    /// `step` returns [`StepError::Ended`] when the error ends the sequence,
+    /// and [`StepError::Repeating`] when the next step repeats the step that
+    /// failed. Both carry a [`SequenceError`]:
     ///
     /// - [`SequenceError::Register`]: an access outside the push fails, other
     ///   than the accesses that [`SequenceError::RegisterAtActivation`]
@@ -668,16 +696,13 @@ impl<'a> RecoverySequence<'a> {
     /// - [`SequenceError::SequenceEnded`]: an earlier step ended the
     ///   sequence with an error.
     ///
-    /// After an error the next step repeats the access that failed, except
-    /// after [`SequenceError::MissingCapabilities`],
-    /// [`SequenceError::Protocol`], [`SequenceError::NoImageForIndex`],
-    /// [`SequenceError::ImageSize`], [`SequenceError::ActivationLimit`],
-    /// [`SequenceError::Inconsistent`], a [`SequenceError::Push`] that ends
-    /// the push, [`SequenceError::RegisterAtActivation`], and a
-    /// [`SequenceError::Register`] from the `DEVICE_STATUS` read after a
-    /// `RECOVERY_CTRL` write without the activation. These errors end the
-    /// sequence, so [`RecoverySequence::has_ended`] returns `true` and every
-    /// later step returns [`SequenceError::SequenceEnded`].
+    /// `step` returns `Repeating` with [`SequenceError::Register`] for a
+    /// failed access, except for a failed `DEVICE_STATUS` read after a
+    /// `RECOVERY_CTRL` write without the activation. `step` also returns
+    /// `Repeating` with a [`SequenceError::Push`] whose error does not end the
+    /// push. `step` returns `Ended` with every other error. After `Ended`,
+    /// [`RecoverySequence::has_ended`] returns `true` and every later step
+    /// returns `Ended` with [`SequenceError::SequenceEnded`].
     ///
     /// After [`SequenceError::RegisterAtActivation`], the sequence cannot tell
     /// whether the Device applied the activation write, and
@@ -698,7 +723,7 @@ impl<'a> RecoverySequence<'a> {
         &mut self,
         regs: &mut R,
         scratch: &mut [u8],
-    ) -> Result<SequenceProgress, SequenceError<R::Error>> {
+    ) -> Result<SequenceProgress, StepError<R::Error>> {
         let transition = self.run_phase(self.phase, regs, scratch);
         let transition = self.run_select_image(transition, regs, scratch);
         self.phase = transition.next;

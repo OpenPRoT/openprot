@@ -14,7 +14,7 @@ use openprot_ocp_recovery_api::Capabilities;
 use super::{is_failure, Phase, RecoverySequence, SequenceOutcome, SequenceWait};
 use crate::{
     ActivationCount, AgentError, FifoImagePush, FifoPushError, FifoPushProgress, ImageLookup,
-    SequenceError, SequenceProgress,
+    SequenceError, SequenceProgress, StepError,
 };
 
 /// The answer to the access that an [`Action`] names.
@@ -106,7 +106,7 @@ impl Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Transition<E> {
     pub(super) next: Phase,
-    pub(super) result: Result<SequenceProgress, SequenceError<E>>,
+    pub(super) result: Result<SequenceProgress, StepError<E>>,
 }
 
 impl<E> Transition<E> {
@@ -131,19 +131,32 @@ impl<E> Transition<E> {
         }
     }
 
+    /// Ends the sequence with `error`. The step returns
+    /// [`StepError::Ended`] with `error`, and every later step returns `Ended`
+    /// with [`SequenceError::SequenceEnded`]. `end` is the only function that
+    /// builds `Ended`.
     fn end(error: SequenceError<E>) -> Self {
         Self {
             next: Phase::EndedWithError,
-            result: Err(error),
+            result: Err(StepError::Ended(error)),
         }
     }
 
-    /// Keeps the phase and returns `result`, so the next step runs the
+    /// Keeps the phase and returns `progress`, so the next step runs the
     /// action of the phase again.
-    fn stay(phase: Phase, result: Result<SequenceProgress, SequenceError<E>>) -> Self {
+    fn stay(phase: Phase, progress: SequenceProgress) -> Self {
         Self {
             next: phase,
-            result,
+            result: Ok(progress),
+        }
+    }
+
+    /// Keeps the phase and returns [`StepError::Repeating`] with `error`, so
+    /// the next step repeats the step that failed.
+    fn repeat(phase: Phase, error: SequenceError<E>) -> Self {
+        Self {
+            next: phase,
+            result: Err(StepError::Repeating(error)),
         }
     }
 
@@ -301,7 +314,7 @@ impl<'a> RecoverySequence<'a> {
                 | Phase::ActivateReadRecoveryStatus
                 | Phase::ActivateReadDeviceStatus,
                 O::AccessFailed(error),
-            ) => Transition::stay(phase, Err(error.into())),
+            ) => Transition::repeat(phase, error.into()),
 
             // An observation that the phase does not accept.
             _ => Transition::inconsistent(),
@@ -456,16 +469,18 @@ impl<'a> RecoverySequence<'a> {
             // means a bug in `RecoverySequence`.
             Err(FifoPushError::PushFailed) => return Transition::inconsistent(),
             Err(error) if failed => return Transition::end(error.into()),
-            Err(error) => return Transition::stay(phase, Err(error.into())),
+            Err(error) => {
+                return Transition::repeat(phase, error.into());
+            }
         };
         match progress {
             FifoPushProgress::Pushed => Transition::advance(Phase::WaitForRecoveryPending),
             FifoPushProgress::Waiting(wait) => {
                 Transition::wait(phase, SequenceWait::PushImage(wait))
             }
-            FifoPushProgress::Continue => Transition::stay(phase, Ok(SequenceProgress::Continue)),
+            FifoPushProgress::Continue => Transition::stay(phase, SequenceProgress::Continue),
             FifoPushProgress::ChunkWritten(entry_count) => {
-                Transition::stay(phase, Ok(SequenceProgress::ChunkWritten(entry_count)))
+                Transition::stay(phase, SequenceProgress::ChunkWritten(entry_count))
             }
         }
     }
