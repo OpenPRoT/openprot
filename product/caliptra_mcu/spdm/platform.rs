@@ -60,9 +60,9 @@ use spdm_crypto::ApiAlloc;
 use spdm_errors::codes::{INVARIANT, NOT_IMPLEMENTED};
 use spdm_errors::PalResult;
 use spdm_traits::{
-    MeasurementInfo, Milliseconds, SigningInput, SpdmPal, SpdmPalAlloc, SpdmPalAsymAlgo,
-    SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport,
-    SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
+    MeasurementInfo, Milliseconds, SecuredMessageBinding, SigningInput, SpdmPal, SpdmPalAlloc,
+    SpdmPalAsymAlgo, SpdmPalCertStore, SpdmPalHash, SpdmPalHashAlgo, SpdmPalIo, SpdmPalIoKind,
+    SpdmPalIoTransport, SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
 use userspace::time::{Clock, Instant, SystemClock};
 use veer_cmk::{CaliptraKeys, Cmk};
@@ -365,8 +365,8 @@ impl<C: MctpClient, S: CertificateStore> SpdmPal for VeerPal<'_, '_, C, S> {
         self.mtu()
     }
 
-    fn generate_nonce(&self, io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
-        self.fill_random(io, out)
+    fn generate_nonce(&self, _io: &Self::Io<'_>, out: &mut [u8]) -> PalResult<()> {
+        self.fill_random(out)
     }
 }
 
@@ -397,6 +397,10 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> SpdmPalIoTransport for VeerPal<
 
     fn secure_message_supported(&self) -> bool {
         self.transport.secure_message_supported()
+    }
+
+    fn secured_message_binding(&self) -> SecuredMessageBinding {
+        self.transport.secured_message_binding()
     }
     fn header_size(&self) -> usize {
         self.transport.header_size()
@@ -485,12 +489,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalAlloc for VeerPal<'_, '_, C, S> 
 impl<C: MctpClient, S: CertificateStore> SpdmPalHash for VeerPal<'_, '_, C, S> {
     type State = Sha384State;
 
-    fn hash_init(
-        &self,
-        _io: &impl SpdmPalIo,
-        algo: SpdmPalHashAlgo,
-        seed: &[u8],
-    ) -> PalResult<Self::State> {
+    fn hash_init(&self, algo: SpdmPalHashAlgo, seed: &[u8]) -> PalResult<Self::State> {
         match algo {
             SpdmPalHashAlgo::Sha384 => {
                 let mut sha = CaliptraSha::new(self.mailbox);
@@ -503,27 +502,17 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalHash for VeerPal<'_, '_, C, S> {
         }
     }
 
-    fn hash_update(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        data: &[u8],
-    ) -> PalResult<()> {
+    fn hash_update(&self, state: &mut Self::State, data: &[u8]) -> PalResult<()> {
         CaliptraSha::new(self.mailbox)
             .sha384_update(state, data)
             .map_err(|_| INVARIANT)
     }
 
-    fn hash_clone(&self, _io: &impl SpdmPalIo, state: &Self::State) -> PalResult<Self::State> {
+    fn hash_clone(&self, state: &Self::State) -> PalResult<Self::State> {
         Ok(state.clone())
     }
 
-    fn hash_finish(
-        &self,
-        _io: &impl SpdmPalIo,
-        state: &mut Self::State,
-        out: &mut [u8],
-    ) -> PalResult<()> {
+    fn hash_finish(&self, state: &mut Self::State, out: &mut [u8]) -> PalResult<()> {
         let digest = CaliptraSha::new(self.mailbox)
             .sha384_finish(state)
             .map_err(|_| INVARIANT)?;
@@ -537,7 +526,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalHash for VeerPal<'_, '_, C, S> {
 // ---- rng (Caliptra core) ---------------------------------------------------
 
 impl<C: MctpClient, S: CertificateStore> SpdmPalRng for VeerPal<'_, '_, C, S> {
-    fn fill_random(&self, _io: &impl SpdmPalIo, out: &mut [u8]) -> PalResult<()> {
+    fn fill_random(&self, out: &mut [u8]) -> PalResult<()> {
         CaliptraRng::new(self.mailbox)
             .fill(out)
             .map_err(|_| INVARIANT)
@@ -693,12 +682,7 @@ const EXPANDED_KEY_SIZE: u32 = 48;
 impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_, C, S> {
     type Key = Cmk;
 
-    fn ecdh_generate(
-        &self,
-        _io: &impl SpdmPalIo,
-        context: &mut [u8],
-        exchange_data: &mut [u8],
-    ) -> PalResult<()> {
+    fn ecdh_generate(&self, context: &mut [u8], exchange_data: &mut [u8]) -> PalResult<()> {
         let context: &mut [u8; ECDH_CONTEXT_SIZE] = context.try_into().map_err(|_| INVARIANT)?;
         let exchange_data: &mut [u8; EXCHANGE_DATA_SIZE] =
             exchange_data.try_into().map_err(|_| INVARIANT)?;
@@ -709,12 +693,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
         Ok(())
     }
 
-    fn ecdh_finish(
-        &self,
-        _io: &impl SpdmPalIo,
-        context: &[u8],
-        peer_exchange_data: &[u8],
-    ) -> PalResult<Self::Key> {
+    fn ecdh_finish(&self, context: &[u8], peer_exchange_data: &[u8]) -> PalResult<Self::Key> {
         let context: &[u8; ECDH_CONTEXT_SIZE] = context.try_into().map_err(|_| INVARIANT)?;
         let peer_exchange_data: &[u8; EXCHANGE_DATA_SIZE] =
             peer_exchange_data.try_into().map_err(|_| INVARIANT)?;
@@ -724,34 +703,18 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
             .map_err(|_| INVARIANT)
     }
 
-    fn hkdf_extract_bytes(
-        &self,
-        io: &impl SpdmPalIo,
-        salt: &[u8],
-        ikm: &Self::Key,
-    ) -> PalResult<Self::Key> {
-        let salt = self.import_key(io, salt)?;
-        self.hkdf_extract_key(io, &salt, ikm)
+    fn hkdf_extract_bytes(&self, salt: &[u8], ikm: &Self::Key) -> PalResult<Self::Key> {
+        let salt = self.import_key(salt)?;
+        self.hkdf_extract_key(&salt, ikm)
     }
 
-    fn hkdf_extract_key(
-        &self,
-        _io: &impl SpdmPalIo,
-        salt: &Self::Key,
-        ikm: &Self::Key,
-    ) -> PalResult<Self::Key> {
+    fn hkdf_extract_key(&self, salt: &Self::Key, ikm: &Self::Key) -> PalResult<Self::Key> {
         CaliptraHkdf::new(self.mailbox)
             .extract(salt, ikm)
             .map_err(|_| INVARIANT)
     }
 
-    fn hkdf_expand(
-        &self,
-        _io: &impl SpdmPalIo,
-        prk: &Self::Key,
-        key_size: u32,
-        info: &[u8],
-    ) -> PalResult<Self::Key> {
+    fn hkdf_expand(&self, prk: &Self::Key, key_size: u32, info: &[u8]) -> PalResult<Self::Key> {
         if key_size != EXPANDED_KEY_SIZE {
             return Err(NOT_IMPLEMENTED);
         }
@@ -760,13 +723,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
             .map_err(|_| INVARIANT)
     }
 
-    fn hmac(
-        &self,
-        _io: &impl SpdmPalIo,
-        key: &Self::Key,
-        data: &[u8],
-        out: &mut [u8],
-    ) -> PalResult<usize> {
+    fn hmac(&self, key: &Self::Key, data: &[u8], out: &mut [u8]) -> PalResult<usize> {
         let mac = CaliptraHmac::new(self.mailbox)
             .hmac_sha384(key, data)
             .map_err(|_| INVARIANT)?;
@@ -779,7 +736,7 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
 
     // The key crosses the mailbox in the clear. The stack imports only
     // values that are not secret: the salts of HKDF-Extract.
-    fn import_key(&self, _io: &impl SpdmPalIo, data: &[u8]) -> PalResult<Self::Key> {
+    fn import_key(&self, data: &[u8]) -> PalResult<Self::Key> {
         CaliptraKeys::new(self.mailbox)
             .import_hmac_key(data)
             .map_err(|_| INVARIANT)
@@ -787,7 +744,6 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
 
     fn aead_encrypt(
         &self,
-        _io: &impl SpdmPalIo,
         key: &Self::Key,
         spdm_version: u8,
         seq: u64,
@@ -809,7 +765,6 @@ impl<C: MctpClient, S: CertificateStore> SpdmPalSessionCrypto for VeerPal<'_, '_
 
     fn aead_decrypt(
         &self,
-        _io: &impl SpdmPalIo,
         key: &Self::Key,
         spdm_version: u8,
         seq: u64,

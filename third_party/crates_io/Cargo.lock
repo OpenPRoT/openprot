@@ -1571,7 +1571,7 @@ dependencies = [
 [[package]]
 name = "spdm-codec"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#1199c797c9f327864ef19b344768777351afdfb6"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#f2c26d28add33e20cc0c8266f9074b44f0a328cd"
 dependencies = [
  "bitfield-struct",
  "spdm-errors",
@@ -1582,7 +1582,7 @@ dependencies = [
 [[package]]
 name = "spdm-crypto"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#1199c797c9f327864ef19b344768777351afdfb6"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#f2c26d28add33e20cc0c8266f9074b44f0a328cd"
 dependencies = [
  "spdm-errors",
 ]
@@ -1590,12 +1590,12 @@ dependencies = [
 [[package]]
 name = "spdm-errors"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#1199c797c9f327864ef19b344768777351afdfb6"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#f2c26d28add33e20cc0c8266f9074b44f0a328cd"
 
 [[package]]
 name = "spdm-stack"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#1199c797c9f327864ef19b344768777351afdfb6"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#f2c26d28add33e20cc0c8266f9074b44f0a328cd"
 dependencies = [
  "bitfield-struct",
  "spdm-codec",
@@ -1610,7 +1610,7 @@ dependencies = [
 [[package]]
 name = "spdm-traits"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#1199c797c9f327864ef19b344768777351afdfb6"
+source = "git+https://github.com/OpenPRoT/spdm-lib.git?branch=main#f2c26d28add33e20cc0c8266f9074b44f0a328cd"
 dependencies = [
  "spdm-crypto",
  "spdm-errors",

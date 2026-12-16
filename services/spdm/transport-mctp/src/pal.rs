@@ -26,7 +26,9 @@ use openprot_mctp_api::stack::{Stack, StackListener, StackReqChannel, StackRespC
 use openprot_mctp_api::{MctpClient, MctpListener, MctpReqChannel, MctpRespChannel};
 use spdm_errors::{domain, PalErrorCode, PalResult, SUBDOMAIN_MCTP};
 use spdm_stack::requester::RequesterTransport;
-use spdm_traits::{Milliseconds, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport};
+use spdm_traits::{
+    Milliseconds, SecuredMessageBinding, SpdmPalIo, SpdmPalIoKind, SpdmPalIoTransport,
+};
 
 /// MCTP message type for SPDM (DMTF DSP0236 §4.2.1).
 const MCTP_MSG_TYPE_SPDM: u8 = 0x05;
@@ -137,6 +139,10 @@ impl<'s, C: MctpClient> SpdmPalIoTransport for MctpPalTransport<'s, C> {
 
     fn secure_message_supported(&self) -> bool {
         self.secured.is_some()
+    }
+
+    fn secured_message_binding(&self) -> SecuredMessageBinding {
+        SecuredMessageBinding::Mctp
     }
 
     fn header_size(&self) -> usize {

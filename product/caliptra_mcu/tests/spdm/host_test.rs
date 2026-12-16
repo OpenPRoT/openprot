@@ -41,9 +41,9 @@
 //! the `ResponderVerifyData` of the response. It sends `FINISH` in a secured
 //! message, derives the data secrets, and sends `GET_MEASUREMENTS` and
 //! `END_SESSION` in secured messages. A secured message is the payload of
-//! an MCTP message of type 6: the session ID, a length, the ciphertext and
-//! the tag, as the SPDM stack of the responder reads and writes it. It has
-//! no sequence number field, and the plaintext is a length and the SPDM
+//! an MCTP message of type 6 (DSP0276 1.1.1 section 5): the session ID, the
+//! low two bytes of the sequence number, a length, the ciphertext and the
+//! tag. The plaintext is a length, the MCTP message type of SPDM and the SPDM
 //! message.
 //!
 //! Last, it sends two requests for a slot that has no chain,
@@ -284,9 +284,11 @@ const KEY_EXCHANGE_RSP_CONTEXT: &[u8] = b"responder-key_exchange_rsp signing";
 /// The version string in the labels of the key schedule of SPDM 1.2.
 const KEY_SCHEDULE_VERSION: &[u8; 8] = b"spdm1.2 ";
 
-/// The header of a secured message: [session ID x4][length x2]. The length
-/// counts the ciphertext and the tag.
-const SECURED_HEADER_LEN: usize = 6;
+/// The header of a secured message: [session ID x4][sequence number x2]
+/// [length x2]. The sequence number field holds the low two bytes of the
+/// sequence number of the message. The length counts the ciphertext and the
+/// tag.
+const SECURED_HEADER_LEN: usize = 8;
 
 /// The length of an AES-256-GCM tag.
 const TAG_LEN: usize = 16;
@@ -780,13 +782,15 @@ impl SessionKeys {
     }
 
     /// The secured message for the SPDM request `request`:
-    /// [session ID x4][length x2][ciphertext][tag x16]. The plaintext is
-    /// [application data length x2][request]. The additional data is the
-    /// session ID and the length.
+    /// [session ID x4][sequence number x2][length x2][ciphertext][tag x16].
+    /// The plaintext is [application data length x2][SPDM_MSG_TYPE][request].
+    /// The additional data is the header.
     fn seal(&mut self, request: &[u8]) -> Vec<u8> {
-        let mut plaintext = (request.len() as u16).to_le_bytes().to_vec();
+        let mut plaintext = ((request.len() + 1) as u16).to_le_bytes().to_vec();
+        plaintext.push(SPDM_MSG_TYPE);
         plaintext.extend_from_slice(request);
         let mut message = self.id.to_vec();
+        message.extend_from_slice(&(self.request_sequence as u16).to_le_bytes());
         message.extend_from_slice(&((plaintext.len() + TAG_LEN) as u16).to_le_bytes());
         let (cipher, iv) = cipher_and_iv(&self.request_secret, self.request_sequence);
         self.request_sequence += 1;
@@ -813,7 +817,12 @@ impl SessionKeys {
         let (header, ciphertext) = message.split_at(SECURED_HEADER_LEN);
         assert_eq!(header[..4], self.id, "session ID");
         assert_eq!(
-            usize::from(u16_at(header, 4)),
+            u16_at(header, 4),
+            self.response_sequence as u16,
+            "sequence number"
+        );
+        assert_eq!(
+            usize::from(u16_at(header, 6)),
             ciphertext.len(),
             "length of the secured message"
         );
@@ -831,7 +840,11 @@ impl SessionKeys {
             plaintext.len() - 2,
             "application data length"
         );
-        plaintext[2..].to_vec()
+        assert_eq!(
+            plaintext[2], SPDM_MSG_TYPE,
+            "MCTP message type of the response"
+        );
+        plaintext[3..].to_vec()
     }
 }
 
