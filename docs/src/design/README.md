@@ -17,6 +17,10 @@ of the project.
 -   [**Thread priorities**](./thread-priorities.md): How `pw_kernel` schedules
     threads (strict priority, no inheritance) and the scheme servers and
     clients follow, so that a server never ranks below its clients.
+-   [**Supervision**](./supervision.md): How a system image notices that one
+    of its `pw_kernel` processes has ended and responds: the supervisor
+    process, the policies an image can choose, how the watchdog depends on the
+    supervisor, and what supervision does not detect.
 -   [**MMIO Policy**](./mmio.md): Where raw register access is allowed, the
     ownership and safety invariants at that boundary, prohibited patterns, and
     how they are enforced. Targets add their own rules in
