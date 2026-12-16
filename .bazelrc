@@ -30,8 +30,6 @@ common --experimental_exclude_starlark_flags_from_exec_config
 # Tools with -C lto=fat need -C embed-bitcode=yes; see the flag's definition below.
 common --experimental_propagate_custom_flag=@@rules_rust+//rust/settings:extra_exec_rustc_flags
 
-test --@pigweed//pw_kernel:enable_tests=true
-test --platform_suffix=test
 test --test_tag_filters=-fpga,-disabled
 
 # Remote execution config definitions
@@ -72,6 +70,7 @@ test:k_common  --test_tag_filters=-integration,-do_not_build,-do_not_run_test,-k
 # Requires key-based SSH auth: ssh-copy-id <user>@<pi-host>
 # Usage: AST1060_EVB_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //...
 common:k_ast1060_evb --platforms=//target/ast10x0
+common:k_ast1060_evb --@pigweed//pw_kernel:enable_tests=true
 build:k_ast1060_evb --build_tag_filters=-do_not_build,-kernel_doc_test
 # Board tests share one physical board; run them one at a time.
 test:k_ast1060_evb --local_test_jobs=1
@@ -91,6 +90,7 @@ test:k_ast1060_evb --test_tag_filters=-integration,-do_not_build,-do_not_run_tes
 # Pass/fail is signalled via UART sentinel (TEST_RESULT:PASS/FAIL) rather
 # than semihosting, so the same firmware binary runs on physical hardware.
 common:virt_ast10x0 --platforms=//target/ast10x0
+common:virt_ast10x0 --@pigweed//pw_kernel:enable_tests=true
 build:virt_ast10x0 --build_tag_filters=-do_not_build,-kernel_doc_test
 common:virt_ast10x0 --//target/ast10x0:qemu=true
 run:virt_ast10x0  --run_under="//target/ast10x0/harness:qemu_runner \
@@ -105,6 +105,7 @@ test:virt_ast10x0 --test_tag_filters=-integration,-do_not_build,-do_not_run_test
 # Stress test configs — same platform/build flags as the base configs but with
 # --timeout 0 in --run_under so the runner blocks indefinitely until FAIL.
 common:stress_virt_ast10x0 --platforms=//target/ast10x0
+common:stress_virt_ast10x0 --@pigweed//pw_kernel:enable_tests=true
 common:stress_virt_ast10x0 --//target/ast10x0:qemu=true
 build:stress_virt_ast10x0  --build_tag_filters=-do_not_build,-kernel_doc_test
 run:stress_virt_ast10x0    --run_under="//target/ast10x0/harness:qemu_runner \
@@ -112,6 +113,7 @@ run:stress_virt_ast10x0    --run_under="//target/ast10x0/harness:qemu_runner \
 test:stress_virt_ast10x0   --run_under="//target/ast10x0/harness:qemu_runner \
   --timeout 0 --cpu cortex-m4 --machine ast1030-evb --image "
 common:stress_k_ast1060_evb --platforms=//target/ast10x0
+common:stress_k_ast1060_evb --@pigweed//pw_kernel:enable_tests=true
 build:stress_k_ast1060_evb  --build_tag_filters=-do_not_build,-kernel_doc_test
 test:stress_k_ast1060_evb   --local_test_jobs=1
 test:stress_k_ast1060_evb   --run_under="//target/ast10x0/harness:test_runner \

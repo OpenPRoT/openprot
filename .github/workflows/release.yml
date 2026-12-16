@@ -74,8 +74,6 @@ jobs:
         bazel --nosystem_rc --nohome_rc cquery \
             --config=release \
             --platforms="${RELEASE_PLATFORM}" \
-            --platform_suffix= \
-            --@pigweed//pw_kernel:enable_tests=false \
             --output=label \
             "deps(${RELEASE_TARGETS// /+})" > closure-labels.txt
         if grep -Ei "${BAD}" closure-labels.txt; then
@@ -94,14 +92,9 @@ jobs:
     - name: Collect artifacts
       run: |
         mkdir -p release-artifacts
-        # cquery inherits the `test` rc settings (--platform_suffix=test,
-        # enable_tests=true), which would point at a different output
-        # directory than the build above. Reset them so the paths match.
         bazel --nosystem_rc --nohome_rc cquery \
             --config=release \
             --platforms="${RELEASE_PLATFORM}" \
-            --platform_suffix= \
-            --@pigweed//pw_kernel:enable_tests=false \
             --output=files \
             ${RELEASE_TARGETS} \
           | sort -u > artifact-paths.txt
