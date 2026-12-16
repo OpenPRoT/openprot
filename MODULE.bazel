@@ -33,17 +33,22 @@ local_path_override(
     path = "third_party/caliptra",
 )
 
-# Local patch to pw_kernel (see third_party/pigweed/):
+# Local patches to pw_kernel (see third_party/pigweed/):
 # channel_respond_after_read.patch has `channel_respond` return Unavailable
 # for a transaction the handler has not read, so a response to a transaction
 # that the initiator cancelled does not land in the next transaction. It also
 # has Pigweed's IPC test handler read the request before it responds.
+# system_generator_minijinja_3.patch ports the pw_kernel system generator to
+# minijinja 3 (https://pigweed-review.googlesource.com/c/pigweed/pigweed/+/555465),
+# matching minijinja in //third_party/crates_io. Drop it once the Pigweed pin
+# includes that change.
 git_override(
     module_name = "pigweed",
     commit = "4b642c8c361dda7a3cc0cfe384d17287d8cbe05b",
     patch_strip = 1,
     patches = [
         "//third_party/pigweed:channel_respond_after_read.patch",
+        "//third_party/pigweed:system_generator_minijinja_3.patch",
     ],
     remote = "https://pigweed.googlesource.com/pigweed/pigweed",
 )
