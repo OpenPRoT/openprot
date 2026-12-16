@@ -10,13 +10,12 @@ use openprot_ocp_recovery_api::regs::{
     ReportedState,
 };
 use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
-use util_io::ByteSource;
 
 use crate::register_access::write_register;
 use crate::{
     read_device_status, read_prot_cap, read_recovery_status, AgentError, FifoChunkCap,
-    FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
-    ImageSizeError, RegisterAccess,
+    FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageLookup, ImageSizeAlignment,
+    ImageSizeError, RecoveryImageSource, RegisterAccess,
 };
 
 /// How many activations the Device accepted in this sequence. Before the
@@ -24,7 +23,7 @@ use crate::{
 /// state in `RECOVERY_STATUS` from an earlier sequence. Without the count,
 /// the sequence would end before the push with `Recovered` or `Failed` for
 /// the old firmware, so the sequence ends on either state only when the
-/// count is above 0.
+/// count is above 0. [`MaxActivationCount`] caps the count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivationCount(u32);
 
@@ -43,6 +42,38 @@ impl ActivationCount {
     /// sequence, so `next` saturates.
     const fn next(self) -> Self {
         Self(self.0.saturating_add(1))
+    }
+}
+
+/// The most activations a [`RecoverySequence`] makes. A request for an
+/// image after that many activations returns
+/// [`SequenceError::ActivationLimit`].
+///
+/// The sequence takes the request for each image from the `RECOVERY_STATUS`
+/// value the Device reports, so without a limit a faulty or compromised Device
+/// could keep the sequence pushing images for as long as the caller calls
+/// [`RecoverySequence::step`]. How many images a Device boots from depends on
+/// the platform, so the board sets the limit.
+///
+/// When the Device refuses an image and returns to `AwaitingRecoveryImage`
+/// before the sequence reads `RECOVERY_STATUS` after the activation, the read
+/// shows the same index and no failure state, so the sequence pushes and
+/// activates the image again. The limit counts the activation of the
+/// repeated push too, so a board leaves room for each repeated request it
+/// allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxActivationCount(u32);
+
+impl MaxActivationCount {
+    /// The limit of `count` activations. With a limit of 0 the first request
+    /// returns [`SequenceError::ActivationLimit`].
+    pub const fn new(count: u32) -> Self {
+        Self(count)
+    }
+
+    /// The limit as an integer, for a log or an assertion.
+    pub const fn get(self) -> u32 {
+        self.0
     }
 }
 
@@ -69,10 +100,10 @@ pub enum SequenceOutcome {
     },
     /// `DEVICE_STATUS` read `BootFailure` or `FatalError`. The push checks
     /// only the protocol error in each `DEVICE_STATUS` read, and a step that
-    /// returns [`SequenceWait::WaitForRecoveryStatus`] reads no
-    /// `DEVICE_STATUS`. A Device that fails during the push or during that
-    /// wait keeps the sequence waiting until the deadline that the caller
-    /// sets.
+    /// returns [`SequenceWait::WaitForRecoveryStatus`] or
+    /// [`SequenceWait::ImageNotReady`] reads no `DEVICE_STATUS`. A Device
+    /// that fails during the push or during either wait keeps the sequence
+    /// waiting until the deadline that the caller sets.
     DeviceFailed {
         /// The failure state of `DEVICE_STATUS`, with the reason code for
         /// `BootFailure`.
@@ -88,16 +119,21 @@ pub enum SequenceProgress {
     /// The step wrote a chunk to `INDIRECT_FIFO_DATA`. The field holds the
     /// length of the chunk in FIFO entries.
     ChunkWritten(FifoEntryCount),
-    /// The step read a state that the sequence waits to change.
+    /// The step read a state that the sequence waits to change, or the
+    /// [`RecoveryImageSource`] returned [`ImageLookup::NotReady`].
     Waiting(SequenceWait),
     /// The sequence ended with the [`SequenceOutcome`].
     Done(SequenceOutcome),
 }
 
-/// The state that a step of [`RecoverySequence`] read and waits to change.
-/// Each variant names the wait and holds the state the step read, so the
-/// caller can stop calling `step` on that state. A variant holds only the
-/// register that the step read.
+/// What a step of [`RecoverySequence`] waits for: a state that the step read
+/// and waits to change, or an image that the [`RecoveryImageSource`] cannot
+/// serve yet. Each variant names the wait and carries what the step read from
+/// `DEVICE_STATUS`, `RECOVERY_STATUS`, `INDIRECT_FIFO_CTRL` or
+/// `INDIRECT_FIFO_STATUS`, so the caller can stop calling `step` while the
+/// value stays. The next lookup can return [`ImageLookup::Ready`] while
+/// `RECOVERY_STATUS` keeps the value, so during
+/// [`SequenceWait::ImageNotReady`] the caller keeps calling `step`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SequenceWait {
     /// The `DEVICE_STATUS` read before the first `RECOVERY_CTRL` write, while
@@ -125,6 +161,14 @@ pub enum SequenceWait {
     /// `RecoverySuccessful` nor a failure state, a second step reads
     /// `DEVICE_STATUS` again.
     Activate(ReportedState),
+    /// The Device requested the image at the index, and the
+    /// [`RecoveryImageSource`] returned [`ImageLookup::NotReady`]. A `NotReady`
+    /// lookup adds no activation, so the sequence sets no limit on the wait
+    /// and leaves a deadline for the image to the caller of `step`. Each
+    /// step of the wait reads only `RECOVERY_STATUS`, so a failure that only
+    /// `DEVICE_STATUS` shows keeps the sequence waiting, as
+    /// [`SequenceOutcome::DeviceFailed`] describes.
+    ImageNotReady(RecoveryImageIndex),
 }
 
 /// Why a step of [`RecoverySequence`] fails.
@@ -161,10 +205,21 @@ pub enum SequenceError<E> {
     /// [`RecoverySequence::CAPABILITIES_FOR_PUSH`] in `PROT_CAP`. The field
     /// holds only the missing bits of the set that the failed check covers.
     MissingCapabilities(Capabilities),
-    /// `RECOVERY_STATUS` requests the image at this index after the push. The
-    /// sequence holds 1 image and pushes the image at the first request,
-    /// whatever index that request names.
-    ImageAlreadyPushed(RecoveryImageIndex),
+    /// The Device requests the image at this index in `RECOVERY_STATUS`, and
+    /// the [`RecoveryImageSource`] returns [`ImageLookup::UnknownIndex`] for
+    /// the index.
+    NoImageForIndex(RecoveryImageIndex),
+    /// The [`RecoveryImageSource`] returned an image for the requested index
+    /// whose size [`FifoImagePush::new`] refuses.
+    ImageSize {
+        /// The image index the Device requests in `RECOVERY_STATUS`.
+        index: RecoveryImageIndex,
+        /// The error of [`FifoImagePush::new`], which carries the refused size.
+        error: ImageSizeError,
+    },
+    /// The Device requests the image at this index in `RECOVERY_STATUS` after
+    /// as many activations as the [`MaxActivationCount`] limit allows.
+    ActivationLimit(RecoveryImageIndex),
     /// An earlier step ended the sequence. The step that returns
     /// `SequenceEnded` makes no access.
     SequenceEnded,
@@ -195,8 +250,14 @@ impl<E: core::fmt::Display> core::fmt::Display for SequenceError<E> {
             Self::MissingCapabilities(missing) => {
                 write!(f, "ProtCap lacks capabilities {missing:?}")
             }
-            Self::ImageAlreadyPushed(index) => {
-                write!(f, "image already pushed for index {}", index.get())
+            Self::NoImageForIndex(index) => write!(f, "no image for index {}", index.get()),
+            Self::ImageSize { index, error } => write!(f, "index {}: {error}", index.get()),
+            Self::ActivationLimit(index) => {
+                write!(
+                    f,
+                    "activation limit reached at the request for index {}",
+                    index.get()
+                )
             }
             Self::SequenceEnded => f.write_str("the sequence has ended"),
         }
@@ -248,8 +309,15 @@ impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for SequenceEr
 /// - any other state: `WaitForRecoveryStatus`
 ///
 /// `WaitForRecoveryStatus` reads `RECOVERY_STATUS`:
-/// - `AwaitingRecoveryImage` before the push: `PushImage`
-/// - `AwaitingRecoveryImage` after the push: ends with `ImageAlreadyPushed`
+/// - `AwaitingRecoveryImage` after as many activations as
+///   `MaxActivationCount` allows: ends with `ActivationLimit`
+/// - `AwaitingRecoveryImage` and `ImageLookup::Ready` with a size that
+///   `FifoImagePush::new` takes: `PushImage`
+/// - `AwaitingRecoveryImage` and `ImageLookup::Ready` with a size that
+///   `FifoImagePush::new` refuses: ends with `ImageSize`
+/// - `AwaitingRecoveryImage` and `ImageLookup::NotReady`: waits
+/// - `AwaitingRecoveryImage` and `ImageLookup::UnknownIndex`: ends with
+///   `NoImageForIndex`
 /// - `RecoverySuccessful` after an activation: `Done` with `Recovered`
 /// - a failure state after an activation: `Done` with `Failed`
 /// - any other state: waits
@@ -319,10 +387,14 @@ enum Phase<'a> {
     EndedWithError,
 }
 
-/// The Recovery Agent sequence for 1 image, from the `PROT_CAP` read to the
-/// state the Device reports after the activation. The section "The Recovery
-/// Agent sequence" in `docs/src/design/ocp-recovery-agent.md` draws the
-/// phases of the sequence.
+/// The Recovery Agent sequence, from the `PROT_CAP` read to the state the
+/// Device reports after the last activation. The section "The Recovery Agent
+/// sequence" in `docs/src/design/ocp-recovery-agent.md` draws the phases of
+/// the sequence.
+///
+/// `new` borrows a `&dyn RecoveryImageSource` without a `Sync` bound, so
+/// `RecoverySequence` is not `Send`, and the task that creates the sequence
+/// steps the sequence.
 ///
 /// [`RecoverySequence::step`] makes 1 register access per call and returns
 /// without waiting, so the caller decides how long to wait after
@@ -367,10 +439,10 @@ enum Phase<'a> {
 /// ```
 pub struct RecoverySequence<'a> {
     cms: ComponentMemorySpace,
-    /// The image push that `new` builds. `start_image_push` takes the push
-    /// at the first request in `RECOVERY_STATUS`, so `image_push` is `None`
-    /// after that request.
-    image_push: Option<FifoImagePush<'a>>,
+    source: &'a dyn RecoveryImageSource,
+    alignment: ImageSizeAlignment,
+    cap: FifoChunkCap,
+    limit: MaxActivationCount,
     phase: Phase<'a>,
     activation_count: ActivationCount,
     max_response_time: Option<MaxResponseTime>,
@@ -405,32 +477,40 @@ impl<'a> RecoverySequence<'a> {
     // Constructors
     // ========================================================================
 
-    /// Prepares the sequence that pushes `image` into `cms`. `new` passes
-    /// `alignment` and `cap` to [`FifoImagePush::new`] unchanged.
+    /// Prepares the sequence that pushes into `cms` the image `source`
+    /// returns for each image index the Device requests, up to `limit`
+    /// activations. The sequence passes `alignment` and `cap` to
+    /// [`FifoImagePush::new`] for each image.
     ///
-    /// The [`ByteSource::len`] doc requires the length of `image` to stay
-    /// the same for the lifetime of the source, so the size that `new`
-    /// checks holds for every push step. `image` has no `Sync` bound, so
-    /// `RecoverySequence` is not `Send`, and the task that creates the
-    /// sequence steps the sequence.
+    /// [`RecoverySequence::step`] checks the size of each image at the
+    /// request for the index and returns [`SequenceError::ImageSize`] for a
+    /// size that [`FifoImagePush::new`] refuses, so `new` checks no size and
+    /// returns `Self`.
     ///
-    /// # Errors
+    /// The sequence checks [`RecoverySequence::CAPABILITIES_FOR_PUSH`] only
+    /// in the `PROT_CAP` read before the first image and pushes each further
+    /// image without a new `PROT_CAP` read, also after an activation that
+    /// resets the Device.
     ///
-    /// `new` returns the [`ImageSizeError`] of [`FifoImagePush::new`].
+    /// While `source` returns [`ImageLookup::NotReady`], the step returns
+    /// [`SequenceWait::ImageNotReady`].
     pub fn new(
-        image: &'a dyn ByteSource,
+        source: &'a dyn RecoveryImageSource,
         cms: ComponentMemorySpace,
         alignment: ImageSizeAlignment,
         cap: FifoChunkCap,
-    ) -> Result<Self, ImageSizeError> {
-        let push = FifoImagePush::new(image, cms, alignment, cap)?;
-        Ok(Self {
+        limit: MaxActivationCount,
+    ) -> Self {
+        Self {
             cms,
-            image_push: Some(push),
+            source,
+            alignment,
+            cap,
+            limit,
             phase: Phase::ReadProtCap,
             activation_count: ActivationCount::NONE,
             max_response_time: None,
-        })
+        }
     }
 
     // ========================================================================
@@ -484,17 +564,22 @@ impl<'a> RecoverySequence<'a> {
     ///   after a `RECOVERY_CTRL` write.
     /// - [`SequenceError::MissingCapabilities`]: a `PROT_CAP` read lacks a
     ///   bit that the sequence requires.
-    /// - [`SequenceError::ImageAlreadyPushed`]: the Device requests an image
-    ///   after the push.
+    /// - [`SequenceError::NoImageForIndex`]: the [`RecoveryImageSource`]
+    ///   returns [`ImageLookup::UnknownIndex`] for the requested index.
+    /// - [`SequenceError::ImageSize`]: the [`RecoveryImageSource`] returns an
+    ///   image whose size [`FifoImagePush::new`] refuses.
+    /// - [`SequenceError::ActivationLimit`]: the Device requests an image
+    ///   after as many activations as the [`MaxActivationCount`] limit allows.
     /// - [`SequenceError::SequenceEnded`]: an earlier step ended the
     ///   sequence.
     ///
     /// After an error the next step repeats the access that failed, except
     /// after [`SequenceError::MissingCapabilities`],
-    /// [`SequenceError::Protocol`], [`SequenceError::ImageAlreadyPushed`], a
+    /// [`SequenceError::Protocol`], [`SequenceError::NoImageForIndex`],
+    /// [`SequenceError::ImageSize`], [`SequenceError::ActivationLimit`], a
     /// [`SequenceError::Push`] that ends the push,
     /// [`SequenceError::RegisterAtActivation`], and a
-    /// [`SequenceError::Register`] from the `DEVICE_STATUS` read after the
+    /// [`SequenceError::Register`] from the `DEVICE_STATUS` read after a
     /// `RECOVERY_CTRL` write without the activation. These errors end the
     /// sequence, and every later step returns
     /// [`SequenceError::SequenceEnded`].
@@ -504,9 +589,10 @@ impl<'a> RecoverySequence<'a> {
     /// [`RecoverySequence::activation_count`] keeps the count from before the
     /// write.
     ///
-    /// After [`SequenceError::ImageAlreadyPushed`], a second step would read
-    /// the same request and return the same error, because the sequence holds
-    /// no image after the push.
+    /// After [`SequenceError::NoImageForIndex`], [`SequenceError::ImageSize`]
+    /// or [`SequenceError::ActivationLimit`], a second step would read the
+    /// same request and return the same error, because the image for the
+    /// index, the image size and the activation count stay the same.
     ///
     /// The section "The Recovery Agent sequence" in
     /// `docs/src/design/ocp-recovery-agent.md` gives the reasons for the
@@ -665,7 +751,7 @@ impl<'a> RecoverySequence<'a> {
         regs: &mut R,
     ) -> Result<SequenceProgress, SequenceError<R::Error>> {
         match read_recovery_status(regs)? {
-            (DeviceRecoveryStatus::AwaitingRecoveryImage, index) => self.start_image_push(index),
+            (DeviceRecoveryStatus::AwaitingRecoveryImage, index) => self.select_image(index),
             // Before the first activation, the sequence waits on
             // `RecoverySuccessful` and on a failure state, as `ActivationCount`
             // describes.
@@ -685,15 +771,33 @@ impl<'a> RecoverySequence<'a> {
         }
     }
 
-    /// Starts the push of the image the sequence holds, whatever `index`
-    /// names.
-    fn start_image_push<E>(
+    /// Starts the push of the image for `index`. `select_image` checks the
+    /// [`MaxActivationCount`] limit before the lookup, so a request after the
+    /// limit ends the sequence also while the [`RecoveryImageSource`] returns
+    /// [`ImageLookup::NotReady`]. While the source returns `NotReady`, the
+    /// phase stays, so the next step reads `RECOVERY_STATUS` again.
+    fn select_image<E>(
         &mut self,
         index: RecoveryImageIndex,
     ) -> Result<SequenceProgress, SequenceError<E>> {
-        match self.image_push.take() {
-            Some(push) => Ok(self.advance(Phase::PushImage(push))),
-            None => Err(self.end_with_error(SequenceError::ImageAlreadyPushed(index))),
+        if self.activation_count.get() >= self.limit.get() {
+            return Err(self.end_with_error(SequenceError::ActivationLimit(index)));
+        }
+        let push = match self.source.image(index) {
+            ImageLookup::Ready(image) => {
+                FifoImagePush::new(image, self.cms, self.alignment, self.cap)
+                    .map_err(|error| SequenceError::ImageSize { index, error })
+            }
+            ImageLookup::NotReady => {
+                return Ok(SequenceProgress::Waiting(SequenceWait::ImageNotReady(
+                    index,
+                )))
+            }
+            ImageLookup::UnknownIndex => Err(SequenceError::NoImageForIndex(index)),
+        };
+        match push {
+            Ok(push) => Ok(self.advance(Phase::PushImage(push))),
+            Err(error) => Err(self.end_with_error(error)),
         }
     }
 

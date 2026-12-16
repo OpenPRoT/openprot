@@ -18,8 +18,25 @@ pub(super) const IMAGE: [u8; FIFO_ENTRY_BYTES as usize] = [1, 2, 3, 4];
 
 pub(super) const IMAGE_ENTRY_COUNT: u32 = (IMAGE.len() as u64 / FIFO_ENTRY_BYTES) as u32;
 
-/// Room for the whole of [`IMAGE`], so the scratch buffer caps no chunk.
-pub(super) const SCRATCH_BYTES: usize = IMAGE.len();
+/// An image of 2 entries with other bytes than [`IMAGE`], so the size in
+/// the `INDIRECT_FIFO_CTRL` write and the chunk writes show which image
+/// the sequence pushed.
+pub(super) const FURTHER_IMAGE: [u8; 2 * FIFO_ENTRY_BYTES as usize] = [5, 6, 7, 8, 9, 10, 11, 12];
+
+/// An image of 3 bytes, which [`FifoImagePush::new`] refuses because 3
+/// bytes fill no whole FIFO entry.
+pub(super) const PARTIAL_ENTRY_IMAGE: [u8; 3] = [1, 2, 3];
+
+/// [`MAX_TRANSFER_ENTRY_COUNT`] in bytes, the length of each chunk the
+/// push writes.
+pub(super) const MAX_TRANSFER_BYTES: usize =
+    (MAX_TRANSFER_ENTRY_COUNT as u64 * FIFO_ENTRY_BYTES) as usize;
+
+/// A chunk passes through the scratch buffer between the image read and
+/// the FIFO write. The max transfer size limits each chunk, so every chunk
+/// of [`IMAGE`] and [`FURTHER_IMAGE`] fits a buffer of the max transfer
+/// size.
+pub(super) const SCRATCH_BYTES: usize = MAX_TRANSFER_BYTES;
 
 /// `RECOVERY_CTRL` byte 2 for "do not activate". The tests write the spec
 /// value as a literal, so a wrong discriminant in
@@ -204,16 +221,43 @@ pub(super) fn until_request() -> Vec<ScriptedStep> {
     steps
 }
 
-/// The steps of the push of [`IMAGE`]: the `INDIRECT_FIFO_CTRL` write,
-/// the `DEVICE_STATUS` read, the readback, an `INDIRECT_FIFO_STATUS`
-/// read of a FIFO that is not empty and 1 of an empty FIFO, the chunk
-/// write and the `DEVICE_STATUS` read that confirms the chunk.
+/// The steps of [`until_request`] without the last step, and the
+/// `RECOVERY_STATUS` read of the request that the last step makes, for a
+/// test that scripts another result or another index for the read.
+pub(super) fn until_request_read() -> (Vec<ScriptedStep>, Option<ExpectedRegisterAccess>) {
+    let mut steps = until_request();
+    let (request, _) = steps
+        .pop()
+        .expect("until_request ends with the RECOVERY_STATUS read of the request");
+    (steps, request)
+}
+
+/// The steps of the push of [`IMAGE`].
 pub(super) fn push() -> Vec<ScriptedStep> {
-    vec![
+    push_of(&IMAGE)
+}
+
+/// The steps of the push of `image`: the `INDIRECT_FIFO_CTRL` write, the
+/// `DEVICE_STATUS` read, the readback, an `INDIRECT_FIFO_STATUS` read of
+/// a FIFO that is not empty, and then for each chunk of
+/// [`MAX_TRANSFER_ENTRY_COUNT`] entries 1 read of an empty FIFO, the chunk
+/// write and the `DEVICE_STATUS` read that confirms the chunk. `image`
+/// has a multiple of [`MAX_TRANSFER_ENTRY_COUNT`] entries, so each chunk
+/// fills the max transfer size.
+pub(super) fn push_of(image: &[u8]) -> Vec<ScriptedStep> {
+    let image_entry_count = FifoEntryCount::from_bytes_rounded_up(image.len() as u64)
+        .expect("the test image length fits a FifoEntryCount")
+        .get();
+    assert!(
+        image.len().is_multiple_of(MAX_TRANSFER_BYTES),
+        "push_of scripts only chunks of MAX_TRANSFER_ENTRY_COUNT entries, and the image has {} bytes",
+        image.len()
+    );
+    let mut steps = vec![
         (
             Some(ExpectedRegisterAccess::Write(
                 RecoveryCommand::IndirectFifoCtrl,
-                indirect_fifo_ctrl_bytes(CMS, FifoReset::Reset, IMAGE_ENTRY_COUNT),
+                indirect_fifo_ctrl_bytes(CMS, FifoReset::Reset, image_entry_count),
             )),
             CONTINUE,
         ),
@@ -226,7 +270,7 @@ pub(super) fn push() -> Vec<ScriptedStep> {
         (
             Some(ExpectedRegisterAccess::Read(
                 RecoveryCommand::IndirectFifoCtrl,
-                indirect_fifo_ctrl_bytes(CMS, FifoReset::Idle, IMAGE_ENTRY_COUNT),
+                indirect_fifo_ctrl_bytes(CMS, FifoReset::Idle, image_entry_count),
             )),
             CONTINUE,
         ),
@@ -239,6 +283,51 @@ pub(super) fn push() -> Vec<ScriptedStep> {
             )),
             waiting(SequenceWait::PushImage(FifoPushWait::FifoNotEmpty)),
         ),
+    ];
+    for chunk in image.chunks(MAX_TRANSFER_BYTES) {
+        steps.extend([
+            (
+                Some(indirect_fifo_status_with(
+                    FifoFill::Empty,
+                    FifoRegionType::Code,
+                    fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                    max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                )),
+                CONTINUE,
+            ),
+            (
+                Some(ExpectedRegisterAccess::Write(
+                    RecoveryCommand::IndirectFifoData,
+                    chunk.to_vec(),
+                )),
+                Ok(SequenceProgress::ChunkWritten(FifoEntryCount::new(
+                    MAX_TRANSFER_ENTRY_COUNT,
+                ))),
+            ),
+            (
+                Some(device_status_no_error(ReportedState::RecoveryMode(
+                    RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+                ))),
+                CONTINUE,
+            ),
+        ]);
+    }
+    steps
+}
+
+/// The steps of a sequence that pushes [`IMAGE`] with
+/// [`FifoChunkCap::FifoSize`], ending with the `INDIRECT_FIFO_STATUS` reads
+/// that report a max transfer size below the FIFO size. The step of each
+/// of those reads returns [`SequenceError::Push`] with
+/// [`FifoPushError::MaxTransferSizeBelowFifoSize`].
+pub(super) fn max_transfer_below_fifo_size_steps() -> Vec<ScriptedStep> {
+    // The steps need a max transfer size below the FIFO size, so the push
+    // returns `MaxTransferSizeBelowFifoSize`.
+    const _: () = assert!(MAX_TRANSFER_ENTRY_COUNT < FIFO_SIZE_ENTRY_COUNT);
+    // With `FifoChunkCap::UsableCapacity`, the step that reads this empty
+    // FIFO returns `SequenceProgress::Continue`, as in the steps of
+    // `push()`. The error below comes only from `FifoChunkCap::FifoSize`.
+    let fifo_status_step = || {
         (
             Some(indirect_fifo_status_with(
                 FifoFill::Empty,
@@ -246,24 +335,28 @@ pub(super) fn push() -> Vec<ScriptedStep> {
                 fifo_size(FIFO_SIZE_ENTRY_COUNT),
                 max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
             )),
-            CONTINUE,
-        ),
-        (
-            Some(ExpectedRegisterAccess::Write(
-                RecoveryCommand::IndirectFifoData,
-                IMAGE.to_vec(),
+            Err(SequenceError::Push(
+                FifoPushError::MaxTransferSizeBelowFifoSize {
+                    max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
+                    fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
+                },
             )),
-            Ok(SequenceProgress::ChunkWritten(FifoEntryCount::new(
-                IMAGE_ENTRY_COUNT,
-            ))),
-        ),
-        (
-            Some(device_status_no_error(ReportedState::RecoveryMode(
-                RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
-            ))),
-            CONTINUE,
-        ),
-    ]
+        )
+    };
+    let mut steps = until_request();
+    steps.extend(push().into_iter().take_while(|(access, _)| {
+        !matches!(
+            access,
+            Some(ExpectedRegisterAccess::Read(
+                RecoveryCommand::IndirectFifoStatus,
+                _
+            ))
+        )
+    }));
+    // The second read shows that the error does not end the sequence:
+    // the push stays in the phase that reads `INDIRECT_FIFO_STATUS`.
+    steps.extend([fifo_status_step(), fifo_status_step()]);
+    steps
 }
 
 /// The steps from the `PROT_CAP` read to the `DEVICE_STATUS` read that
@@ -334,21 +427,31 @@ pub(super) fn default_sequence() -> RecoverySequence<'static> {
     sequence_with(FifoChunkCap::UsableCapacity)
 }
 
-/// A new sequence for [`IMAGE`] with `cap`.
+/// A new sequence with `cap`, from a source with [`IMAGE`] at index 0.
 pub(super) fn sequence_with(cap: FifoChunkCap) -> RecoverySequence<'static> {
-    static IMAGE_SOURCE: LazyLock<VecImage> = LazyLock::new(|| VecImage(IMAGE.to_vec()));
-    RecoverySequence::new(&*IMAGE_SOURCE, CMS, ImageSizeAlignment::ENTRY, cap)
-        .expect("the test image holds whole entries")
+    // `TestSource` has a `Cell`, so no `static` can store the source, and
+    // the leak gives the `'static` borrow that the callers of `run` keep.
+    let source = Box::leak(Box::new(TestSource::new([(0, IMAGE.as_slice())])));
+    from_source_with(source, cap, TEST_MAX_ACTIVATION_COUNT)
 }
 
 /// Runs each step of `steps` on a new sequence for [`IMAGE`] with `cap`,
-/// checks the result of each step, fails the test on an access `steps`
-/// does not list, and returns the sequence.
+/// as [`run_sequence`] describes.
 pub(super) fn run_with(
     cap: FifoChunkCap,
     steps: impl IntoIterator<Item = ScriptedStep>,
 ) -> RecoverySequence<'static> {
-    let mut sequence = sequence_with(cap);
+    run_sequence(sequence_with(cap), steps)
+}
+
+/// Runs each step of `steps` on `sequence`, asserts the result of each
+/// step, and returns the sequence. [`ScriptedDevice`] fails the test on an
+/// access that `steps` does not list, on a write with bytes other than the
+/// listed bytes, and on a listed access that the sequence skips.
+pub(super) fn run_sequence<'a>(
+    mut sequence: RecoverySequence<'a>,
+    steps: impl IntoIterator<Item = ScriptedStep>,
+) -> RecoverySequence<'a> {
     let (accesses, results): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
     let mut device = ScriptedDevice::new(accesses.into_iter().flatten());
     let mut scratch = [0u8; SCRATCH_BYTES];
@@ -377,4 +480,112 @@ pub(super) fn prot_cap_that_does_not_parse() -> ScriptedStep {
             ResponseError::ProtCapMagicMismatch([0; PROT_CAP_MAGIC.len()]),
         ))),
     )
+}
+
+/// A [`RecoveryImageSource`] for the tests: the image for each listed index.
+/// The first `not_ready` lookups return [`ImageLookup::NotReady`].
+pub(super) struct TestSource {
+    pub(super) images: Vec<(RecoveryImageIndex, VecImage)>,
+    pub(super) not_ready: Cell<u32>,
+}
+
+impl TestSource {
+    pub(super) fn new<'i>(images: impl IntoIterator<Item = (u8, &'i [u8])>) -> Self {
+        Self {
+            images: images
+                .into_iter()
+                .map(|(value, image)| (index(value), VecImage(image.to_vec())))
+                .collect(),
+            not_ready: Cell::new(0),
+        }
+    }
+}
+
+impl RecoveryImageSource for TestSource {
+    fn image(&self, requested: RecoveryImageIndex) -> ImageLookup<'_> {
+        if let Some(left) = self.not_ready.get().checked_sub(1) {
+            self.not_ready.set(left);
+            return ImageLookup::NotReady;
+        }
+        self.images
+            .iter()
+            .find(|(known, _)| *known == requested)
+            .map_or(ImageLookup::UnknownIndex, |(_, image)| {
+                ImageLookup::Ready(image)
+            })
+    }
+}
+
+/// The limit of a sequence from [`from_source`]. A test where the Device
+/// requests a second image, at the next index or at the same index again,
+/// needs 2 activations, and a request after the second activation ends the
+/// sequence with [`SequenceError::ActivationLimit`].
+pub(super) const TEST_MAX_ACTIVATION_COUNT: MaxActivationCount = MaxActivationCount::new(2);
+
+pub(super) fn from_source(source: &TestSource) -> RecoverySequence<'_> {
+    from_source_with(
+        source,
+        FifoChunkCap::UsableCapacity,
+        TEST_MAX_ACTIVATION_COUNT,
+    )
+}
+
+pub(super) fn from_source_with(
+    source: &TestSource,
+    cap: FifoChunkCap,
+    limit: MaxActivationCount,
+) -> RecoverySequence<'_> {
+    RecoverySequence::new(source, CMS, ImageSizeAlignment::ENTRY, cap, limit)
+}
+
+/// The steps after an activation up to the `RECOVERY_STATUS` read that
+/// requests the image at `requested`, which returns `result`.
+pub(super) fn next_request(
+    requested: u8,
+    result: Result<SequenceProgress, SequenceError<BusFault>>,
+) -> Vec<ScriptedStep> {
+    vec![
+        (
+            Some(recovery_status(
+                DeviceRecoveryStatus::BootingRecoveryImage,
+                0,
+            )),
+            CONTINUE,
+        ),
+        (
+            Some(device_status_no_error(ReportedState::RecoveryMode(
+                RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+            ))),
+            CONTINUE,
+        ),
+        (
+            Some(recovery_status(
+                DeviceRecoveryStatus::AwaitingRecoveryImage,
+                requested,
+            )),
+            result,
+        ),
+    ]
+}
+
+/// The steps of the push of `image`, the `RECOVERY_CTRL` write with the
+/// activation and the `DEVICE_STATUS` read that confirms the write.
+pub(super) fn push_and_activate(image: &[u8]) -> Vec<ScriptedStep> {
+    let mut steps = push_of(image);
+    steps.extend([
+        (
+            Some(device_status_no_error(ReportedState::RecoveryPending(
+                RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+            ))),
+            CONTINUE,
+        ),
+        (Some(recovery_ctrl_write(ACTIVATE_BYTE)), CONTINUE),
+        (
+            Some(device_status_no_error(ReportedState::RecoveryPending(
+                RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
+            ))),
+            CONTINUE,
+        ),
+    ]);
+    steps
 }

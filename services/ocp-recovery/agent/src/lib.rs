@@ -11,7 +11,9 @@
 //! through the FIFO, with 1 register access per step, and a step that fails
 //! returns a [`FifoPushError`]. [`RecoverySequence`] runs the Recovery Agent
 //! sequence around the push (the capability check, the status waits, the
-//! `RECOVERY_CTRL` writes and the activation) and reports the end state.
+//! `RECOVERY_CTRL` writes and the activation) and reports the end state. The
+//! sequence takes from a [`RecoveryImageSource`] the image for each image index
+//! the Device requests, up to a [`MaxActivationCount`] limit.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -19,6 +21,7 @@
 
 mod error;
 mod fifo_image_push;
+mod recovery_image_source;
 mod recovery_sequence;
 mod register_access;
 mod register_reads;
@@ -30,9 +33,10 @@ pub use fifo_image_push::{
     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
     ImageSizeError,
 };
+pub use recovery_image_source::{ImageLookup, RecoveryImageSource};
 pub use recovery_sequence::{
-    ActivationCount, RecoverySequence, SequenceError, SequenceOutcome, SequenceProgress,
-    SequenceWait,
+    ActivationCount, MaxActivationCount, RecoverySequence, SequenceError, SequenceOutcome,
+    SequenceProgress, SequenceWait,
 };
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
