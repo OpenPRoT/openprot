@@ -1,7 +1,13 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-use std::sync::LazyLock;
+//! [`run_sequence`] asserts each step result, and [`ScriptedDevice`]
+//! asserts each register access, as the doc comment of [`run_sequence`]
+//! describes. A test that calls [`run`], [`run_with`] or [`run_sequence`]
+//! adds an `assert` only for a value outside the script, such as the
+//! activation count.
+
+use std::cell::Cell;
 
 use openprot_ocp_recovery_api::regs::{
     FifoRegionType, FifoReset, ProtCap, RecoveryReason, RecoveryReasonCode, FIFO_ENTRY_BYTES,
@@ -18,6 +24,7 @@ use crate::script::{
     TEST_MAX_RESPONSE_TIME,
 };
 
+mod further_images;
 mod steps;
 
 use steps::*;
@@ -317,39 +324,6 @@ fn a_failure_state_after_a_return_to_recovery_mode_ends_the_sequence_with_failed
 }
 
 #[test]
-fn a_request_after_the_activation_ends_the_sequence_with_image_already_pushed() {
-    // Index 0 is the index of the pushed image, index 1 a further image.
-    for requested in [0, 1] {
-        let mut steps = until_activation();
-        steps.extend([
-            (
-                Some(recovery_status(
-                    DeviceRecoveryStatus::BootingRecoveryImage,
-                    0,
-                )),
-                CONTINUE,
-            ),
-            (
-                Some(device_status_no_error(ReportedState::RecoveryMode(
-                    RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED,
-                ))),
-                CONTINUE,
-            ),
-            (
-                Some(recovery_status(
-                    DeviceRecoveryStatus::AwaitingRecoveryImage,
-                    requested,
-                )),
-                Err(SequenceError::ImageAlreadyPushed(index(requested))),
-            ),
-            (None, ended()),
-        ]);
-        let sequence = run(steps);
-        assert_eq!(sequence.activation_count().get(), 1);
-    }
-}
-
-#[test]
 fn successful_after_a_return_to_recovery_mode_ends_the_sequence_with_recovered() {
     let mut steps = until_activation();
     steps.extend([
@@ -564,60 +538,8 @@ fn activation_write_bus_fault_ends_the_sequence_with_register_at_activation() {
 }
 
 #[test]
-fn new_refuses_an_image_size_that_is_not_a_multiple_of_the_alignment() {
-    // 1 entry more than `IMAGE` holds, so the alignment does not divide
-    // the image size.
-    const ALIGNMENT_ENTRY_COUNT: u32 = IMAGE_ENTRY_COUNT + 1;
-    let alignment = ImageSizeAlignment::new(FifoEntryCount::new(ALIGNMENT_ENTRY_COUNT))
-        .expect("ALIGNMENT_ENTRY_COUNT is above 0");
-    let image = VecImage(IMAGE.to_vec());
-    // `RecoverySequence` holds a `&dyn ByteSource` and has no `Debug`, so
-    // the test reads the error with `err` in place of `expect_err`.
-    let refused = RecoverySequence::new(&image, CMS, alignment, FifoChunkCap::UsableCapacity).err();
-    assert_eq!(
-        refused.map(ImageSizeError::size_in_bytes),
-        Some(u64::try_from(IMAGE.len()).expect("the image length fits a u64"))
-    );
-}
-
-#[test]
 fn max_transfer_below_fifo_size_then_the_status_read_repeats() {
-    // The test needs a max transfer size below the FIFO size, so the push
-    // returns `MaxTransferSizeBelowFifoSize`.
-    const _: () = assert!(MAX_TRANSFER_ENTRY_COUNT < FIFO_SIZE_ENTRY_COUNT);
-    // With `FifoChunkCap::UsableCapacity`, the step that reads this empty
-    // FIFO returns `SequenceProgress::Continue`, as in the steps of
-    // `push()`. The error below comes only from `FifoChunkCap::FifoSize`.
-    let fifo_status_step = || {
-        (
-            Some(indirect_fifo_status_with(
-                FifoFill::Empty,
-                FifoRegionType::Code,
-                fifo_size(FIFO_SIZE_ENTRY_COUNT),
-                max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
-            )),
-            Err(SequenceError::Push(
-                FifoPushError::MaxTransferSizeBelowFifoSize {
-                    max_transfer_size: max_transfer_size(MAX_TRANSFER_ENTRY_COUNT),
-                    fifo_size: fifo_size(FIFO_SIZE_ENTRY_COUNT),
-                },
-            )),
-        )
-    };
-    let mut steps = until_request();
-    steps.extend(push().into_iter().take_while(|(access, _)| {
-        !matches!(
-            access,
-            Some(ExpectedRegisterAccess::Read(
-                RecoveryCommand::IndirectFifoStatus,
-                _
-            ))
-        )
-    }));
-    // The second read shows that the error does not end the sequence:
-    // the push stays in the phase that reads `INDIRECT_FIFO_STATUS`.
-    steps.extend([fifo_status_step(), fifo_status_step()]);
-    run_with(FifoChunkCap::FifoSize, steps);
+    run_with(FifoChunkCap::FifoSize, max_transfer_below_fifo_size_steps());
 }
 
 #[test]
@@ -785,10 +707,26 @@ fn display_names_the_cause() {
         missing.to_string(),
         "ProtCap lacks capabilities Capabilities(FIFO_CMS_SUPPORT)"
     );
-    let already_pushed: SequenceError<BusFault> = SequenceError::ImageAlreadyPushed(index(1));
+    let no_image: SequenceError<BusFault> = SequenceError::NoImageForIndex(index(1));
+    assert_eq!(no_image.to_string(), "no image for index 1");
+    let refused = VecImage(PARTIAL_ENTRY_IMAGE.to_vec());
+    let error = FifoImagePush::new(
+        &refused,
+        CMS,
+        ImageSizeAlignment::ENTRY,
+        FifoChunkCap::UsableCapacity,
+    )
+    .err()
+    .expect("FifoImagePush::new refuses an image of a partial entry");
+    let size: SequenceError<BusFault> = SequenceError::ImageSize {
+        index: index(0),
+        error,
+    };
+    assert_eq!(size.to_string(), "index 0: image size of 3 bytes refused");
+    let limit: SequenceError<BusFault> = SequenceError::ActivationLimit(index(2));
     assert_eq!(
-        already_pushed.to_string(),
-        "image already pushed for index 1"
+        limit.to_string(),
+        "activation limit reached at the request for index 2"
     );
     assert_eq!(
         SequenceError::<BusFault>::SequenceEnded.to_string(),
