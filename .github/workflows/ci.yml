@@ -7,6 +7,13 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, earlgrey-hwe ]
+  schedule:
+    # Refresh cached artifacts weekly so entries stay within the 30-day GCS TTL.
+    - cron: '0 4 * * 0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,58 +26,98 @@ jobs:
   presubmit:
     name: Presubmit Checks
     runs-on: openprot-ci-runner
+    permissions:
+      contents: read
+      id-token: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-    - name: Setup Bazel
-      uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+    - name: Authenticate to GCS Bazel cache
+      if: >-
+        (github.event_name == 'push' || github.event_name == 'schedule') &&
+        github.ref == 'refs/heads/main' &&
+        github.repository == 'OpenPRoT/openprot'
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
       with:
-        bazelisk-cache: false
-        disk-cache: false
-        repository-cache: false
+        workload_identity_provider: projects/705761292630/locations/global/workloadIdentityPools/github-actions-pool/providers/github-oidc
+        service_account: bazel-cache-openprot@openprot-ci.iam.gserviceaccount.com
+
+    - name: Configure Bazel remote cache
+      run: |
+        if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+          echo "build --config=remote_cache_write" > .bazelrc-site
+        else
+          echo "build --config=remote_cache" > .bazelrc-site
+        fi
 
     - name: Presubmit Checks
-      # The presubmit workflow performs formatting checks, a MODULE.bazel.lock
-      # up-to-date check, license checks, C/C++ include checks and clippy lints.
+      # Formatting, lockfile, memory layout, license/include checks, and clippy.
       # See workflows.json for the `presubmit` definition.
       run: ./pw presubmit
 
-  test:
-    name: Test
-    needs: presubmit
+  test-and-build:
+    name: Test and Build
     runs-on: openprot-ci-runner
+    permissions:
+      contents: read
+      id-token: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-    - name: Setup Bazel
-      uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+    - name: Authenticate to GCS Bazel cache
+      if: >-
+        (github.event_name == 'push' || github.event_name == 'schedule') &&
+        github.ref == 'refs/heads/main' &&
+        github.repository == 'OpenPRoT/openprot'
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
       with:
-        bazelisk-cache: false
-        disk-cache: false
-        repository-cache: false
+        workload_identity_provider: projects/705761292630/locations/global/workloadIdentityPools/github-actions-pool/providers/github-oidc
+        service_account: bazel-cache-openprot@openprot-ci.iam.gserviceaccount.com
 
-    - name: Run tests
-      # See workflows.json for the `ci` definition.
+    - name: Configure Bazel remote cache
+      run: |
+        if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+          echo "build --config=remote_cache_write" > .bazelrc-site
+        else
+          echo "build --config=remote_cache" > .bazelrc-site
+        fi
+
+    - name: Run tests and wildcard build
+      # Host, Earlgrey QEMU, Caliptra emulator, and AST10x0 QEMU tests,
+      # wildcard build, and zero-test audit. See workflows.json for `ci`.
       run: ./pw ci
 
-  build:
-    name: Build Targets
-    needs: test
+  caliptra-fpga-build:
+    name: Caliptra FPGA Build
     runs-on: openprot-ci-runner
-
+    permissions:
+      contents: read
+      id-token: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-    - name: Setup Bazel
-      uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+    - name: Authenticate to GCS Bazel cache
+      if: >-
+        (github.event_name == 'push' || github.event_name == 'schedule') &&
+        github.ref == 'refs/heads/main' &&
+        github.repository == 'OpenPRoT/openprot'
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
       with:
-        bazelisk-cache: false
-        disk-cache: false
-        repository-cache: false
+        workload_identity_provider: projects/705761292630/locations/global/workloadIdentityPools/github-actions-pool/providers/github-oidc
+        service_account: bazel-cache-openprot@openprot-ci.iam.gserviceaccount.com
 
-    - name: Build
-      # See workflows.json for the `default` definition.
-      run: ./pw default
+    - name: Configure Bazel remote cache
+      run: |
+        if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+          echo "build --config=remote_cache_write" > .bazelrc-site
+        else
+          echo "build --config=remote_cache" > .bazelrc-site
+        fi
+
+    - name: Build Caliptra FPGA binaries and images
+      # Dedicated job so future VCK190 ARM hardware tests can start as soon as
+      # cross-compilation finishes without waiting on emulator tests.
+      run: ./pw build caliptra_fpga_build
 
   security-audit:
     name: Security Audit
