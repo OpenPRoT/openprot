@@ -132,6 +132,12 @@ watchdog and spins. The function is `stop_after_shutdown` in
 `product/caliptra_mcu/chip/fatal_stop.rs`. A process asks through the crate
 `util/shutdown`, which takes an error code of `util/error`.
 
+The services of the runtime image ask for a shutdown when they detect an
+error that they cannot handle. `i3c_server` and `mctp_server` ask with the
+`pw_status` error that ended their loop, in the module `KE` of `util/error`.
+`mctp_control` asks with its own code, in the module `MC`, when its endpoint
+ID is refused, and with a `KE` code when its listener fails.
+
 ### Fatal error codes
 
 | `FW_ERROR_FATAL` | Meaning | `FW_EXTENDED_ERROR_INFO` |
@@ -288,11 +294,12 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 | `//product/caliptra_mcu/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
 | `//product/caliptra_mcu/tests/shutdown:shutdown_test` | An image with the `shutdown` function of the runtime image and one process, which calls `debug_shutdown`. The test program reads the fatal code and the details from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
+| `//product/caliptra_mcu/tests/service_stop:service_stop_test` | An image with the `shutdown` function of the runtime image, the MCTP control responder of the runtime image, and a process in place of the MCTP server that refuses its requests. The responder cannot set its endpoint ID. The test program reads the fatal code, the code of the responder and the name of its thread from the MCI, then checks that the watchdog is stopped. |
 
 The test program of the runtime test runs outside the MCU and reaches the
-MCI registers through the hardware model of caliptra-mcu-sw, as that of the
-shutdown test does. The last three tests have an `_emulator` and an `_fpga`
-target each:
+MCI registers through the hardware model of caliptra-mcu-sw, as those of the
+shutdown and service-stop tests do. The last four tests have an `_emulator`
+and an `_fpga` target each:
 
 ```bash
 bazel test //product/caliptra_mcu/chip/peripherals:mci_test
@@ -310,7 +317,10 @@ The tests have these limits:
   [caliptra-mcu-sw issue 2378](https://github.com/chipsalliance/caliptra-mcu-sw/issues/2378).
 - The runtime test raises the `INTERNAL` error event. None of these tests
   raises an aggregated fatal error against the runtime image.
-- No test makes a process of the runtime image call `debug_shutdown`. The
-  shutdown test runs the same `shutdown` function in an image of its own.
+- No test makes a process call `debug_shutdown` in the runtime image itself.
+  The shutdown and service-stop tests run the same `shutdown` function in
+  images of their own.
+- The service-stop test covers one error of `mctp_control`. No test makes
+  `i3c_server` or `mctp_server` end with an error.
 - None of these tests resets the subsystem after the image has stopped to
   check what the image logs and acknowledges when it starts again.

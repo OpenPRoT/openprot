@@ -1,0 +1,59 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// System config of the service-stop test: the MCTP control responder of the
+// runtime image, and a process in place of the MCTP server that refuses its
+// requests. The responder's entry is the one of the runtime image.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "service_stop_app",
+      flash_size_bytes: 0x20000,
+      processes: [
+        {
+          name: "refuser",
+          ram_size_bytes: 0x1000,
+          objects: [
+            { name: "mctp", type: "channel_handler" },
+            {
+              type: "thread",
+              name: "refuser_thread",
+              kernel_stack_size_bytes: 1024,
+              priority: "Level15",
+            },
+          ],
+        },
+        {
+          name: "mctp_control",
+          ram_size_bytes: 0x4000,
+          objects: [
+            {
+              name: "mctp",
+              type: "channel_initiator",
+              handler_process: "refuser",
+              handler_object_name: "mctp",
+            },
+            {
+              type: "thread",
+              name: "mctp_control_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
