@@ -382,8 +382,8 @@ return to recovery mode cannot read the error of the previous boot in
 so a Recovery Agent that pushes the same refused image again repeats the
 sequence, and the eRoT sets no limit on the pushes. The eRoT as Recovery
 Agent, which [OCP Recovery: the eRoT as Recovery
-Agent](./ocp-recovery-agent.md) describes, stops at `MaxImages` or when
-the orchestrator ends the recovery after the checkpoint timeout.
+Agent](./ocp-recovery-agent.md) describes, stops at `MaxActivationCount`
+or when the orchestrator ends the recovery after the checkpoint timeout.
 
 ## The execution model
 

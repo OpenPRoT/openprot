@@ -71,9 +71,10 @@ device booted:
 | --- | --- |
 | none yet, or no end state | `Booting` |
 | `RecoverySuccessful` in `RECOVERY_STATUS`, or `DeviceHealthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
-| `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, an image the eRoT does not hold, an image size the eRoT refuses, the image limit | `FailedFatal` |
+| `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, no image for the requested index, an image size the eRoT refuses, the activation limit | `FailedFatal` |
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
 | a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
+| an image that the image source cannot serve yet (`ImageLookup::NotReady`) | `Booting` |
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -83,11 +84,15 @@ A lost `Released` post or a Recovery Agent app that stopped keeps the
 evidence at `Booting`, and the checkpoint timeout of the downstream
 device ends the wait. While the Recovery Agent repeats a read, the
 report names the cause and the orchestrator reads `Booting`, because a
-later read can return the value that the sequence waits for. A
-downstream device that reports no end state also reads `Booting` until
-the checkpoint timeout. For such a downstream device the board compares
-the count of activated images in the report with the count of images the
-board expects, or reads the boot evidence from another signal of the
+later read can return the value that the sequence waits for. While the
+image source cannot serve the requested image, the sequence sets no
+limit on the wait. The orchestrator posts `Stop` after the checkpoint
+timeout, and after the `Stop` post the Recovery Agent makes no register
+access, which ends the wait. For a downstream device that reports no end
+state, the orchestrator also reads `Booting` until the checkpoint
+timeout. For such a downstream device the board compares the count of
+activated images in the report with the count of images the board
+expects, or reads the boot evidence from another signal of the
 downstream device.
 
 Where OCP Recovery loads only the first firmware stage and the
@@ -131,9 +136,9 @@ stateDiagram-v2
         an activation, a write that the
         downstream device refuses, a failed
         chunk write or activate write, a failed
-        DEVICE_STATUS read after a write, an
-        image the eRoT does not hold, an image
-        size the eRoT refuses and the image
+        DEVICE_STATUS read after a write, no
+        image for the requested index, an image
+        size the eRoT refuses and the activation
         limit end the sequence in Failed
     end note
 ```
@@ -260,21 +265,21 @@ The eRoT runs 1 sequence per boot cycle. After a sequence that ends in
 `Failed`, the Recovery Agent reports the failure, and the orchestrator
 decides about a retry and bounds the retries with `max_retry`.
 
-`MaxImages` bounds the activations in 1 boot cycle. The board
+`MaxActivationCount` bounds the activations in 1 boot cycle. The board
 configuration sets the value. The default covers the images that the
 Caliptra ROM and runtime request in a Caliptra streaming boot and a
 repeated request for an index by a downstream device. A board whose
 downstream device boots from more images, such as MCU firmware that
 requests further images, sets a larger value. When the downstream device
-requests an image after as many activations as `MaxImages` allows, the
-eRoT pushes nothing, reports the image limit and ends the sequence, and
-the orchestrator reads `FailedFatal`. `MaxImages` also bounds the pushes
-to a downstream device that returns to `RecoveryMode` after it refused
-an image. Without the limit, a downstream device that requests image
-after image would keep the eRoT pushing until a `Held` post or a `Stop`
-post, and the orchestrator would read `Booting` until then. The eRoT
-cannot authenticate a register read, so a faulty or compromised
-downstream device can make those requests.
+requests an image after as many activations as `MaxActivationCount`
+allows, the eRoT pushes nothing, reports the activation limit and ends
+the sequence, and the orchestrator reads `FailedFatal`.
+`MaxActivationCount` also bounds the pushes to a downstream device that
+returns to `RecoveryMode` after it refused an image. Without the limit,
+a downstream device that requests image after image would keep the eRoT
+pushing until a `Held` post or a `Stop` post, and the orchestrator would
+read `Booting` until then. The eRoT cannot authenticate a register read,
+so a faulty or compromised downstream device can make those requests.
 
 A downstream device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
@@ -295,18 +300,19 @@ without an end state. The eRoT then polls in
 
 ## The image source
 
-The eRoT requests each image from an `ImageSource` by the recovery image
-index that `RECOVERY_STATUS` names. The board integrator provides the
-`ImageSource` implementation, and the party that fills the image source
-decides which image the eRoT pushes for an index: an Update Agent over
-PLDM, an upstream Recovery Agent over OCP, or the board integrator with
-an image in flash. The eRoT does not choose among images.
+The eRoT requests each image from a `RecoveryImageSource` by the
+recovery image index that `RECOVERY_STATUS` names. The board integrator
+provides the `RecoveryImageSource` implementation, and the party that
+fills the image source decides which image the eRoT pushes for an index:
+an Update Agent over PLDM, an upstream Recovery Agent over OCP, or the
+board integrator with an image in flash. The eRoT does not choose among
+images.
 
 The eRoT pushes the image without a verify, because the downstream
 device authenticates the image. Section 5.2 of the spec requires the
 AC-RoT of a Device to authenticate a downloaded recovery image before
 usage. A board that wants a check before the push puts the check into
-the `ImageSource` implementation.
+the `RecoveryImageSource` implementation.
 
 ## Board parameters
 
@@ -319,7 +325,7 @@ parameter has a default.
 | Multiple of the image size that the downstream device needs (`ImageMultiple`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
 | Image whose size is not the multiple | refuse before the first write | pad the last chunk with zero bytes |
 | Chunk cap at the FIFO size minus 1 entry | on | off |
-| Limit on the activations in 1 boot cycle (`MaxImages`) | 4: the 3 images of a Caliptra streaming boot and 1 repeated request | a count of activations |
+| Limit on the activations in 1 boot cycle (`MaxActivationCount`) | 4: the 3 images of a Caliptra streaming boot and 1 repeated request | a count of activations |
 
 ## Deviations from the spec
 
@@ -351,7 +357,7 @@ spec:
 - What does the orchestrator do with a report that arrives after the
   `Stop` post of the same boot cycle?
 - What ends the polls of the Recovery Agent after a lost `Stop` post?
-  `MaxImages` bounds the pushes, and no limit bounds the polls.
+  `MaxActivationCount` bounds the pushes, and no limit bounds the polls.
 - Which `BootStatus` does a `PROT_CAP` without device status capability,
   push C-image support or FIFO CMS support report? `RecoverySequence` ends
   with `MissingCapabilities`. `FailedRetriable` fits when a reset of the
@@ -365,11 +371,12 @@ spec:
   activation that reads the failure state in `RECOVERY_STATUS` ends the
   sequence in `Failed`. A poll that misses the failure state reads
   `RecoveryMode` and `AwaitingRecoveryImage` with the same recovery
-  image index, and the eRoT pushes the same image again, up to the image
-  limit. At the image limit the orchestrator reads `FailedFatal`, also
-  for a failure state that the report table maps to `FailedRetriable`.
-  The eRoT can compare the recovery image index with the index of the
-  last push, or read the recovery reason code in `DEVICE_STATUS`.
+  image index, and the eRoT pushes the same image again, up to the
+  activation limit. At the activation limit the orchestrator reads
+  `FailedFatal`, also for a failure state that the report table maps to
+  `FailedRetriable`. The eRoT can compare the recovery image index with
+  the index of the last push, or read the recovery reason code in
+  `DEVICE_STATUS`.
 
 ## Gaps
 
