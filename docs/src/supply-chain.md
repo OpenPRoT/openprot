@@ -49,6 +49,28 @@ The default release target is the AST10x0 eRoT image,
 workflow accepts other targets and platforms through `workflow_dispatch`
 inputs. Earlgrey and VeeR have no production images yet, only test images.
 
+## The SBOM
+
+`presubmit/gen_sbom.py` writes a source-code-only SBOM in SPDX 2.3 format from
+the lockfiles in the repository. It lists the crates in every `Cargo.lock` file
+and the Bazel Central Registry modules that `MODULE.bazel.lock` selected.
+Binaries and toolchains are excluded on purpose: rustc, clang, the Python
+interpreter and Pigweed's CIPD packages are not listed.
+
+The SBOM is a superset of what any one firmware image links. It includes
+host-only tooling, such as the crates of the documentation tools, and crates for
+platforms the firmware does not target. A scanner can therefore report findings
+against components that do not ship.
+
+Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
+about the license of a component. It does not mean that the component has no
+license.
+
+The script fails if git tracks a `Cargo.lock` file that was not passed to it, if
+two lockfiles disagree about the checksum of a crate, or if
+`MODULE.bazel.lock` selects a module from a registry other than
+`bcr.bazel.build`.
+
 ## Verifying a release artifact
 
 Install the [GitHub CLI](https://cli.github.com/) and run:
