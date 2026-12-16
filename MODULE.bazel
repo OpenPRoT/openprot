@@ -33,6 +33,11 @@ local_path_override(
     path = "third_party/caliptra",
 )
 
+# Pigweed is pinned to Gerrit CL 555465 PS2
+# (https://pigweed-review.googlesource.com/c/pigweed/pigweed/+/555465), which
+# moves the pw_kernel system generator to minijinja 3, matching minijinja in
+# //third_party/crates_io. Move the pin to Pigweed main once that change lands.
+#
 # Local patch to pw_kernel (see third_party/pigweed/):
 # channel_respond_after_read.patch has `channel_respond` return Unavailable
 # for a transaction the handler has not read, so a response to a transaction
@@ -40,7 +45,7 @@ local_path_override(
 # has Pigweed's IPC test handler read the request before it responds.
 git_override(
     module_name = "pigweed",
-    commit = "4b642c8c361dda7a3cc0cfe384d17287d8cbe05b",
+    commit = "e27fd6fcbf8615e777e021c96520d102b0ca7a5e",
     patch_strip = 1,
     patches = [
         "//third_party/pigweed:channel_respond_after_read.patch",
