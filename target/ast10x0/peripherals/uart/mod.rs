@@ -15,6 +15,21 @@ pub enum Error {
     BufFull,
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let msg = match self {
+            Error::Frame => "framing error",
+            Error::Parity => "parity error",
+            Error::Noise => "noise error",
+            Error::BufFull => "buffer full",
+        };
+        f.write_str(msg)
+    }
+}
+
+// embedded-io 0.7 requires `embedded_io::Error: core::error::Error`.
+impl core::error::Error for Error {}
+
 #[derive(Debug)]
 pub enum InterruptDecoding {
     ModemStatusChange = 0,
