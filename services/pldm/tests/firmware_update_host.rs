@@ -24,7 +24,7 @@ use core::cell::{Cell, RefCell};
 
 use mctp::Eid;
 use mctp_lib::Sender;
-use openprot_mctp_api::Handle;
+use openprot_mctp_api::{Handle, ResponseCode};
 use openprot_mctp_server::Server;
 use openprot_orchestrator_pldm_adapter::UpdateRequestLatch;
 use openprot_orchestrator_sm::Event;
@@ -687,5 +687,158 @@ fn run_until_stops_at_the_callers_condition() {
         resp[3],
         PldmBaseCompletionCode::Success as u8,
         "RequestUpdate should have been answered within the single permitted step"
+    );
+}
+
+/// The responder listener is already registered when `should_continue` is
+/// first called, so a caller that announces readiness there does not race the
+/// first inbound PLDM request.
+#[test]
+fn run_until_registers_listener_before_first_should_continue() {
+    let fd_ops = MockFdOps {
+        component_accepted: Cell::new(false),
+        download_bytes_received: Cell::new(0),
+        downloaded_image: RefCell::new([0u8; IMAGE_SIZE as usize]),
+        verified: Cell::new(false),
+        applied: Cell::new(false),
+    };
+
+    let ua_to_fd_packets = RefCell::new(Vec::new());
+    let ua_sender = BufferSender {
+        packets: &ua_to_fd_packets,
+    };
+    let ua_server: RefCell<Server<_, 16>> = RefCell::new(Server::new(Eid(UA_EID), 0, ua_sender));
+
+    let fd_to_ua_packets = RefCell::new(Vec::new());
+    let fd_sender = BufferSender {
+        packets: &fd_to_ua_packets,
+    };
+    let fd_server: RefCell<Server<_, 16>> = RefCell::new(Server::new(Eid(FD_EID), 0, fd_sender));
+
+    // Neither transport pumps inbound packets during `recv`: the only delivery
+    // happens inside the first `should_continue` call below, so the request is
+    // kept only if the listener is already registered at that point.
+    let requester_transport = MctpPldmTransport::new(DirectClientWithPump::new(&fd_server, || {}));
+    let responder_transport = MctpPldmTransport::new(DirectClientWithPump::new(&fd_server, || {}));
+
+    let mut fd = FirmwareDevice::init(
+        &fd_ops,
+        &pldm_interface::config::PLDM_PROTOCOL_CAPABILITIES,
+        responder_transport,
+        requester_transport,
+    );
+
+    let comp_ver = fw_string("v1.0");
+    let req_update =
+        RequestUpdateRequest::new(0, PldmMsgType::Request, IMAGE_SIZE, 1, 1, 0, &comp_ver);
+    let mut req_buf = [0u8; 1024];
+    let len = req_update
+        .encode(&mut req_buf)
+        .expect("encode RequestUpdate");
+    let req_handle = ua_server
+        .borrow_mut()
+        .req(FD_EID)
+        .expect("allocate UA request handle to FD");
+    ua_server
+        .borrow_mut()
+        .send(
+            Some(req_handle),
+            PLDM_MSG_TYPE,
+            None,
+            None,
+            false,
+            &req_buf[..len],
+        )
+        .expect("send RequestUpdate");
+
+    let calls = Cell::new(0u32);
+    let mut fd_buf = [0u8; 1024];
+    let result = fd.run_until(
+        UA_EID,
+        &mut fd_buf,
+        TIMEOUT_MILLIS,
+        TIMEOUT_MILLIS,
+        &mut (),
+        || {
+            let n = calls.get() + 1;
+            calls.set(n);
+            if n == 1 {
+                transfer(&ua_to_fd_packets, &mut fd_server.borrow_mut());
+                ua_to_fd_packets.borrow_mut().clear();
+            }
+            n == 1
+        },
+    );
+    assert!(
+        matches!(result, RunTerminusResult::Completed),
+        "request delivered during first should_continue should be served cleanly"
+    );
+    assert_eq!(calls.get(), 2);
+
+    transfer(&fd_to_ua_packets, &mut ua_server.borrow_mut());
+    let mut resp = [0u8; 1024];
+    ua_server
+        .borrow_mut()
+        .try_recv(req_handle, &mut resp)
+        .expect("UA response should be queued after the first step");
+    assert_eq!(resp[3], PldmBaseCompletionCode::Success as u8);
+}
+
+/// If registering the responder listener fails, `run_until` returns
+/// `StoppedByError` without invoking `should_continue`, so a readiness marker
+/// emitted on its first call does not fire prematurely.
+#[test]
+fn run_until_skips_should_continue_when_listener_registration_fails() {
+    let fd_ops = MockFdOps {
+        component_accepted: Cell::new(false),
+        download_bytes_received: Cell::new(0),
+        downloaded_image: RefCell::new([0u8; IMAGE_SIZE as usize]),
+        verified: Cell::new(false),
+        applied: Cell::new(false),
+    };
+
+    let fd_to_ua_packets = RefCell::new(Vec::new());
+    let fd_sender = BufferSender {
+        packets: &fd_to_ua_packets,
+    };
+    let fd_server: RefCell<Server<_, 16>> = RefCell::new(Server::new(Eid(FD_EID), 0, fd_sender));
+    let _existing = fd_server
+        .borrow_mut()
+        .listener(PLDM_MSG_TYPE)
+        .expect("occupy PLDM listener slot");
+
+    let requester_transport = MctpPldmTransport::new(DirectClientWithPump::new(&fd_server, || {}));
+    let responder_transport = MctpPldmTransport::new(DirectClientWithPump::new(&fd_server, || {}));
+    let mut fd = FirmwareDevice::init(
+        &fd_ops,
+        &pldm_interface::config::PLDM_PROTOCOL_CAPABILITIES,
+        responder_transport,
+        requester_transport,
+    );
+
+    let called = Cell::new(false);
+    let mut fd_buf = [0u8; 1024];
+    let result = fd.run_until(
+        UA_EID,
+        &mut fd_buf,
+        TIMEOUT_MILLIS,
+        TIMEOUT_MILLIS,
+        &mut (),
+        || {
+            called.set(true);
+            true
+        },
+    );
+    assert!(
+        matches!(
+            result,
+            RunTerminusResult::StoppedByError(PldmServiceError::Mctp(e))
+                if e.code == ResponseCode::AddrInUse
+        ),
+        "duplicate listener registration should fail with AddrInUse"
+    );
+    assert!(
+        !called.get(),
+        "should_continue must not run when listener registration fails"
     );
 }
