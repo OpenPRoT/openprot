@@ -11,6 +11,10 @@ pub use caliptra_mcu_config_fpga::{
 };
 pub use caliptra_mcu_fpga_flash::FpgaFlashCtrl as FlashCtrl;
 use caliptra_mcu_fpga_flash::{FPGA_PRIMARY_FLASH_CTRL_ADDR, FPGA_SECONDARY_FLASH_CTRL_ADDR};
+pub use caliptra_mcu_fpga_flash_layout::{
+    CERT_STORE_PARTITION, EXT_OTP_PARTITION, IMAGE_A_PARTITION, IMAGE_B_PARTITION, PARTITION_TABLE,
+    STAGING_PARTITION,
+};
 
 /// Rate of the system clock, which is also the rate of `mtime`. Matches
 /// `TIMER_FREQUENCY_HZ` in
