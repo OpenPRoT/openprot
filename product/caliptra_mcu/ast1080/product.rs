@@ -27,6 +27,10 @@ pub const SECONDARY_FLASH_CTRL_ADDR: Option<u32> = None;
 /// staging SRAM that `runtime/src/board.rs` maps.
 pub const MCU_MBOX_SRAM_SIZES: [u32; 2] = [veer_mcu_mbox::MAX_SRAM_SIZE as u32, 1024 * 1024];
 
+/// The PIC line on which the kernel wakes the MCU mailbox service. It is not
+/// checked against the wiring of the AST1080.
+pub const MCU_MBOX_IRQ: u32 = 31;
+
 /// The MCU's address of the staging memory.
 pub const STAGING_BASE: u32 = MCU_MEMORY_MAP.staging_sram_offset;
 

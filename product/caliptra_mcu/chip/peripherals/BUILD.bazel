@@ -343,6 +343,21 @@ rust_test(
 )
 
 rust_library(
+    name = "soft_irq",
+    srcs = ["soft_irq.rs"],
+    crate_name = "veer_soft_irq",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [":mmio"],
+)
+
+# Host tests of the driver against a model of the PIC gateways.
+rust_test(
+    name = "soft_irq_test",
+    crate = ":soft_irq",
+)
+
+rust_library(
     name = "wdt",
     srcs = ["wdt.rs"],
     crate_name = "veer_wdt",

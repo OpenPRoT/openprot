@@ -27,6 +27,10 @@ pub const SECONDARY_FLASH_CTRL_ADDR: Option<u32> =
 /// `emulator/consts`).
 pub const MCU_MBOX_SRAM_SIZES: [u32; 2] = [2 * 1024 * 1024; 2];
 
+/// The PIC line on which the kernel wakes the MCU mailbox service. The
+/// emulator drives lines 1, 2, 16, 17 and 19 to 26 and ties the others to 0.
+pub const MCU_MBOX_IRQ: u32 = 31;
+
 /// The MCU's address of the staging memory: the emulator's external test
 /// SRAM.
 pub const STAGING_BASE: u32 = 0x8000_0000;

@@ -60,7 +60,13 @@ pub const I3C_IRQ: u32 = if ACTIVE_I3C1 { 3 } else { 2 };
 /// Base of the region in DCCM where the MCU ROM leaves its handoff table.
 pub const HANDOFF_BASE: usize = MCU_MEMORY_MAP.handoff_offset as usize;
 
-const PIC_BASE: usize = MCU_MEMORY_MAP.pic_offset as usize;
+/// Base of the PIC registers.
+pub const PIC_BASE: usize = MCU_MEMORY_MAP.pic_offset as usize;
+
+/// The PIC line on which the kernel wakes the MCU mailbox service when a
+/// command arrives in an MCU mailbox (`veer_soft_irq`). The product sets it to
+/// a line that no hardware drives.
+pub const MCU_MBOX_IRQ: u32 = caliptra_mcu_product::MCU_MBOX_IRQ;
 const DCCM_BASE: usize = MCU_MEMORY_MAP.dccm_offset as usize;
 
 pub struct KernelConfig;
