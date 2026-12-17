@@ -16,8 +16,8 @@ SRCS = [
 
 # The partition table's boot configuration operations over IPC: the service
 # side that runs them on a `BootConfig`, and a client that implements
-# `BootConfig` over a transport. It has no kernel code. The table exists only
-# in the emulator's layout.
+# `BootConfig` over a transport. It has no kernel code. The AST1080 has no
+# partition table.
 rust_library(
     name = "boot_config_ipc",
     srcs = SRCS,
@@ -25,7 +25,6 @@ rust_library(
     edition = "2024",
     target_compatible_with = CHIP_COMPATIBLE_WITH + select({
         "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
-        "//product/caliptra_mcu/fpga:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     deps = [
