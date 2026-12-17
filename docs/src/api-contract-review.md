@@ -1,49 +1,132 @@
-# API Contract Review
+# Rust API Contract Review
 
-Review public Rust APIs by their contract, not only their implementation. Past
-reviews found problems that were gaps in the contract rather than bugs in the
-code: a buffer size requirement nothing stated, so an oversized message was
-silently truncated; nothing saying what bounds a wait, so a chatty peer could
-hold it open; nothing saying which errors are permanent and which are
-transient, so callers could not tell whether to retry or stop the service.
+Review public Rust APIs for defects that could cause callers to use them
+incorrectly or handle their outcomes unsafely.
 
-The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) are the
-baseline for public APIs. This checklist adds the questions they do not ask.
-Several overlap with them: C-FAILURE (errors, panics and safety documented),
-C-VALIDATE (arguments validated) and C-GOOD-ERR (meaningful error types).
+Apply the relevant Rust API Guidelines when evaluating API design. Also check
+for caller-facing contract defects that the guidelines do not explicitly
+address.
 
-## Checklist
+## Review Scope
 
-For each public API, ask:
+Review public APIs, their documentation, and the implementation needed to
+verify their contracts.
 
-1. **Preconditions**: what must callers guarantee? Are invalid inputs handled
-   explicitly?
-2. **Success guarantees**: what does success promise? Are outputs complete and
-   valid?
-3. **Failure semantics**: what state may have changed before the failure? Are
-   output buffers valid after an error? Can there be partial side effects?
-4. **Error semantics**: do errors say what failed? Are retry rules defined? Are
-   permanent and transient failures distinguished?
-5. **Concurrency and ownership**: does shared access imply concurrent access?
-   Are synchronization needs and lifetimes explicit?
-6. **Invariants**: what must always hold, and is it enforced or only
-   documented?
+Focus on:
 
-## Additions for this repository
+1. **Input requirements**
+   - Are input constraints and size limits clear?
+   - Can invalid input cause panics, silent truncation, or unexpected behavior?
+2. **Success and failure guarantees**
+   - Does success guarantee complete and valid results?
+   - Can failure leave caller-owned buffers or shared state partially modified?
+   - Can callers determine what remains valid after failure?
+3. **Error semantics**
+   - Do errors preserve information callers need?
+   - Can callers distinguish failures requiring different actions, such as
+     retrying, aborting, or recovering?
+4. **Blocking behavior**
+   - Can an operation wait indefinitely?
+   - Can untrusted input or a continuously active peer prevent completion?
+   - Are timeout and cancellation guarantees clear?
+5. **Safety and ownership**
+   - Are safety requirements and ownership constraints explicit?
+   - Does the implementation uphold the documented guarantees?
+   - Are concurrency requirements clear where the type system does not already
+     express them?
+   - Does the API enforce its invariants (for example "X only after Y"), or
+     rely on callers to call in the right order?
 
-- **`no_std` and kernel code**: no panics on untrusted input (indexing,
-  `copy_from_slice`, `RefCell::borrow_mut`). State what bounds every wait. State
-  buffer sizing in the doc.
-- **Layering**: say which layer owns the decision, for example the transport
-  reports sizes and the protocol layer answers.
-- **Security boundaries**: input from the wire is untrusted. Say where it is
-  validated.
+## What Constitutes a Finding
 
-## Conduct of the review
+Report a finding when at least one condition applies:
 
-- Separate correctness issues from documentation gaps.
-- Do not assume guarantees that are not written down.
-- Prefer explicit contracts over behavior that depends on the implementation.
-- Do not add abstractions only to paper over a documentation gap.
-- Give a concrete example of how a caller could misuse the API.
-- Label each finding blocking, recommended, or optional.
+1. **Contract violation**: The implementation contradicts a documented API
+   guarantee.
+2. **Unsafe or incorrect behavior**: Valid or reasonably foreseeable inputs can
+   cause unintended panics, silent data loss, invalid state, or security
+   failures.
+3. **Missing contract**: An unspecified behavior creates a concrete risk for
+   callers, such as relying on a buffer that may be partially modified after an
+   error.
+4. **Insufficient error information**: Callers must distinguish failure
+   conditions to act correctly, but the API does not provide enough
+   information.
+5. **Guideline violation**: The API deviates from an applicable Rust API
+   Guideline without a justified reason and with a demonstrable caller-facing
+   consequence.
+
+Do not treat every guideline deviation as a defect. Explain why the deviation
+matters.
+
+## Repository-Specific Considerations
+
+For `no_std`, embedded, and kernel code:
+
+- Check for panics reachable through untrusted input, including indexing,
+  `copy_from_slice`, and `RefCell::borrow_mut`.
+- Check whether waits have appropriate bounds or cancellation mechanisms.
+- Check whether buffer size requirements are explicit.
+- Check whether protocol inputs are validated before use.
+- Respect architectural boundaries: transport layers report transport facts;
+  protocol layers make protocol decisions.
+
+These are areas to inspect, not automatic findings.
+
+## Evidence Requirements
+
+Every finding must include:
+
+- **Location**: The affected API and relevant code.
+- **Problem**: The violated guarantee, applicable guideline, or missing
+  contract.
+- **Consequence**: A concrete scenario showing how a caller could encounter the
+  problem.
+- **Correction**: The smallest reasonable change that addresses the issue.
+- **Evidence**: A test, or the quoted code, that shows the behavior. Where a
+  test is practical, write it and run it before reporting the finding.
+
+When citing a Rust API Guideline, identify the specific guideline by name or
+identifier.
+
+Classify findings as:
+
+- **Blocking**: A demonstrated correctness, safety, security, or serious
+  compatibility defect. Demonstrated means a test or quoted code shows it.
+- **Recommended**: A concrete contract problem that should be corrected but does
+  not justify blocking the change.
+- **Optional**: A nonessential improvement. Do not include optional suggestions
+  in the findings unless requested.
+
+## Review Discipline
+
+- Separate implementation defects from documentation gaps.
+- Do not assume undocumented guarantees.
+- Do not request documentation for self-evident behavior.
+- Do not report speculative problems without a plausible failure scenario.
+- Do not duplicate findings.
+- Do not recommend new abstractions without a demonstrated need.
+- Do not turn implementation details into API guarantees unless callers need to
+  rely on them.
+- Prefer the smallest correction that resolves the problem.
+- If no actionable findings exist, say so explicitly.
+
+## Output Format
+
+For each finding:
+
+**[Blocking | Recommended] Short description**
+
+**Location:** `path/to/file.rs:line`
+
+**Problem:** Explain the contract defect.
+
+**Consequence:** Describe a concrete caller scenario.
+
+**Correction:** Recommend the smallest reasonable fix.
+
+**Evidence:** The test or quoted code that shows the behavior.
+
+**Guideline:** Include the relevant Rust API Guideline identifier when applicable.
+
+Do not produce checklist commentary for APIs without findings.
