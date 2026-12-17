@@ -21,6 +21,8 @@ platform(
         "@pigweed//pw_build/constraints/rust:no_std",
         "@platforms//cpu:riscv32",
         "@platforms//os:none",
+        # caliptra-mcu-sw uses `clmul` on the VeeR core.
+        "//util/pec_zbc:zbc",
     ],
     flags = flags_from_dict(
         KERNEL_DEVICE_COMMON_FLAGS | {

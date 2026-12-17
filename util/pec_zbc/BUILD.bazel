@@ -1,13 +1,21 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
+load("@pigweed//pw_build:compatibility.bzl", "boolean_constraint_value")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# Enables the Zbc carryless multiply for the crates that ask for it. Only the
-# VeeR platform sets the constraint: other RISC-V cores, ARM and the host keep
+# The platform of a RISC-V core with the Zbc carryless multiply lists this
+# constraint value.
+boolean_constraint_value(
+    name = "zbc",
+    visibility = ["//visibility:public"],
+)
+
+# Enables the Zbc carryless multiply for the crates that ask for it. Only
+# platforms with `:zbc` enable it: other RISC-V cores, ARM and the host keep
 # the transport's table engine, and this crate is empty for them.
 _ZBC_FLAGS = select({
-    "//product/caliptra_mcu:zbc_enabled": ["-Ctarget-feature=+zbc"],
+    ":zbc": ["-Ctarget-feature=+zbc"],
     "//conditions:default": [],
 })
 
