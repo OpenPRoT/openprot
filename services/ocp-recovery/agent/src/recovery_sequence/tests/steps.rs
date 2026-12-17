@@ -5,6 +5,7 @@
 //! scripts that the tests of the sequence share.
 
 use super::*;
+use crate::ImageLookup;
 
 /// The component memory space the tests push into.
 pub(super) const CMS: ComponentMemorySpace = ComponentMemorySpace::new(2);
