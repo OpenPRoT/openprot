@@ -181,6 +181,28 @@ commit, and bump them together with the pin.
 | `unsupported board image` | Flash the Caliptra FPGA image; see [Board setup](#board-setup). |
 | Tests fail after someone used `xtask` on the board | `run_on_board.sh` reloads our bitstream if it doesn't match, but `xtask` users will need to bootstrap again afterwards. To force a reload: `ssh <host> sudo rm /dev/shm/fpga-config`. |
 
+## Flash layout
+
+`flash_layout.rs` defines the partitions of the two flash devices, each 16 MiB.
+The layout is OpenPRoT's own. caliptra-mcu-sw defines no partition table or A/B
+images for the FPGA, and the FPGA's MCU ROM does not read a partition table.
+Sizes follow the emulator's layout.
+
+| Device | Partition | Offset | Size |
+|---|---|---|---|
+| primary | `image_a` | 0x0000_0000 | 2 MiB |
+| primary | `ext_otp`, a slot that nothing on the FPGA uses | 0x0020_0000 | 512 KiB |
+| primary | `partition_table` | 0x00FF_0000 | 64 KiB |
+| secondary | none: kept for the DOT blob | 0x0000_0000 | 64 KiB |
+| secondary | `image_b` | 0x0001_0000 | 1 MiB |
+| secondary | `staging` | 0x0011_0000 | 1 MiB |
+| secondary | `cert_store` | 0x0021_0000 | 512 KiB |
+
+Two things in the ROM fix parts of the layout. The ROM boots a flash image from
+the start of the primary flash, so `image_a` is at offset 0. The ROM reads the
+DOT blob, 168 bytes, at offset 0 of the secondary flash, so no partition covers
+the first block there.
+
 ## Known gaps
 
 - `//product/caliptra_mcu/tests/interrupts/kernel` is emulator-only: it uses an

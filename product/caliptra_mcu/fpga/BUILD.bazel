@@ -20,10 +20,30 @@ rust_library(
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
         ":flash",
+        ":flash_layout",
     ] + select({
         "@platforms//os:none": ["@rust_caliptra_crates//:caliptra-mcu-config-fpga"],
         "//conditions:default": ["@rust_caliptra_crates_host//:caliptra-mcu-config-fpga"],
     }),
+)
+
+# The partitions of the FPGA's two flash devices.
+rust_library(
+    name = "flash_layout",
+    srcs = ["flash_layout.rs"],
+    crate_name = "caliptra_mcu_fpga_flash_layout",
+    edition = "2024",
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = select({
+        "@platforms//os:none": ["@rust_caliptra_crates//:caliptra-mcu-config"],
+        "//conditions:default": ["@rust_caliptra_crates_host//:caliptra-mcu-config"],
+    }),
+)
+
+rust_test(
+    name = "flash_layout_test",
+    crate = ":flash_layout",
+    deps = ["@rust_caliptra_crates_host//:caliptra-mcu-config-emulator"],
 )
 
 # The driver for the FPGA's flash controllers.

@@ -6,8 +6,7 @@ load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 package(default_visibility = ["//visibility:public"])
 
-# The partition map comes from the product crate. Only the emulator defines
-# the partition table and the A/B partitions.
+# The partition map comes from the product crate. The AST1080 has none.
 rust_library(
     name = "flash_layout",
     srcs = [
@@ -20,7 +19,6 @@ rust_library(
     edition = "2024",
     target_compatible_with = CHIP_COMPATIBLE_WITH + select({
         "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
-        "//product/caliptra_mcu/fpga:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     deps = [
