@@ -5,7 +5,7 @@ load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -49,7 +49,7 @@ rust_binary(
     ],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":codegen",
         ":linker_script",

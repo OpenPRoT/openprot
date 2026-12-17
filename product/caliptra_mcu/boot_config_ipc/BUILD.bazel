@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -23,7 +23,7 @@ rust_library(
     srcs = SRCS,
     crate_name = "veer_boot_config_ipc",
     edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH + select({
+    target_compatible_with = CHIP_COMPATIBLE_WITH + select({
         "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
         "//product/caliptra_mcu/fpga:product": ["@platforms//:incompatible"],
         "//conditions:default": [],

@@ -7,7 +7,7 @@ load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_scri
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load("//product:app_no_panics_test.bzl", "app_no_panics_test")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact", "caliptra_on_device_test")
 
 rust_app(
@@ -20,7 +20,7 @@ rust_app(
     }),
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":bundle",
         "//product/caliptra_mcu/chip:config",
@@ -41,14 +41,14 @@ caliptra_boot_artifact(
     name = "caliptra_firmware_emulator",
     interface = "emulator",
     target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 caliptra_boot_artifact(
     name = "caliptra_firmware_fpga",
     interface = "fpga",
     target = "//third_party/caliptra/caliptra-sw:caliptra_firmware_bin",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 # A copy of the bundle next to `bundle.rs`, which includes it by its name.
@@ -60,7 +60,7 @@ genrule(
     }),
     outs = ["caliptra_firmware.bin"],
     cmd = "cp $< $@",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 rust_library(
@@ -70,7 +70,7 @@ rust_library(
     crate_name = "caliptra_fw_bundle",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 veer_system_image(
@@ -104,7 +104,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":codegen",
         ":linker_script",

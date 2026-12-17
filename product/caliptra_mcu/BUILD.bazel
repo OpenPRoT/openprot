@@ -40,6 +40,6 @@ filegroup(
 # (caliptra-mcu-sw uses `clmul` on it), so crates select on this to turn it on.
 config_setting(
     name = "zbc_enabled",
-    constraint_values = ["//product/caliptra_mcu/chip:target_veer"],
+    constraint_values = ["//product/caliptra_mcu/chip:pw_kernel_target"],
     visibility = ["//util:__subpackages__"],
 )
