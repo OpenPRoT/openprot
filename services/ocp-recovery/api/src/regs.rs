@@ -275,7 +275,7 @@ fn assert_write_refused<R: IntoBytes + Immutable + Copy, const N: usize>(
 ) -> WireError {
     write[offset] = value;
     let before = *register;
-    let err = apply(register, &write).unwrap_err();
+    let err = apply(register, &write).expect_err("`apply` refuses `value` at `offset`");
     assert_eq!(
         err,
         WireError::UnsupportedParameter {

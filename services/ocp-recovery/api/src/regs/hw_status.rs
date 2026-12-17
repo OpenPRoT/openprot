@@ -393,7 +393,8 @@ mod tests {
         bytes[offset_of!(HwStatus, hw_status)] = u8::MAX;
         bytes[offset_of!(HwStatus, composite_temp)] =
             CompositeTemperature::TemperatureSensorFailure.to_byte();
-        let status = HwStatus::read_from_bytes(&bytes).unwrap();
+        let status =
+            HwStatus::read_from_bytes(&bytes).expect("the test array holds `HwStatus::SIZE` bytes");
         assert_eq!(status.hw_status().bits(), u8::MAX);
         assert!(status
             .hw_status()
@@ -409,7 +410,8 @@ mod tests {
         let byte = VendorSpecificHardwareStatusLen::MAX + 1;
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, vendor_specific_hardware_status_len)] = byte;
-        let status = HwStatus::read_from_bytes(&bytes).unwrap();
+        let status =
+            HwStatus::read_from_bytes(&bytes).expect("the test array holds `HwStatus::SIZE` bytes");
         assert_eq!(
             status.vendor_specific_hardware_status_len(),
             Err(VendorSpecificHardwareStatusLenTooLarge(byte))
@@ -418,8 +420,8 @@ mod tests {
 
     #[test]
     fn each_hw_status_setter_writes_only_its_byte() {
-        let len =
-            VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX).unwrap();
+        let len = VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX)
+            .expect("`VendorSpecificHardwareStatusLen::MAX` is a valid length");
         let bits = HwStatusBits::all();
         // A setter case: the offset of a byte in `HwStatus`, the value the
         // setter writes into that byte, and the setter.
@@ -446,7 +448,7 @@ mod tests {
                 |s| {
                     s.set_vendor_specific_hardware_status_len(
                         VendorSpecificHardwareStatusLen::new(VendorSpecificHardwareStatusLen::MAX)
-                            .unwrap(),
+                            .expect("`VendorSpecificHardwareStatusLen::MAX` is a valid length"),
                     )
                 },
             ),
@@ -499,7 +501,8 @@ mod tests {
         let byte = CompositeTemperature::TemperatureSensorFailure.to_byte() + 1;
         let mut bytes = [0u8; HwStatus::SIZE];
         bytes[offset_of!(HwStatus, composite_temp)] = byte;
-        let status = HwStatus::read_from_bytes(&bytes).unwrap();
+        let status =
+            HwStatus::read_from_bytes(&bytes).expect("the test array holds `HwStatus::SIZE` bytes");
         assert_eq!(
             status.composite_temperature(),
             Err(ReservedTemperatureByte(byte))

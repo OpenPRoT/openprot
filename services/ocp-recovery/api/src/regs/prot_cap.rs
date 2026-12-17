@@ -318,12 +318,12 @@ mod tests {
     #[test]
     fn prot_cap_parse_checks_the_length_the_magic_string_and_the_major_version() {
         let cap = PUSH_ONLY;
-        let parsed = ProtCap::parse(cap.as_bytes()).unwrap();
+        let parsed = ProtCap::parse(cap.as_bytes()).expect("`PUSH_ONLY` parses as `PROT_CAP`");
         assert!(parsed.advertises(Capabilities::PUSH_C_IMAGE_SUPPORT));
 
         let wrong_magic = with_byte(&cap, offset_of!(ProtCap, magic), b'X');
         assert_eq!(
-            ProtCap::parse(&wrong_magic).unwrap_err(),
+            ProtCap::parse(&wrong_magic).expect_err("`parse` refuses a wrong magic string"),
             ResponseError::ProtCapMagicMismatch(*b"XCP RECV")
         );
 
@@ -333,7 +333,7 @@ mod tests {
             PROT_CAP_MAJOR_VERSION + 1,
         );
         assert_eq!(
-            ProtCap::parse(&next_major).unwrap_err(),
+            ProtCap::parse(&next_major).expect_err("`parse` refuses the next major version"),
             ResponseError::ProtCapMajorVersionMismatch(PROT_CAP_MAJOR_VERSION + 1)
         );
 
@@ -341,7 +341,8 @@ mod tests {
         let mut both_wrong = next_major;
         both_wrong[offset_of!(ProtCap, magic)] = b'X';
         assert_eq!(
-            ProtCap::parse(&both_wrong).unwrap_err(),
+            ProtCap::parse(&both_wrong)
+                .expect_err("`parse` refuses a wrong magic string and a wrong major version"),
             ResponseError::ProtCapMagicMismatch(*b"XCP RECV")
         );
 
@@ -354,7 +355,8 @@ mod tests {
 
         let short = &cap.as_bytes()[1..];
         assert_eq!(
-            ProtCap::parse(short).unwrap_err(),
+            ProtCap::parse(short)
+                .expect_err("`parse` refuses a response of `ProtCap::SIZE - 1` bytes"),
             ResponseError::LengthMismatch {
                 command: RecoveryCommand::ProtCap,
                 got: ProtCap::SIZE - 1,
@@ -363,7 +365,8 @@ mod tests {
         let mut long = [0u8; ProtCap::SIZE + 1];
         long[..ProtCap::SIZE].copy_from_slice(cap.as_bytes());
         assert_eq!(
-            ProtCap::parse(&long).unwrap_err(),
+            ProtCap::parse(&long)
+                .expect_err("`parse` refuses a response of `ProtCap::SIZE + 1` bytes"),
             ResponseError::LengthMismatch {
                 command: RecoveryCommand::ProtCap,
                 got: ProtCap::SIZE + 1,
@@ -377,7 +380,8 @@ mod tests {
         bytes.copy_from_slice(PUSH_ONLY.as_bytes());
         bytes[offset_of!(ProtCap, capabilities)..][..size_of::<u16>()]
             .copy_from_slice(&RESERVED_CAPABILITY.to_le_bytes());
-        let parsed = ProtCap::parse(&bytes).unwrap();
+        let parsed = ProtCap::parse(&bytes)
+            .expect("a `PROT_CAP` response with a reserved capability bit parses");
         assert_eq!(parsed.capabilities().bits(), RESERVED_CAPABILITY);
     }
 }

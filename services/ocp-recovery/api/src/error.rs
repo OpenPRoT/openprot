@@ -192,8 +192,12 @@ mod tests {
             "ProtCap response carries major version 2"
         );
         // State 0x4, which section 9.2 does not define, with image index 0.
-        let status = RecoveryStatus::read_from_bytes(&[0x4, 0x00]).unwrap();
-        let undefined_state = ResponseError::from(status.device_recovery_status().unwrap_err());
+        let status = RecoveryStatus::read_from_bytes(&[0x4, 0x00])
+            .expect("the test array holds `RecoveryStatus::SIZE` bytes");
+        let undefined_recovery_status = status
+            .device_recovery_status()
+            .expect_err("`DeviceRecoveryStatus` defines no value 0x4");
+        let undefined_state = ResponseError::from(undefined_recovery_status);
         assert_eq!(undefined_state.command(), RecoveryCommand::RecoveryStatus);
         assert_eq!(
             undefined_state.to_string(),

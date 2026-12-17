@@ -117,7 +117,8 @@ mod tests {
         let capabilities = Capabilities::DEVICE_STATUS | Capabilities::PUSH_C_IMAGE_SUPPORT;
         let cap = prot_cap_with_test_defaults(capabilities);
         let result = read_scripted(RecoveryCommand::ProtCap, cap.as_bytes(), read_prot_cap);
-        assert_eq!(result.unwrap().capabilities(), capabilities);
+        let parsed = result.expect("the scripted `PROT_CAP` response parses");
+        assert_eq!(parsed.capabilities(), capabilities);
     }
 
     #[test]
@@ -129,7 +130,7 @@ mod tests {
         response[..wrong_magic.len()].copy_from_slice(&wrong_magic);
         let result = read_scripted(RecoveryCommand::ProtCap, &response, read_prot_cap);
         assert_eq!(
-            result.unwrap_err(),
+            result.expect_err("`read_prot_cap` refuses a wrong magic string"),
             AgentError::Response(ResponseError::ProtCapMagicMismatch(wrong_magic))
         );
     }
@@ -144,8 +145,9 @@ mod tests {
         // `read_device_status` skips.
         let response = [0x03, 0x00, 0x12, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb];
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
+        let status = result.expect("the scripted `DEVICE_STATUS` response parses");
         assert_eq!(
-            result.unwrap().reported(),
+            status.reported(),
             ReportedState::RecoveryMode(RecoveryReasonCode::spec(
                 RecoveryReason::FlashlessStreamingBoot
             ))
@@ -159,7 +161,7 @@ mod tests {
         let response = [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
         let result = read_scripted(RecoveryCommand::DeviceStatus, &response, read_device_status);
         assert_eq!(
-            result.unwrap_err(),
+            result.expect_err("`read_device_status` refuses the reserved state 0x6"),
             AgentError::Response(ResponseError::UndefinedValue(RecoveryCommand::DeviceStatus))
         );
     }
@@ -175,10 +177,11 @@ mod tests {
             read_recovery_status,
         );
         assert_eq!(
-            result.unwrap(),
+            result.expect("the scripted `RECOVERY_STATUS` response parses"),
             (
                 DeviceRecoveryStatus::AwaitingRecoveryImage,
-                RecoveryImageIndex::new(2).unwrap()
+                RecoveryImageIndex::new(2)
+                    .expect("image index 2 is at or below `RecoveryImageIndex::MAX`")
             )
         );
     }
@@ -219,7 +222,7 @@ mod tests {
                 read_recovery_status,
             );
             assert_eq!(
-                result.unwrap_err(),
+                result.expect_err("`read_recovery_status` refuses the response length"),
                 AgentError::Response(ResponseError::LengthMismatch {
                     command: RecoveryCommand::RecoveryStatus,
                     got: response.len(),
@@ -236,7 +239,8 @@ mod tests {
             RecoveryCommand::DeviceStatus,
         )]);
         assert_eq!(
-            read_device_status(&mut device).unwrap_err(),
+            read_device_status(&mut device)
+                .expect_err("`read_device_status` returns the bus fault"),
             AgentError::Access {
                 command: RecoveryCommand::DeviceStatus,
                 error: BusFault,

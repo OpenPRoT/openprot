@@ -537,8 +537,8 @@ mod tests {
 
     #[test]
     fn set_device_status_and_reported_agree_on_every_state() {
-        let code =
-            RecoveryReasonCode::vendor_unique(RecoveryReasonCode::VENDOR_UNIQUE_FIRST).unwrap();
+        let code = RecoveryReasonCode::vendor_unique(RecoveryReasonCode::VENDOR_UNIQUE_FIRST)
+            .expect("`VENDOR_UNIQUE_FIRST` is a vendor code");
         // Section 9.2: each state and the value of its state field.
         let cases = [
             (ReportedState::StatusPending, 0x0),
@@ -568,7 +568,8 @@ mod tests {
             DeviceState::DeviceHealthy as u8,
             RecoveryReason::MissingOrCorruptKeyManifest as u16,
         );
-        let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
+        let status = DeviceStatus::try_read_from_bytes(&bytes)
+            .expect("the test bytes hold a `DEVICE_STATUS` with a defined state");
         assert_eq!(status.reported(), ReportedState::DeviceHealthy);
     }
 
@@ -609,7 +610,8 @@ mod tests {
     #[test]
     fn set_device_status_stores_a_vendor_reason_code_low_byte_first() {
         let mut status = DeviceStatus::status_pending();
-        let code = RecoveryReasonCode::vendor_unique(VENDOR_UNIQUE_CODE).unwrap();
+        let code = RecoveryReasonCode::vendor_unique(VENDOR_UNIQUE_CODE)
+            .expect("`VENDOR_UNIQUE_CODE` is a vendor code");
         status.set_device_status(ReportedState::BootFailure(code));
         assert_eq!(
             reason_bytes(&status),
@@ -625,7 +627,8 @@ mod tests {
     #[test]
     fn a_reserved_reason_code_parses() {
         let bytes = status_bytes(DeviceState::BootFailure as u8, HIGH_BYTE_REASON);
-        let status = DeviceStatus::try_read_from_bytes(&bytes).unwrap();
+        let status = DeviceStatus::try_read_from_bytes(&bytes)
+            .expect("the test bytes hold a `DEVICE_STATUS` with a defined state");
         assert_eq!(
             status.reported(),
             ReportedState::BootFailure(RecoveryReasonCode(U16::new(HIGH_BYTE_REASON)))
@@ -679,7 +682,8 @@ mod tests {
         // the length of the vendor status, holds 2, so 2 bytes of vendor
         // status follow, which `parse` skips.
         let bytes = [0x03, 0x00, 0x12, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb];
-        let status = DeviceStatus::parse(&bytes).unwrap();
+        let status =
+            DeviceStatus::parse(&bytes).expect("the test bytes hold a `DEVICE_STATUS` response");
         assert_eq!(
             status.reported(),
             ReportedState::RecoveryMode(RecoveryReasonCode::spec(
@@ -696,7 +700,8 @@ mod tests {
         let bytes = [0u8; DeviceStatus::SIZE];
         assert!(DeviceStatus::parse(&bytes).is_ok());
         assert_eq!(
-            DeviceStatus::parse(&bytes[..DeviceStatus::SIZE - 1]).unwrap_err(),
+            DeviceStatus::parse(&bytes[..DeviceStatus::SIZE - 1])
+                .expect_err("`parse` refuses a response that ends before the vendor status length"),
             ResponseError::LengthMismatch {
                 command: RecoveryCommand::DeviceStatus,
                 got: DeviceStatus::SIZE - 1,
@@ -713,7 +718,8 @@ mod tests {
         let bytes = [0u8; SPEC_MAX_LEN + 1];
         assert!(DeviceStatus::parse(&bytes[..SPEC_MAX_LEN]).is_ok());
         assert_eq!(
-            DeviceStatus::parse(&bytes).unwrap_err(),
+            DeviceStatus::parse(&bytes)
+                .expect_err("`parse` refuses a response above the spec maximum length"),
             ResponseError::LengthMismatch {
                 command: RecoveryCommand::DeviceStatus,
                 got: SPEC_MAX_LEN + 1,
@@ -729,7 +735,7 @@ mod tests {
         // variant for 0x6, so zerocopy refuses byte 0.
         let bytes = [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xaa];
         assert_eq!(
-            DeviceStatus::parse(&bytes).unwrap_err(),
+            DeviceStatus::parse(&bytes).expect_err("`parse` refuses the reserved state 0x6"),
             ResponseError::UndefinedValue(RecoveryCommand::DeviceStatus)
         );
     }

@@ -240,7 +240,7 @@ mod tests {
             RecoveryImageSelection::UseRecoveryImageFromCms,
             RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
-        .unwrap();
+        .expect("the `RECOVERY_CTRL` write holds values each field enum defines");
 
         // `IMAGE_CMS` and UseRecoveryImageStoredOnDevice differ from the stored
         // default CMS and UseRecoveryImageFromCms, so a partial store would
@@ -271,7 +271,7 @@ mod tests {
             RecoveryImageSelection::UseRecoveryImageFromCms,
             RecoveryImageActivation::ActivateRecoveryImage,
         ))
-        .unwrap();
+        .expect("the `RECOVERY_CTRL` write holds values each field enum defines");
         assert_eq!(
             ctrl.activation(),
             RecoveryImageActivation::ActivateRecoveryImage
@@ -301,7 +301,7 @@ mod tests {
             RecoveryImageSelection::UseRecoveryImageFromCms,
             RecoveryImageActivation::ActivateRecoveryImage,
         ))
-        .unwrap();
+        .expect("the `RECOVERY_CTRL` write holds values each field enum defines");
 
         // The Recovery Agent writes again before the device activates.
         ctrl.apply_agent_write(&RecoveryCtrl::agent_write(
@@ -309,7 +309,7 @@ mod tests {
             RecoveryImageSelection::UseRecoveryImageFromCms,
             RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
-        .unwrap();
+        .expect("the `RECOVERY_CTRL` write holds values each field enum defines");
         assert_eq!(ctrl.cms(), OTHER_CMS);
         assert_eq!(
             ctrl.activation(),
@@ -325,7 +325,7 @@ mod tests {
             RecoveryImageSelection::UseRecoveryImageStoredOnDevice,
             RecoveryImageActivation::DoNotActivateRecoveryImage,
         ))
-        .unwrap();
+        .expect("the `RECOVERY_CTRL` write holds values each field enum defines");
 
         // `OTHER_CMS` and ActivateRecoveryImage differ from the stored
         // `IMAGE_CMS` and DoNotActivateRecoveryImage, so a partial store would
