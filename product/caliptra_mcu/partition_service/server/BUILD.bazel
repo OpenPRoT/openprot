@@ -1,0 +1,37 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH")
+
+package(default_visibility = ["//visibility:public"])
+
+# The partition server process, for an image of a product that has a flash
+# layout. Its system config maps the registers of both flash controllers and
+# gives it a wait group `wg` and a channel handler for each channel that
+# `main.rs` lists.
+rust_process(
+    name = "partition_server",
+    srcs = ["main.rs"],
+    codegen_crate_name = "partition_server_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = CHIP_COMPATIBLE_WITH + select({
+        "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "//hal/blocking/flash",
+        "//product/caliptra_mcu:product_crate",
+        "//product/caliptra_mcu/boot_config_ipc",
+        "//product/caliptra_mcu/chip/peripherals:flash",
+        "//product/caliptra_mcu/flash_layout",
+        "//product/caliptra_mcu/flash_partition",
+        "//product/caliptra_mcu/partition_service",
+        "//product/caliptra_mcu/partition_service:runtime",
+        "//util/service",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+    ],
+)

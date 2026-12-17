@@ -50,7 +50,7 @@ join) are in [Supervision](../supervision.md#terms). This page also uses:
   of the product.
 - **Process ID.** The number by which the supervisor's code says which process
   ended: the position of the process in the image's `system.json5`, counted
-  from 0. Each image publishes its table of process IDs on this page; see
+  from 0. Each image publishes its table of process IDs next to the image; see
   [Process IDs](#process-ids).
 - **App.** The one binary that Pigweed's system generator builds from the
   processes of an image, a `multi_process_app`. The processes share its entry
@@ -299,23 +299,25 @@ these points, each stated above:
       { name: "spdm_responder_process", type: "process", linked_process: "spdm_responder" },
       { name: "mctp_control_process", type: "process", linked_process: "mctp_control" },
       { name: "system_info_server_process", type: "process", linked_process: "system_info_server" },
+      { name: "partition_server_process", type: "process", linked_process: "partition_server" },
       { type: "thread", name: "supervisor_thread", kernel_stack_size_bytes: 2048, priority: "Level25" },
     ],
   },
   ```
 
   ```rust
-  const SERVICES: [Child; 5] = [
+  const SERVICES: &[Child] = &[
       Child { handle: handle::I3C_SERVER_PROCESS, name: "i3c_server", id: 1 },
       Child { handle: handle::MCTP_SERVER_PROCESS, name: "mctp_server", id: 2 },
       Child { handle: handle::SPDM_RESPONDER_PROCESS, name: "spdm_responder", id: 3 },
       Child { handle: handle::MCTP_CONTROL_PROCESS, name: "mctp_control", id: 4 },
       Child { handle: handle::SYSTEM_INFO_SERVER_PROCESS, name: "system_info_server", id: 5 },
+      Child { handle: handle::PARTITION_SERVER_PROCESS, name: "partition_server", id: 6 },
   ];
   ```
 
-- The row shall join the table in [Process IDs](#process-ids), which is part of
-  the contract with the SoC.
+- The row shall join the table of process IDs in the image's README
+  ([Process IDs](#process-ids)), which is part of the contract with the SoC.
 - On an error it cannot handle, the process shall call `util/shutdown` with a
   `util/error` code. A process with errors of its own shall declare a
   two-letter module for them, a `pub const ErrorModule` in the crate that owns
@@ -369,11 +371,10 @@ A process that declares a module of its own adds a row to this table.
 The process ID is the position of the process in the image's `system.json5`,
 counted from 0. The supervisor's code carries it. The table is part of the
 contract with the SoC: a new process shall go at the end of the file and take
-the next ID, and an ID shall never be reused or reassigned. The tables in this
-section list the processes and threads of the runtime image at the revision of
-this page. The rules do not depend on which processes the image has.
+the next ID, and an ID shall never be reused or reassigned. The rules do not
+depend on which processes the image has.
 
-The tests of the image shall check the table against `system.json5`. Each
+The tests of the image shall check its table against `system.json5`. Each
 process of the file shall be at the position that the table gives, and the
 table shall list no other process. A process added before another moves the ID
 of that process, so the test fails until the table follows the file, and the
@@ -381,14 +382,8 @@ change to the table shows in the diff. A change that edits the file and the
 table together passes the test, so the review of the table is the check against
 a reassigned ID.
 
-| Image | ID | Process |
-|---|---|---|
-| Runtime image | 0 | `supervisor` |
-| Runtime image | 1 | `i3c_server` |
-| Runtime image | 2 | `mctp_server` |
-| Runtime image | 3 | `spdm_responder` |
-| Runtime image | 4 | `mctp_control` |
-| Runtime image | 5 | `system_info_server` |
+The table of the runtime image is in
+[its README](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/runtime/README.md#process-ids).
 
 ### Thread codes
 
@@ -396,34 +391,29 @@ The thread code is the 32-bit FNV-1a hash of the whole name of the thread,
 taken as bytes. The hash starts at `0x811c9dc5`; for each byte it XORs the byte
 into the hash and multiplies the hash by `0x01000193`, modulo 2^32. The code
 does not depend on the build, so a tool or a person that decodes the registers
-can look the code up in this table after a failure. The table is part of the
+can look the code up in the table of the image's README after a failure. The
+table is part of the
 contract with those tools: a new thread shall be added to it, and its code shall
 differ from the code of every other thread of the image. The tests of the image
 shall check that the table lists each thread of `system.json5` once, that each
 code is the hash of the name beside it, and that no two codes are equal.
 
-| Image | Thread | Code |
-|---|---|---|
-| Runtime image | `supervisor_thread` | `0x7e92_0e18` |
-| Runtime image | `i3c_server_thread` | `0x795a_960d` |
-| Runtime image | `mctp_server_thread` | `0x3ceb_00ee` |
-| Runtime image | `spdm_responder_thread` | `0x9fff_23c1` |
-| Runtime image | `mctp_control_thread` | `0xfb3e_1154` |
-| Runtime image | `system_info_server_thread` | `0xdfc9_a392` |
+The table of the runtime image is in
+[its README](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/runtime/README.md#thread-codes).
 
 These are the options for identifying the thread that were considered.
 
 | Option | Needs a Pigweed change | How a reader looks it up | Drawback |
 |---|---|---|---|
 | The first 16 bytes of the thread name, in words 1 to 4 | No | Reads it as text | Two names can share their first 16 bytes. |
-| `Thread::id()` | No | The ELF of the build that ran | The value is the address of the state of the thread, and its documentation says not to rely on it. It changes with the layout of each build, so this page cannot list it. |
-| A code that the image author assigns to each thread in `system.json5` | Yes | This page | The thread entry of the system generator and `Thread` have no field for it, and the stop path needs a way to read it. |
-| The hash of the whole name (the design) | No | This page | Two names could give the same hash, and the hash function becomes part of the contract with the tools that decode the registers. |
+| `Thread::id()` | No | The ELF of the build that ran | The value is the address of the state of the thread, and its documentation says not to rely on it. It changes with the layout of each build, so the README cannot list it. |
+| A code that the image author assigns to each thread in `system.json5` | Yes | The README of the image | The thread entry of the system generator and `Thread` have no field for it, and the stop path needs a way to read it. |
+| The hash of the whole name (the design) | No | The README of the image | Two names could give the same hash, and the hash function becomes part of the contract with the tools that decode the registers. |
 
 The design uses the hash because it needs no change to Pigweed, does not
-depend on the build, so this page is the lookup table, and covers the whole
-name. The hash function shall not change once an image ships, because the tools
-that decode the registers keep copies of this table. The code of a thread reads
+depend on the build and covers the whole name. The README of the image is
+therefore the lookup table. The hash function shall not change once an image ships, because the tools
+that decode the registers keep copies of that table. The code of a thread reads
 as an opaque number without the table, where the name would read as text.
 
 Two examples:

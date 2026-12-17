@@ -74,6 +74,13 @@ const MCTP_CONTROL_READY: &str = "mctp control: responder ready";
 /// The line that the SPDM responder logs when it waits for requests.
 const SPDM_READY: &str = "spdm responder: waiting for request";
 
+/// Start of the line that the partition server logs when it serves its
+/// channels.
+const PARTITION_SERVER_READY: &str = "Partition server: serving";
+
+/// Start of the line that the partition server logs when it stops.
+const PARTITION_SERVER_STOPPED: &str = "Partition server stopped";
+
 /// The MCTP message tag of the request in the MCTP tests.
 const MCTP_TAG: u8 = 5;
 
@@ -436,6 +443,23 @@ fn answers_mctp_control_requests() {
         control(0x04, &[MCTP_MSG_TYPE_SPDM]),
         [3, 0xf1, 0xf0, 0xf0, 0x00, 0xf1, 0xf0, 0xf1, 0x00, 0xf1, 0xf0, 0xf2, 0x00],
         "Get MCTP Version Support for SPDM"
+    );
+}
+
+#[test]
+fn starts_the_partition_server() {
+    let files = BootFiles::from_env();
+    let mut hw =
+        caliptra_mcu_hw_model::new(files.init_params()).expect("hardware model failed to boot");
+
+    let log = run_until(&mut hw, |_, log| log.contains(PARTITION_SERVER_READY));
+    assert!(
+        log.contains(PARTITION_SERVER_READY),
+        "the partition server did not start"
+    );
+    assert!(
+        !log.contains(PARTITION_SERVER_STOPPED),
+        "the partition server stopped"
     );
 }
 

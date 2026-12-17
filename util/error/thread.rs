@@ -14,7 +14,7 @@ const PRIME: u32 = 0x0100_0193;
 ///
 /// The code depends on the name only, so it is the same in every build. The
 /// stop path of an image writes it to word 1 of `FW_EXTENDED_ERROR_INFO`, and
-/// the section "Thread codes" in `docs/src/design/caliptra-mcu/supervision.md`
+/// the section "Thread codes" in `product/caliptra_mcu/runtime/README.md`
 /// lists the code of each thread of the runtime image. Changing this function
 /// changes every code in that table.
 pub fn thread_code(name: &str) -> u32 {
