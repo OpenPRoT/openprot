@@ -7,21 +7,20 @@
 //! adds an `assert` only for a value outside the script, such as the
 //! activation count.
 
-use std::cell::Cell;
-
 use openprot_ocp_recovery_api::regs::{
-    FifoRegionType, FifoReset, ProtCap, RecoveryReason, RecoveryReasonCode, FIFO_ENTRY_BYTES,
-    PROT_CAP_MAGIC,
+    FifoRegionType, ProtCap, RecoveryReason, RecoveryReasonCode, FIFO_ENTRY_BYTES, PROT_CAP_MAGIC,
 };
 use openprot_ocp_recovery_api::ResponseError;
-use zerocopy::IntoBytes;
 
 use super::*;
 use crate::script::{
-    device_status, device_status_no_error, fifo_size, indirect_fifo_ctrl_bytes,
-    indirect_fifo_status_with, max_transfer_size, prot_cap_read, prot_cap_with_response_time,
-    BusFault, ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage, FIFO_SIZE_ENTRY_COUNT,
-    TEST_MAX_RESPONSE_TIME,
+    access_failed, device_status, device_status_no_error, done, ended_with, fifo_size, index,
+    indirect_fifo_status_with, max_transfer_size, prot_cap_read, prot_cap_read_with_time,
+    push_and_activate, push_of, recovery_ctrl_write, recovery_status, until_first_write,
+    until_request, until_second_prot_cap_read, waiting, BusFault, ExpectedRegisterAccess, FifoFill,
+    ScriptedDevice, ScriptedStep, StepResult, TestSource, VecImage, ACTIVATE_BYTE, CMS, CONTINUE,
+    DO_NOT_ACTIVATE_BYTE, FIFO_SIZE_ENTRY_COUNT, FURTHER_IMAGE, IMAGE, MAX_TRANSFER_ENTRY_COUNT,
+    SCRATCH_BYTES, TEST_BOARD, TEST_MAX_ACTIVATION_COUNT, TEST_MAX_RESPONSE_TIME,
 };
 
 mod further_images;
