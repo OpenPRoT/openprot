@@ -238,7 +238,7 @@ mod tests {
                 ForcedRecovery::EnterRecoveryMode,
                 InterfaceControl::EnableInterfaceMastering,
             ))
-            .unwrap();
+            .expect("the `DEVICE_RESET` write holds values each field enum defines");
         assert_eq!(reset.reset_control(), DeviceResetControl::ResetManagement);
         assert_eq!(reset.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
         assert_eq!(
@@ -264,7 +264,7 @@ mod tests {
                 ForcedRecovery::NoForcedRecovery,
                 InterfaceControl::DisableInterfaceMastering,
             ))
-            .unwrap();
+            .expect("the `DEVICE_RESET` write holds values each field enum defines");
 
         // The Recovery Agent writes again before the device resets.
         reset
@@ -273,7 +273,7 @@ mod tests {
                 ForcedRecovery::EnterRecoveryMode,
                 InterfaceControl::DisableInterfaceMastering,
             ))
-            .unwrap();
+            .expect("the `DEVICE_RESET` write holds values each field enum defines");
         assert_eq!(reset.reset_control(), DeviceResetControl::NoReset);
         assert_eq!(reset.forced_recovery(), ForcedRecovery::EnterRecoveryMode);
     }

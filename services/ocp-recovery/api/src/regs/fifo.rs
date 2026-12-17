@@ -802,12 +802,16 @@ mod tests {
         ] {
             bytes[offset..][..size_of::<U32>()].copy_from_slice(&value.to_le_bytes());
         }
-        IndirectFifoStatus::try_read_from_bytes(&bytes).unwrap()
+        IndirectFifoStatus::try_read_from_bytes(&bytes)
+            .expect("the test bytes hold an `INDIRECT_FIFO_STATUS` response")
     }
 
     /// The little-endian `u32` at `offset` of `bytes`.
     fn le_u32_at(bytes: &[u8], offset: usize) -> u32 {
-        u32::from_le_bytes(bytes[offset..][..size_of::<u32>()].try_into().unwrap())
+        let field: [u8; size_of::<u32>()] = bytes[offset..][..size_of::<u32>()]
+            .try_into()
+            .expect("the slice holds `size_of::<u32>()` bytes");
+        u32::from_le_bytes(field)
     }
 
     fn indices(region: &IndirectFifoStatus) -> (u32, u32) {
@@ -826,7 +830,7 @@ mod tests {
                 entry_count: max_transfer_size,
             },
         )
-        .unwrap()
+        .expect("the sizes are a valid code region")
     }
 
     #[test]
@@ -838,8 +842,10 @@ mod tests {
             .copy_from_slice(&IMAGE_SIZE.get().to_le_bytes());
 
         let mut ctrl = IndirectFifoCtrl::default();
-        ctrl.apply_agent_write(IndirectFifoCtrl::from_wire(&wire).unwrap())
-            .unwrap();
+        let write = IndirectFifoCtrl::from_wire(&wire)
+            .expect("the test wire holds `IndirectFifoCtrl::SIZE` bytes");
+        ctrl.apply_agent_write(write)
+            .expect("the `INDIRECT_FIFO_CTRL` write holds a reset value `FifoReset` defines");
         assert_eq!(ctrl.cms(), IMAGE_CMS);
         assert!(ctrl.reset_requested());
         assert_eq!(ctrl.image_size(), IMAGE_SIZE);
@@ -864,7 +870,8 @@ mod tests {
     fn a_refused_fifo_ctrl_write_keeps_the_earlier_fields() {
         let mut ctrl = IndirectFifoCtrl::default();
         let earlier = IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Reset, IMAGE_SIZE);
-        ctrl.apply_agent_write(&earlier).unwrap();
+        ctrl.apply_agent_write(&earlier)
+            .expect("the `INDIRECT_FIFO_CTRL` write holds a reset value `FifoReset` defines");
 
         // `OTHER_CMS` and `OTHER_IMAGE_SIZE` differ from the stored fields, so
         // `assert_write_refused` panics on a partial store.
@@ -886,11 +893,12 @@ mod tests {
             FifoReset::Reset,
             IMAGE_SIZE,
         ))
-        .unwrap();
+        .expect("the `INDIRECT_FIFO_CTRL` write holds a reset value `FifoReset` defines");
 
         // The Recovery Agent writes again before the device resets the FIFO.
         let later = IndirectFifoCtrl::agent_write(IMAGE_CMS, FifoReset::Idle, OTHER_IMAGE_SIZE);
-        ctrl.apply_agent_write(&later).unwrap();
+        ctrl.apply_agent_write(&later)
+            .expect("the `INDIRECT_FIFO_CTRL` write holds a reset value `FifoReset` defines");
         assert_eq!(ctrl.as_bytes(), later);
     }
 
@@ -1005,7 +1013,8 @@ mod tests {
     fn fifo_status_keeps_status_bits_the_spec_does_not_define() {
         let mut bytes = [0u8; IndirectFifoStatus::SIZE];
         bytes[offset_of!(IndirectFifoStatus, status)] = u8::MAX;
-        let region = IndirectFifoStatus::try_read_from_bytes(&bytes).unwrap();
+        let region = IndirectFifoStatus::try_read_from_bytes(&bytes)
+            .expect("the test bytes hold an `INDIRECT_FIFO_STATUS` response");
         assert_eq!(region.status().bits(), u8::MAX);
     }
 
@@ -1086,7 +1095,9 @@ mod tests {
         // 1 byte past a whole entry rounds up to the next entry.
         let bytes = FIFO_ENTRY_BYTES + 1;
         region.advance_indices(bytes);
-        let rounded_entry_count = FifoEntryCount::from_bytes_rounded_up(bytes).unwrap().get();
+        let rounded_entry_count = FifoEntryCount::from_bytes_rounded_up(bytes)
+            .expect("the entry count of `FIFO_ENTRY_BYTES + 1` bytes fits a `FifoEntryCount`")
+            .get();
         let wrapped = (max_transfer_size + rounded_entry_count) % WRAP_FIFO_SIZE;
         assert_eq!(indices(&region), (wrapped, wrapped));
         assert_eq!(region.occupancy_bytes(), 0);

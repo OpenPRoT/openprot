@@ -405,7 +405,7 @@ mod tests {
     fn writing_a_read_only_command_reports_unsupported_command() {
         let err = RecoveryCommand::ProtCap
             .check_write(15, Transport::Smbus)
-            .unwrap_err();
+            .expect_err("`check_write` refuses a write to the read-only `PROT_CAP`");
         assert_eq!(err, WireError::WriteToReadOnly(RecoveryCommand::ProtCap));
         assert_eq!(ProtocolError::from(err), ProtocolError::UnsupportedCommand);
     }
@@ -414,7 +414,7 @@ mod tests {
     fn a_write_of_the_wrong_length_reports_length_write_error() {
         let err = RecoveryCommand::RecoveryCtrl
             .check_write(2, Transport::Smbus)
-            .unwrap_err();
+            .expect_err("`check_write` refuses a `RECOVERY_CTRL` write of the wrong length");
         assert_eq!(
             err,
             WireError::LengthMismatch {

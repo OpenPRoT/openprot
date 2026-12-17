@@ -213,7 +213,8 @@ mod tests {
         // `RecoveryImageIndex::MAX` sets every index bit, so a state mask that
         // includes an index bit, or an index that loses one of its bits,
         // would show.
-        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX).unwrap();
+        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX)
+            .expect("`RecoveryImageIndex::MAX` is a valid image index");
         status.set(
             DeviceRecoveryStatus::RecoveryImageAuthenticationError,
             image,
@@ -232,7 +233,8 @@ mod tests {
 
     #[test]
     fn an_undefined_state_reads_as_err_with_the_state_bits_and_image_returns_the_index() {
-        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX).unwrap();
+        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX)
+            .expect("`RecoveryImageIndex::MAX` is a valid image index");
         // The spec defines no state between `RecoverySuccessful` and
         // `RecoveryFailed`.
         for state in (DeviceRecoveryStatus::RecoverySuccessful as u8 + 1)
@@ -241,7 +243,8 @@ mod tests {
             let status_byte = (image.get() << RecoveryStatus::RECOVERY_IMAGE_INDEX_SHIFT) | state;
             let mut bytes = [0; RecoveryStatus::SIZE];
             bytes[offset_of!(RecoveryStatus, status)] = status_byte;
-            let status = RecoveryStatus::read_from_bytes(&bytes).unwrap();
+            let status = RecoveryStatus::read_from_bytes(&bytes)
+                .expect("the test array holds `RecoveryStatus::SIZE` bytes");
             assert_eq!(
                 status.device_recovery_status(),
                 Err(UndefinedDeviceRecoveryStatus(state))
@@ -256,7 +259,8 @@ mod tests {
         let vendor_offset = offset_of!(RecoveryStatus, vendor_specific_status);
 
         let mut status = RecoveryStatus::default();
-        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX).unwrap();
+        let image = RecoveryImageIndex::new(RecoveryImageIndex::MAX)
+            .expect("`RecoveryImageIndex::MAX` is a valid image index");
         status.set(DeviceRecoveryStatus::RecoveryFailed, image);
         let status_byte = status.as_bytes()[status_offset];
 
@@ -283,7 +287,8 @@ mod tests {
         assert!(RecoveryStatus::parse(&bytes[..SPEC_LEN]).is_ok());
         for len in [SPEC_LEN - 1, SPEC_LEN + 1] {
             assert_eq!(
-                RecoveryStatus::parse(&bytes[..len]).unwrap_err(),
+                RecoveryStatus::parse(&bytes[..len])
+                    .expect_err("`parse` refuses a length other than `RecoveryStatus::SIZE`"),
                 ResponseError::LengthMismatch {
                     command: RecoveryCommand::RecoveryStatus,
                     got: len,
