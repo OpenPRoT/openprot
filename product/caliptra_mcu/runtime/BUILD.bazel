@@ -22,20 +22,33 @@ veer_system_image(
 )
 
 # The services of the image: MCTP over I3C, the SPDM responder and the
-# system info server. The I3C server, the MCTP server and the MCTP control
-# responder are the processes of //product/caliptra_mcu/tests/mctp_i3c. The
-# supervisor stops the image when one of them ends.
+# system info server. The I3C server and the MCTP server are the processes of
+# //product/caliptra_mcu/tests/mctp_i3c. The supervisor stops the image when
+# one of them ends.
 multi_process_app(
     name = "services",
     processes = [
         ":supervisor",
         "//product/caliptra_mcu/tests/mctp_i3c:i3c_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_server",
-        "//product/caliptra_mcu/tests/mctp_i3c:mctp_control",
+        ":mctp_control",
         "//product/caliptra_mcu/spdm:spdm_responder",
         "//product/caliptra_mcu/system_info:system_info_server",
     ],
     tags = ["kernel"],
+)
+
+rust_process(
+    name = "mctp_control",
+    srcs = ["mctp_control.rs"],
+    codegen_crate_name = "mctp_control_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        "//product/caliptra_mcu/tests/mctp_i3c:mctp_control_app",
+        "//services/mctp/control:mctp_control",
+        "@pigweed//pw_kernel/userspace",
+    ],
 )
 
 rust_process(

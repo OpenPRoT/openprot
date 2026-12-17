@@ -131,8 +131,21 @@ rust_process(
 
 rust_process(
     name = "mctp_control",
-    srcs = ["control.rs"],
+    srcs = ["control_main.rs"],
     codegen_crate_name = "mctp_control_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        ":mctp_control_app",
+        "@pigweed//pw_kernel/userspace",
+    ],
+)
+
+# The MCTP control responder, for a process that gives it the message types of
+# its image.
+rust_library(
+    name = "mctp_control_app",
+    srcs = ["control.rs"],
     edition = "2024",
     tags = ["kernel"],
     deps = [
@@ -142,7 +155,6 @@ rust_process(
         "//services/mctp/control:mctp_control",
         "//util/error",
         "//util/shutdown",
-        "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
         "@rust_crates//:mctp-lib",

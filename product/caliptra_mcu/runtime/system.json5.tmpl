@@ -20,7 +20,9 @@
 //
 // The sources of the SPDM responder are in //product/caliptra_mcu/spdm, those
 // of the system info server in //product/caliptra_mcu/system_info, and those
-// of the other processes in //product/caliptra_mcu/tests/mctp_i3c.
+// of the I3C server and the MCTP server in
+// //product/caliptra_mcu/tests/mctp_i3c. mctp_control.rs has the message types
+// that the MCTP control responder reports.
 //
 // The position of a process in the list is its process ID, which the SoC
 // reads when the supervisor reports that the process ended. A new process

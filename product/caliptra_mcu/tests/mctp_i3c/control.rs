@@ -1,18 +1,17 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! MCTP control responder app: answers the control requests (message type 0) a bus
-//! owner sends to this endpoint.
+//! The body of an MCTP control responder app: answers the control requests
+//! (message type 0) a bus owner sends to this endpoint. The process of an image
+//! calls [`run`] with the message types of that image.
 //!
 //! It is the same app as `target/ast10x0/tests/mctp/control`, a client of the MCTP
 //! server like the echo app, with its own channel. It registers a listener for
 //! message type `0x00` and hands each request to [`ControlResponder::handle`],
 //! which reads and writes the endpoint's EID in the MCTP stack.
 
-#![no_main]
 #![no_std]
 
-use mctp_control_codegen::handle;
 use mctp_i3c_ids::OWN_EID;
 use mctp_lib::config;
 use openprot_mctp_api::{MctpListener, MctpRespChannel, Stack};
@@ -22,14 +21,7 @@ use openprot_mctp_control::{
     MCTP_CONTROL_RESPONSE_TOO_SHORT, MCTP_MSG_TYPE_CONTROL,
 };
 use pw_status::Error;
-use userspace::process_entry;
 use util_error::ErrorCode;
-
-/// Message types this image carries, control itself excluded.
-///
-/// None: the echo app uses message type 1, which is PLDM's number (DSP0239), but
-/// it is a test service, not PLDM, so Get Message Type Support must not say so.
-static SUPPORTED_MSG_TYPES: [MsgTypeVersions<'static>; 0] = [];
 
 /// A listener timeout of 0 blocks until a message arrives.
 const NO_TIMEOUT: u32 = 0;
@@ -38,9 +30,15 @@ const NO_TIMEOUT: u32 = 0;
 /// dynamic endpoint would report one that no bus owner assigned.
 const CONFIGURED_EID: u8 = OWN_EID;
 
-#[process_entry("mctp_control")]
-fn entry() -> u32 {
-    let stack = Stack::new(IpcMctpClient::new(handle::MCTP));
+/// Answers control requests on the MCTP server's channel `mctp`.
+///
+/// `msg_types` has the message types that the image answers besides control.
+/// Get Message Type Support and Get MCTP Version Support report them.
+///
+/// Returns only when the responder cannot go on. It has then asked the kernel
+/// to shut down, and the process exits with the returned code.
+pub fn run(mctp: u32, msg_types: &[MsgTypeVersions<'_>]) -> u32 {
+    let stack = Stack::new(IpcMctpClient::new(mctp));
     let server_eid = stack.get_eid();
     if server_eid != CONFIGURED_EID {
         pw_log::warn!(
@@ -49,7 +47,7 @@ fn entry() -> u32 {
             CONFIGURED_EID as u32
         );
     }
-    let config = ControlConfig::simple_endpoint(&SUPPORTED_MSG_TYPES);
+    let config = ControlConfig::simple_endpoint(msg_types);
     let responder = match ControlResponder::try_new_with_static_eid(&stack, config, CONFIGURED_EID)
     {
         Ok(responder) => responder,
