@@ -22,9 +22,10 @@
 //! the MCI, so the NMI does not reach the ROM there.
 //!
 //! In the last two tests the test program is the I3C controller. It sends the
-//! MCTP control request Get Endpoint ID to the image and checks the response
-//! of the MCTP control service, and it sends the SPDM request `GET_VERSION`
-//! and checks the response of the SPDM responder.
+//! MCTP control requests Get Endpoint ID, Get Message Type Support and Get
+//! MCTP Version Support for SPDM to the image and checks the responses of the
+//! MCTP control service, and it sends the SPDM request `GET_VERSION` and
+//! checks the response of the SPDM responder.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -90,7 +91,7 @@ const SPDM_12: u8 = 0x12;
 const GET_VERSION: u8 = 0x84;
 const VERSION: u8 = 0x04;
 
-/// The instance ID of the MCTP control request in the MCTP test.
+/// The instance ID of the MCTP control requests in the MCTP test.
 const MCTP_INSTANCE_ID: u8 = 0x15;
 
 /// Whether the test runs on the VCK190.
@@ -400,7 +401,7 @@ fn check_response_header(response: &[u8]) {
 }
 
 #[test]
-fn answers_an_mctp_control_request() {
+fn answers_mctp_control_requests() {
     let (mut hw, mut stream, target_addr) = boot_with_i3c_controller();
     let log = run_until(&mut hw, |_, log| log.contains(MCTP_CONTROL_READY));
     assert!(
@@ -408,31 +409,48 @@ fn answers_an_mctp_control_request() {
         "the MCTP control service did not start"
     );
 
-    // One MCTP packet (DSP0236): header version 1, destination, source, then
-    // the flags: start and end of message, packet sequence 0, tag owner and
-    // the tag. The message is the control message type 0, then the request
-    // bit with the instance ID, then the command Get Endpoint ID (2).
-    let request = vec![
-        0x01,
-        OWN_EID,
-        HOST_EID,
-        0xc8 | MCTP_TAG,
-        0x00,
-        0x80 | MCTP_INSTANCE_ID,
-        0x02,
-    ];
-    let response = exchange_packet(&mut hw, &mut stream, target_addr, request);
+    // Sends a request and returns the response after its completion code.
+    let mut control = |command: u8, data: &[u8]| {
+        // One MCTP packet (DSP0236): header version 1, destination, source,
+        // then the flags: start and end of message, packet sequence 0, tag
+        // owner and the tag. The message is the control message type 0, then
+        // the request bit with the instance ID, the command and its data.
+        let mut request = vec![
+            0x01,
+            OWN_EID,
+            HOST_EID,
+            0xc8 | MCTP_TAG,
+            0x00,
+            0x80 | MCTP_INSTANCE_ID,
+            command,
+        ];
+        request.extend_from_slice(data);
+        let response = exchange_packet(&mut hw, &mut stream, target_addr, request);
+        check_response_header(&response);
+        // The control message type, the instance ID without the request bit,
+        // the command and the completion code for success.
+        assert_eq!(
+            response[4..8],
+            [0x00, MCTP_INSTANCE_ID, command, 0x00],
+            "response to command {command}: {response:02x?}"
+        );
+        response[8..].to_vec()
+    };
 
-    assert_eq!(response.len(), 11, "response packet: {response:02x?}");
-    check_response_header(&response);
-    // The control message type, the instance ID without the request bit, the
-    // command, the completion code for success, the endpoint ID, the
-    // endpoint type (a simple endpoint whose endpoint ID is its static one)
-    // and the byte for the medium.
+    // The endpoint ID, the endpoint type (a simple endpoint whose endpoint ID
+    // is its static one) and the byte for the medium.
+    assert_eq!(control(0x02, &[]), [OWN_EID, 0x02, 0x00], "Get Endpoint ID");
+    // The number of message types, then the types.
     assert_eq!(
-        response[4..],
-        [0x00, MCTP_INSTANCE_ID, 0x02, 0x00, OWN_EID, 0x02, 0x00],
-        "Get Endpoint ID response"
+        control(0x05, &[]),
+        [1, MCTP_MSG_TYPE_SPDM],
+        "Get Message Type Support"
+    );
+    // The number of versions, then DSP0275 1.0.0, 1.0.1 and 1.0.2.
+    assert_eq!(
+        control(0x04, &[MCTP_MSG_TYPE_SPDM]),
+        [3, 0xf1, 0xf0, 0xf0, 0x00, 0xf1, 0xf0, 0xf1, 0x00, 0xf1, 0xf0, 0xf2, 0x00],
+        "Get MCTP Version Support for SPDM"
     );
 }
 
