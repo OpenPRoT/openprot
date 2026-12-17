@@ -78,6 +78,7 @@ caliptra_test(
     name = "mcu_mbox_test",
     srcs = ["host_test.rs"],
     mcu_image = ":mcu_mbox",
+    deps = ["//product/caliptra_mcu/tooling:run_until"],
 )
 
 rust_binary_no_panics_test(

@@ -39,6 +39,17 @@ rust_library(
     ],
 )
 
+# Steps a hardware model until a condition holds, for the host tests that boot
+# an image on the model.
+rust_library(
+    name = "run_until",
+    srcs = ["run_until.rs"],
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//product/caliptra_mcu:__subpackages__"],
+    deps = ["//third_party/caliptra/caliptra-mcu-sw:mcu_hw_model"],
+)
+
 rust_test(
     name = "test_boot_files_test",
     crate = ":test_boot_files",

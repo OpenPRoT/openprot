@@ -12,6 +12,7 @@ rust_library(
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//product/caliptra_mcu/tests:__subpackages__"],
     deps = [
+        "//product/caliptra_mcu/tooling:run_until",
         "//product/caliptra_mcu/tooling:test_boot_files",
         "//third_party/caliptra/caliptra-mcu-sw:mcu_hw_model",
         "//util/error",
