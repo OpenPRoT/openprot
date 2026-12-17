@@ -18,6 +18,9 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+// A test calls `expect` on a call it set up, so a panic marks a test bug.
+#![cfg_attr(test, allow(clippy::expect_used))]
 
 mod error;
 mod fifo_image_push;
