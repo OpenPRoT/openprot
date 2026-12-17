@@ -1,7 +1,9 @@
 # Licensed under the Apache-2.0 license
 
-# Builds release firmware images on a GitHub-hosted runner and publishes signed
-# SLSA build provenance for them. See docs/src/supply-chain.md.
+# Creates the OpenPRoT source release: an archive of the tagged commit, its SBOM
+# and checksums, with signed build provenance and an SBOM attestation,
+# published as an immutable GitHub release. OpenPRoT releases source only. A
+# manual run does everything except publish. See docs/src/supply-chain.md.
 
 name: Release
 
@@ -9,102 +11,77 @@ on:
   push:
     tags: [ 'v*' ]
   workflow_dispatch:
-    inputs:
-      platform:
-        description: 'Bazel platform to build for'
-        default: '//product/ast1060/test_harness'
-        required: true
-      targets:
-        description: 'Space-separated Bazel targets to release'
-        default: '//product/ast1060/erot:erot'
-        required: true
 
 permissions:
   contents: read
 
 env:
-  RELEASE_PLATFORM: ${{ inputs.platform || '//product/ast1060/test_harness' }}
-  RELEASE_TARGETS: ${{ inputs.targets || '//product/ast1060/erot:erot' }}
+  # A release tag must be on this branch. A fork can set the RELEASE_BRANCH
+  # repository variable to test the workflow from another branch.
+  RELEASE_BRANCH: ${{ vars.RELEASE_BRANCH || 'main' }}
 
 jobs:
-  build-firmware:
-    name: Build and attest firmware
-    # GitHub-hosted runner only: the self-hosted CI runner is not used for
-    # release builds.
+  build-source-release:
+    name: Build and attest the source release
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     permissions:
       contents: read
-      id-token: write     # Sigstore OIDC identity for the attestation
-      attestations: write  # store the provenance attestation
+      id-token: write      # Sigstore OIDC identity for the attestations
+      attestations: write  # store the attestations
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
+        fetch-depth: 0
         persist-credentials: false
 
-    - name: Reject site-local Bazel overrides
+    - name: Check the release tag
+      id: tag
       run: |
-        if [ -e .bazelrc-site ]; then
-          echo "::error::.bazelrc-site must not exist in a release build"
-          exit 1
+        if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+          tag="${GITHUB_REF_NAME}"
+          if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::${tag} is not of the form vMAJOR.MINOR.PATCH[-suffix]"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" "origin/${RELEASE_BRANCH}"; then
+            echo "::error::${tag} is not on ${RELEASE_BRANCH}"
+            exit 1
+          fi
+        else
+          tag="dev-${GITHUB_SHA::7}"
         fi
+        echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+        echo "TAG=${tag}" >> "${GITHUB_ENV}"
 
-    - name: Setup Bazel
-      uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
-      with:
-        # No caches: release outputs must not depend on cached state.
-        bazelisk-cache: false
-        disk-cache: false
-        repository-cache: false
-
-    - name: Build
+    - name: Create the source archive
+      # The archive is attached to the release, so its bytes are fixed once the
+      # release is published. Building it twice catches a tool that makes it
+      # differ between runs.
       run: |
-        bazel --nosystem_rc --nohome_rc build \
-            --config=release \
-            --platforms="${RELEASE_PLATFORM}" \
-            ${RELEASE_TARGETS}
+        mkdir release-artifacts
+        archive="release-artifacts/openprot-${TAG}.tar.gz"
+        git archive --format=tar --prefix="openprot-${TAG}/" "${GITHUB_SHA}" \
+          | gzip -n -9 > "${archive}"
+        git archive --format=tar --prefix="openprot-${TAG}/" "${GITHUB_SHA}" \
+          | gzip -n -9 | cmp - "${archive}"
+        tar -tzf "${archive}" | head -3
 
-    - name: Check release closure is hermetic
-      # The release target must not reach the non-hermetic Earlgrey signing
-      # repos (they read $HOME), the pip repo, the locally built QEMU, or the
-      # HSM/Caliptra repos. Write to a file first so a failing bazel call fails
-      # the step instead of looking like "no matches".
+    - name: Generate the SBOM
       run: |
-        BAD='(^|@@?)//product/earlgrey|nonhermetic|openprot_python_deps|qemu_opentitan|cloud_kms|caliptra'
-        bazel --nosystem_rc --nohome_rc cquery \
-            --config=release \
-            --platforms="${RELEASE_PLATFORM}" \
-            --output=label \
-            "deps(${RELEASE_TARGETS// /+})" > closure-labels.txt
-        if grep -Ei "${BAD}" closure-labels.txt; then
-          echo "::error::Release closure reaches a non-hermetic or out-of-scope repo"
-          exit 1
-        fi
-        # `caliptra_deps+` itself is always present (it is a local_path_override
-        # module in MODULE.bazel), so only match repos its extensions fetch
-        # (`caliptra_deps++...`), not the module's own directory.
-        ls "$(bazel --nosystem_rc --nohome_rc info output_base)/external" > fetched-repos.txt
-        if grep -Ei 'nonhermetic|qemu_opentitan|cloud_kms|openprot_python_deps|caliptra_deps\+\+' fetched-repos.txt; then
-          echo "::error::Release build fetched a non-hermetic or out-of-scope repo"
-          exit 1
-        fi
+        python3 presubmit/gen_sbom.py \
+            --cargo-lock $(git ls-files '*Cargo.lock') \
+            --module-lock MODULE.bazel.lock \
+            --commit "${GITHUB_SHA}" \
+            --version "${TAG}" \
+            --source-archive "release-artifacts/openprot-${TAG}.tar.gz" \
+            --created "$(git show -s --format=%cI "${GITHUB_SHA}")" \
+            --output "release-artifacts/openprot-${TAG}.spdx.json"
 
-    - name: Collect artifacts
+    - name: Checksums
       run: |
-        mkdir -p release-artifacts
-        bazel --nosystem_rc --nohome_rc cquery \
-            --config=release \
-            --platforms="${RELEASE_PLATFORM}" \
-            --output=files \
-            ${RELEASE_TARGETS} \
-          | sort -u > artifact-paths.txt
-        if [ ! -s artifact-paths.txt ]; then
-          echo "::error::No output files found for ${RELEASE_TARGETS}"
-          exit 1
-        fi
-        while read -r f; do
-          cp -L "$f" release-artifacts/
-        done < artifact-paths.txt
         (cd release-artifacts && sha256sum -- * > ../SHA256SUMS.txt)
         mv SHA256SUMS.txt release-artifacts/
         cat release-artifacts/SHA256SUMS.txt
@@ -114,6 +91,12 @@ jobs:
       with:
         subject-path: 'release-artifacts/*'
 
+    - name: Attest SBOM
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: release-artifacts/openprot-${{ env.TAG }}.tar.gz
+        sbom-path: release-artifacts/openprot-${{ env.TAG }}.spdx.json
+
     - name: Upload artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -121,13 +104,15 @@ jobs:
         path: release-artifacts/
         if-no-files-found: error
 
-  verify-provenance:
-    name: Verify provenance
-    needs: build-firmware
+  verify-release:
+    name: Verify the attestations
+    needs: build-source-release
     runs-on: ubuntu-latest
     permissions:
       contents: read
       attestations: read
+    env:
+      TAG: ${{ needs.build-source-release.outputs.tag }}
     steps:
     - name: Download artifacts
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -135,7 +120,7 @@ jobs:
         name: release-artifacts
         path: release-artifacts
 
-    - name: Verify attestations
+    - name: Verify build provenance
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
@@ -145,15 +130,29 @@ jobs:
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
         done
 
+    - name: Verify the SBOM attestation
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh attestation verify "release-artifacts/openprot-${TAG}.tar.gz" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+            --predicate-type https://spdx.dev/Document/v2.3
+
   # Publishing is gated on verification so a failed check never leaves a
-  # published release behind.
+  # published release behind. The release is created as a draft, gets all its
+  # assets, and is then published, because an immutable release cannot change
+  # its assets after it is published.
   publish-release:
-    name: Publish GitHub release
-    needs: verify-provenance
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Publish the GitHub release
+    needs: [build-source-release, verify-release]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
-      contents: write      # create the release and attach artifacts
+      contents: write      # create the release and attach the assets
+    env:
+      TAG: ${{ needs.build-source-release.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
     steps:
     - name: Download artifacts
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -161,11 +160,27 @@ jobs:
         name: release-artifacts
         path: release-artifacts
 
-    - name: Publish GitHub release
-      env:
-        GH_TOKEN: ${{ github.token }}
+    - name: Publish the release
       run: |
-        gh release create "${GITHUB_REF_NAME}" release-artifacts/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag \
-            --generate-notes
+        gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag --draft --generate-notes
+        gh release upload "${TAG}" release-artifacts/* --repo "${GITHUB_REPOSITORY}"
+        gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
+
+    - name: Verify the published release
+      # GitHub creates the release attestation after the release is published,
+      # so retry for a while before giving up.
+      run: |
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          if gh release verify "${TAG}" --repo "${GITHUB_REPOSITORY}"; then
+            break
+          fi
+          if [ "${attempt}" = 10 ]; then
+            echo "::error::No release attestation for ${TAG} after 10 attempts"
+            exit 1
+          fi
+          sleep 15
+        done
+        for f in release-artifacts/*; do
+          gh release verify-asset "${TAG}" "$f" --repo "${GITHUB_REPOSITORY}"
+        done
