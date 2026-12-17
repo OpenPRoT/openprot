@@ -68,6 +68,10 @@ impl ActivationCount {
 pub struct MaxActivationCount(u32);
 
 impl MaxActivationCount {
+    /// The default limit: the 3 images of a streaming boot and 1 repeated
+    /// request.
+    pub const DEFAULT: Self = Self::new(4);
+
     /// The limit of `count` activations. With a limit of 0 the first request
     /// returns [`SequenceError::ActivationLimit`].
     pub const fn new(count: u32) -> Self {
