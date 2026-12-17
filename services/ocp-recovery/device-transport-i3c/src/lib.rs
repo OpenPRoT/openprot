@@ -24,8 +24,8 @@
     clippy::todo,
     clippy::unimplemented
 )]
-// A test unwraps the result of a call it set up, so a panic marks a test bug.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+// A test calls `expect` on a call it set up, so a panic marks a test bug.
+#![cfg_attr(test, allow(clippy::expect_used))]
 
 mod bus;
 mod frame;
