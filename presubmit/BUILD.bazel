@@ -6,6 +6,7 @@ load("@pigweed//pw_build:python.bzl", "pw_py_binary", "pw_py_test")
 pw_py_binary(
     name = "presubmit",
     srcs = [
+        "class_deps.py",
         "cpp_include_guard.py",
         "license.py",
         "presubmit.py",
@@ -15,6 +16,14 @@ pw_py_binary(
     deps = [
         "@pigweed//pw_presubmit/py:pw_presubmit",
     ],
+)
+
+pw_py_test(
+    name = "class_deps_test",
+    srcs = ["class_deps_test.py"],
+    imports = [".."],
+    main = "class_deps_test.py",
+    deps = [":presubmit"],
 )
 
 pw_py_test(
