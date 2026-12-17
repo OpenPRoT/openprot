@@ -6,6 +6,7 @@
 
 * [Getting Started](./getting-started.md)
 * [Usage](./usage.md)
+* [Using a Release](./integrating.md)
 
 # Specification
 
