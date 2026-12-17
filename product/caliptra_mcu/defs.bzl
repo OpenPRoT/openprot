@@ -8,8 +8,8 @@ load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("//product:unittest_image.bzl", "unittest_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "INTERFACES", "caliptra_mcu_image")
 
-TARGET_COMPATIBLE_WITH = select({
-    "//product/caliptra_mcu/chip:target_veer": [],
+CHIP_COMPATIBLE_WITH = select({
+    "//product/caliptra_mcu/chip:pw_kernel_target": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })
 

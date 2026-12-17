@@ -170,8 +170,9 @@ test/runner tooling.
   [`product/caliptra_mcu/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md).
 
 When adding a new target, prefer the `defs.bzl` helpers in its directory over
-hand-rolled `rust_binary` rules, and always set `target_compatible_with =
-TARGET_COMPATIBLE_WITH` so wildcard host builds skip target-only crates.
+hand-rolled `rust_binary` rules, and always set `target_compatible_with` to the
+`CHIP_COMPATIBLE_WITH` or `TARGET_COMPATIBLE_WITH` constant in that `defs.bzl`
+so wildcard host builds skip target-only crates.
 
 ## Firmware images and tests
 

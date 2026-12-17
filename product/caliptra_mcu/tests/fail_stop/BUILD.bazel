@@ -8,7 +8,7 @@ load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_scri
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//product:app_no_panics_test.bzl", "app_no_panics_test")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_test")
 
 # Two images with the `shutdown` function of the runtime image, the loop of
@@ -108,7 +108,7 @@ rust_process(
         crate_root = "//product/caliptra_mcu/tests/shutdown:target.rs",
         edition = "2024",
         tags = ["kernel"],
-        target_compatible_with = TARGET_COMPATIBLE_WITH,
+        target_compatible_with = CHIP_COMPATIBLE_WITH,
         deps = [
             ":" + child + "_codegen",
             ":" + child + "_linker_script",

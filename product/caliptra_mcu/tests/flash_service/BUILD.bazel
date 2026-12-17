@@ -7,13 +7,13 @@ load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_scri
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//product:app_no_panics_test.bzl", "app_no_panics_test")
-load("//product/caliptra_mcu:defs.bzl", "TARGET_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
+load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_on_device_test")
 
 # The AST1080's flash controller is the ASPEED SPI FMC, which `veer_flash`
 # does not drive. The test builds only for the products whose crate exports
 # `FlashCtrl`.
-SOFT_FLASH_ONLY = TARGET_COMPATIBLE_WITH + select({
+SOFT_FLASH_ONLY = CHIP_COMPATIBLE_WITH + select({
     "//product/caliptra_mcu/ast1080:product": ["@platforms//:incompatible"],
     "//conditions:default": [],
 })

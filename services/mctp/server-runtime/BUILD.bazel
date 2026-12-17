@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//product:defs.bzl", "KERNEL_TARGET_COMPATIBLE_WITH")
+load("//product:defs.bzl", "KERNEL_COMPATIBLE_WITH")
 
 # The only kernel-tagged MCTP server crate: wraps openprot_mctp_server's
 # platform-independent Server/dispatch in the Pigweed WaitGroup loop.
@@ -13,7 +13,7 @@ rust_library(
     srcs = ["src/lib.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = KERNEL_TARGET_COMPATIBLE_WITH,
+    target_compatible_with = KERNEL_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
         "//services/mctp/api:mctp_api",
