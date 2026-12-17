@@ -6,8 +6,8 @@ load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 package(default_visibility = ["//visibility:public"])
 
-# The partition table and the A/B partitions are defined only for the
-# emulator.
+# The partition map comes from the product crate. Only the emulator defines
+# the partition table and the A/B partitions.
 rust_library(
     name = "flash_layout",
     srcs = [
@@ -25,6 +25,7 @@ rust_library(
     }),
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu:product_crate",
         "//util/types",
         "@rust_caliptra_crates//:caliptra-mcu-config",
         "@rust_caliptra_crates//:caliptra-mcu-config-emulator",
@@ -36,6 +37,7 @@ rust_library(
 # veer_flash_layout built for the host, against the host copies of the
 # caliptra-mcu-sw crates, as its host test is. Host tools and tests use it to
 # read and write the partition table with the code that runs on the device.
+# It has the emulator's partitions.
 rust_library(
     name = "flash_layout_host",
     srcs = [
@@ -55,6 +57,7 @@ rust_library(
     visibility = ["//product/caliptra_mcu:__subpackages__"],
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/emulator:product_crate",
         "//util/types",
         "@rust_caliptra_crates_host//:caliptra-mcu-config",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",
@@ -82,6 +85,7 @@ rust_test(
     ],
     deps = [
         "//hal/blocking/flash",
+        "//product/caliptra_mcu/emulator:product_crate",
         "//util/types",
         "@rust_caliptra_crates_host//:caliptra-mcu-config",
         "@rust_caliptra_crates_host//:caliptra-mcu-config-emulator",

@@ -6,6 +6,10 @@
 //! `//product/caliptra_mcu:product.bzl` lists what a product crate exports.
 #![no_std]
 
+pub use caliptra_mcu_config_emulator::flash::{
+    CERT_STORE_PARTITION, EMULATED_EXT_OTP_PARTITION as EXT_OTP_PARTITION, IMAGE_A_PARTITION,
+    IMAGE_B_PARTITION, PARTITION_TABLE, STAGING_PARTITION,
+};
 pub use caliptra_mcu_config_emulator::{
     EMULATOR_MCU_STRAPS as MCU_STRAPS, EMULATOR_MEMORY_MAP as MCU_MEMORY_MAP,
 };
