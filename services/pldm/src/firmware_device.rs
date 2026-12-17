@@ -302,9 +302,16 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
     ///    expected and does not end the session. When idle, the poll blocks
     ///    for the caller-supplied `timeout_millis`.
     ///
-    /// `should_continue` is checked once per step, before the step runs. A
-    /// caller that wants to interleave other work on this thread does it
-    /// from inside `should_continue` (returning `true` to keep going) rather
+    /// `should_continue` is checked once per step, before the step runs. The
+    /// responder listener is already registered before the first
+    /// `should_continue` call and stays registered until `run_until` returns;
+    /// if registering the listener fails, `should_continue` is not called.
+    /// Callers that announce readiness (such as logging a ready marker) can
+    /// therefore do so on the first call without racing listener registration,
+    /// and a caller that restarts `run_until` after it returns gets a freshly
+    /// registered listener before `should_continue` is called again. A caller
+    /// that wants to interleave other work on this thread also does it from
+    /// inside `should_continue` (returning `true` to keep going) rather
     /// than being handed control back directly between steps: the responder
     /// listener has to stay registered for the entire session — the
     /// underlying MCTP stack requires an active registration to accept an
@@ -335,8 +342,9 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
     /// transition), after the success response has been sent. Callers with
     /// nothing to notify pass `&mut ()`.
     ///
-    /// Returns [`StoppedByError`](RunTerminusResult::StoppedByError) if a
-    /// step fails, or [`Completed`](RunTerminusResult::Completed) once
+    /// Returns [`StoppedByError`](RunTerminusResult::StoppedByError) if
+    /// registering the responder listener or a step fails, or
+    /// [`Completed`](RunTerminusResult::Completed) once
     /// `should_continue` returns `false` — the latter says nothing about
     /// protocol state; it only means the caller chose to stop here. A
     /// well-defined *protocol* completion condition is still open work.

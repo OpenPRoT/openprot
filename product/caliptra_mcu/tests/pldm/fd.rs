@@ -71,7 +71,7 @@ fn entry() {
     );
     let mut buffer = [0u8; FD_MAX_MSG];
 
-    pw_log::info!("{}", pldm_update_ids::READY as &str);
+    let mut announced_ready = false;
     let mut errors = 0u32;
     loop {
         match device.run_until(
@@ -80,7 +80,15 @@ fn entry() {
             NO_TIMEOUT,
             REQUEST_TIMEOUT_MS,
             &mut (),
-            || !ops.activation_requested(),
+            || {
+                // `run_until` registers the MCTP listener before the first
+                // call, so wait until here before telling the host it may send.
+                if !announced_ready {
+                    pw_log::info!("{}", pldm_update_ids::READY as &str);
+                    announced_ready = true;
+                }
+                !ops.activation_requested()
+            },
         ) {
             RunTerminusResult::Completed => break,
             // The service stops on any error. Its state is kept, so the
