@@ -23,6 +23,7 @@
 use std::time::{Duration, Instant};
 
 use caliptra_mcu_hw_model::{McuHwModel, McuManager};
+use run_until::run_until;
 use test_boot_files::BootFiles;
 
 /// Logged by `responder.rs` when it has released the locks of the mailboxes.
@@ -52,8 +53,6 @@ const MAX_LENGTH: usize = 16 * 1024;
 
 /// The largest SRAM that a mailbox can have, in bytes.
 const MAX_SRAM_SIZE: usize = 2 * 1024 * 1024;
-
-const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long the test waits for the lock of a mailbox or for an answer.
 const MAILBOX_TIMEOUT: Duration = Duration::from_secs(30);
@@ -93,20 +92,6 @@ impl Answer {
             data: Vec::new(),
         }
     }
-}
-
-/// Runs the model until `done` returns true or [`TIMEOUT`] passes, and
-/// returns what the MCU logged.
-fn run_until<M: McuHwModel>(hw: &mut M, mut done: impl FnMut(&mut M, &str) -> bool) -> String {
-    let start = Instant::now();
-    let mut log = String::new();
-    hw.step_until(|m| {
-        let out = m.output().take(usize::MAX);
-        print!("{out}");
-        log.push_str(&out);
-        done(m, &log) || start.elapsed() > TIMEOUT
-    });
-    log
 }
 
 /// Reads the lock register of mailbox `index` until the read takes the lock.

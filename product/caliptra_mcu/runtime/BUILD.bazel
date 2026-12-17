@@ -83,6 +83,7 @@ caliptra_test(
     mcu_image = ":runtime",
     deps = [
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_i3c_ids",
+        "//product/caliptra_mcu/tooling:run_until",
         "//third_party/caliptra/caliptra-mcu-sw:mcu_testing_common",
     ],
 )

@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use caliptra_mcu_hw_model::{DefaultHwModel, McuHwModel, McuManager};
 use caliptra_mcu_testing_common::i3c_socket::BufferedStream;
 use mctp_i3c_ids::{HOST_EID, OWN_EID};
+use run_until::run_until;
 use test_boot_files::BootFiles;
 
 /// Logged by `target.rs` when the kernel has started and the image has set up
@@ -58,8 +59,6 @@ const FATAL_HARDWARE_ERROR: u32 = 0xf000_0001;
 
 /// The internal error event of the MCI in `error0_internal_intr_r`.
 const INTERNAL_ERROR: u32 = 1 << 1;
-
-const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long a test lets a stopped image run.
 const STOPPED_TIME: Duration = Duration::from_secs(2);
@@ -147,20 +146,6 @@ fn watchdog<M: McuHwModel>(hw: &mut M) -> Watchdog {
             nmi: mci.hw_error_fatal().read().nmi_pin(),
         }
     })
-}
-
-/// Runs the model until `done` returns true or [`TIMEOUT`] passes, and
-/// returns what the MCU logged.
-fn run_until<M: McuHwModel>(hw: &mut M, mut done: impl FnMut(&mut M, &str) -> bool) -> String {
-    let start = Instant::now();
-    let mut log = String::new();
-    hw.step_until(|m| {
-        let out = m.output().take(usize::MAX);
-        print!("{out}");
-        log.push_str(&out);
-        done(m, &log) || start.elapsed() > TIMEOUT
-    });
-    log
 }
 
 #[test]

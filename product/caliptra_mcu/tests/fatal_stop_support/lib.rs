@@ -8,13 +8,12 @@
 use std::time::{Duration, Instant};
 
 use caliptra_mcu_hw_model::{McuHwModel, McuManager};
+pub use run_until::run_until;
 use test_boot_files::BootFiles;
 use util_error::thread_code;
 
 /// `SHUTDOWN_REQUESTED` in `product/caliptra_mcu/chip/fatal_stop.rs`.
 const SHUTDOWN_REQUESTED: u32 = 0xf000_0002;
-
-const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long [`assert_stopped`] lets the stopped image run.
 const STOPPED_TIME: Duration = Duration::from_secs(2);
@@ -23,20 +22,6 @@ const STOPPED_TIME: Duration = Duration::from_secs(2);
 pub fn boot() -> impl McuHwModel {
     caliptra_mcu_hw_model::new(BootFiles::from_env().init_params())
         .expect("hardware model failed to boot")
-}
-
-/// Runs `hw` until `done` returns true or [`TIMEOUT`] passes, and returns what
-/// the MCU logged. `done` gets the model and the log so far.
-pub fn run_until<M: McuHwModel>(hw: &mut M, mut done: impl FnMut(&mut M, &str) -> bool) -> String {
-    let start = Instant::now();
-    let mut log = String::new();
-    hw.step_until(|m| {
-        let out = m.output().take(usize::MAX);
-        print!("{out}");
-        log.push_str(&out);
-        done(m, &log) || start.elapsed() > TIMEOUT
-    });
-    log
 }
 
 /// Runs `hw` until it reports a fatal firmware error, and returns what the MCU
