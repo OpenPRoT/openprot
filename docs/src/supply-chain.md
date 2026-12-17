@@ -115,7 +115,9 @@ repositories that other modules generate.
   archive differ between runs fails the release.
 - It signs the build provenance and the SBOM attestation with a short-lived
   Sigstore certificate bound to the workflow identity, and verifies both before
-  it publishes.
+  it publishes. The job that creates the files has no permission to sign. A
+  separate job downloads the files and attests them, and it contains no other
+  steps, so no step that creates the files can use the workflow's identity.
 - It creates the release as a draft, attaches the assets, and then publishes, so
   that the assets are in place before the release becomes immutable. After
   publishing it runs `gh release verify` and `verify-asset`. GitHub creates the
