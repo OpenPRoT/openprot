@@ -52,6 +52,11 @@ fn the_sequence_pushes_and_activates_the_image() {
     ]);
     let sequence = run(steps);
     assert_eq!(sequence.activation_count().get(), 1);
+    // `step` clears `push` in every phase other than `PushImage`.
+    assert!(
+        sequence.push.is_none(),
+        "`push` is still `Some` after `Recovered`"
+    );
 }
 
 #[test]
