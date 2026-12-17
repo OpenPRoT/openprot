@@ -130,8 +130,9 @@ kernel uses for its logs. `veer_flash_layout` does not include them.
 
 caliptra-mcu-sw's FPGA layout is different: it has `staging`, `emulated_ext_otp`,
 `logging` and `crash_log`, and no A/B images, partition table or certificate store.
-`veer_flash_layout` is defined only for the emulator, so everything on this page
-that depends on the partition table applies only to the emulator.
+OpenPRoT defines its own layout for the FPGA, with the sizes of the emulator's
+partitions, in `product/caliptra_mcu/fpga/flash_layout.rs`. The FPGA's MCU ROM does
+not read a partition table, so nothing on the FPGA boots from one.
 
 The partition table's last field is a checksum, the negated sum of the other bytes.
 In caliptra-mcu-sw, the ROM only reads the table, and the runtime's image loader
@@ -345,8 +346,8 @@ Where OpenPRoT differs on purpose:
 
 ## Not covered
 
-- The FPGA's partitions. They need a layout module built from
-  `caliptra-mcu-config-fpga`.
+- Booting the FPGA from the partition table. Its MCU ROM boots the flash image at
+  offset 0 of the primary flash and reads no table.
 - The `logging` and `crash_log` partitions (#862).
 - External OTP. caliptra-mcu-sw's `cert_store` app reads the IDevID certificates
   through it at boot, and its provisioning command writes and locks the
