@@ -11,9 +11,11 @@
 
 use caliptra_mcu_config::{McuMemoryMap, McuStraps};
 use caliptra_mcu_product::{
-    MCU_MBOX_SRAM_SIZES, MCU_MEMORY_MAP, MCU_STRAPS, PRIMARY_FLASH_CTRL_ADDR,
+    MCU_MBOX_IRQ, MCU_MBOX_SRAM_SIZES, MCU_MEMORY_MAP, MCU_STRAPS, PRIMARY_FLASH_CTRL_ADDR,
     SECONDARY_FLASH_CTRL_ADDR, STAGING_BASE,
 };
+use caliptra_ss_registers::mci;
+use core::mem::offset_of;
 use veer_mcu_mbox::{CSR_OFFSET, MBOX0_OFFSET, MBOX1_OFFSET};
 
 /// Offset of the kernel's RAM within MCU SRAM. This is OpenPRoT's own layout
@@ -61,6 +63,8 @@ fn main() {
     //   @LARGE_KERNEL_RAM_START@ The same for an image with more code:
     //                         LARGE_KERNEL_RAM_OFFSET into MCU SRAM.
     //   @MCI_BASE@            MCI register block (timer, device mappings).
+    //   @MCI_FW_FLOW_STATUS@  The MCI's FW_FLOW_STATUS register, which holds
+    //                         the boot milestones.
     //   @MBOX_BASE@           Caliptra mailbox registers.
     //   @MCU_MBOX0_BASE@      SRAM of MCU mailbox 0.
     //   @MCU_MBOX0_CSR_BASE@  Registers of MCU mailbox 0.
@@ -73,14 +77,16 @@ fn main() {
     //                         Not defined for a product that has none.
     //   @I3C_BASE@            Register block of the active Caliptra-SS I3C core.
     //   @I3C_IRQ@             PIC interrupt number of that core.
+    //   @MCU_MBOX_IRQ@        PIC line on which the kernel wakes the MCU
+    //                         mailbox service.
     //   @HANDOFF_BASE@        Handoff table that the MCU ROM leaves in DCCM.
     //   @STAGING_BASE@        The MCU's address of the staging memory, which
     //                         Caliptra has at `staging_sram_offset` on its
     //                         AXI bus.
     //
     // The memory map does not include the flash controllers, the sizes of the
-    // MCU mailboxes or the MCU's address of the staging memory, so the product
-    // crate gives them.
+    // MCU mailboxes, the MCU's address of the staging memory or the line of the
+    // MCU mailbox service, so the product crate gives them.
     let (i3c_base, i3c_irq) = active_i3c(map, &MCU_STRAPS);
     let mut values = vec![
         // Start of MCU SRAM. MCU ROM will jump here.
@@ -93,6 +99,10 @@ fn main() {
         ),
         // MCI register block base offset
         ("@MCI_BASE@", map.mci_offset),
+        (
+            "@MCI_FW_FLOW_STATUS@",
+            map.mci_offset + offset_of!(mci::regs::Mci, mci_reg_fw_flow_status) as u32,
+        ),
         // Caliptra mailbox registers
         ("@MBOX_BASE@", map.mbox_offset),
         // The MCU mailboxes, which are inside the MCI block
@@ -114,6 +124,7 @@ fn main() {
         // Register block and interrupt of the I3C core the straps select
         ("@I3C_BASE@", i3c_base),
         ("@I3C_IRQ@", i3c_irq),
+        ("@MCU_MBOX_IRQ@", MCU_MBOX_IRQ),
         // Handoff table from the MCU ROM
         ("@HANDOFF_BASE@", map.handoff_offset),
         ("@STAGING_BASE@", STAGING_BASE),

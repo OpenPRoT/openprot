@@ -32,6 +32,11 @@ pub const SECONDARY_FLASH_CTRL_ADDR: Option<u32> = Some(FPGA_SECONDARY_FLASH_CTR
 /// bitstream, which `HW_CONFIG0` of its MCI reports.
 pub const MCU_MBOX_SRAM_SIZES: [u32; 2] = [16 * 1024; 2];
 
+/// The PIC line on which the kernel wakes the MCU mailbox service. The
+/// subsystem wrapper of the VCK190 bitstream drives lines 1 to 5 and ties the
+/// others to 0.
+pub const MCU_MBOX_IRQ: u32 = 31;
+
 /// The MCU's address of the staging memory.
 pub const STAGING_BASE: u32 = MCU_MEMORY_MAP.staging_sram_offset;
 

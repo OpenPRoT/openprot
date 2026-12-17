@@ -16,6 +16,8 @@ MCU and for the build machine. It exports:
   the addresses of the registers of the flash controllers.
 - `MCU_MBOX_SRAM_SIZES: [u32; 2]`, the sizes in bytes of the SRAMs of MCU
   mailbox 0 and 1.
+- `MCU_MBOX_IRQ: u32`, the PIC line on which the kernel wakes the MCU mailbox
+  service. No hardware may drive the line.
 - `STAGING_BASE: u32`, the MCU's address of the staging memory.
 - `REPORTS_EXIT: bool`, whether a host takes the exit code of a test.
 - `IMAGE_A_PARTITION`, `IMAGE_B_PARTITION`, `PARTITION_TABLE`,
@@ -86,6 +88,7 @@ def caliptra_mcu_product(name, flags = {}):
         deps = [
             ":product_crate",
             "//product/caliptra_mcu/chip/peripherals:mcu_mbox",
+            "//product/caliptra_mcu/chip/registers",
             "@rust_caliptra_crates_host//:caliptra-mcu-config",
         ],
     )

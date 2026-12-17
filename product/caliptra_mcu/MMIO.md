@@ -92,12 +92,14 @@ nothing else uses them. Until a token exists:
 - The constructor of a block wrapper, such as `MboxMmioBlock::new`, is
   `unsafe` and passes its contract on to `MmioBlock::new`.
 
-Two blocks are shared by several drivers. Each driver has its own `Reg` with
-only the registers it uses:
+Three blocks are shared by several drivers. Each driver has its own `Reg`
+with only the registers it uses:
 
 - The MCI block: `veer_mci`, `veer_wdt` and `veer_mcu_mbox`.
 - The i3c-core block: `caliptra_i3c_target` (the TTI registers) and
   `veer_ocp_recovery` (the recovery registers).
+- The VeeR PIC: `pw_kernel`'s interrupt controller and `veer_soft_irq`,
+  which writes the gateway of one line that no hardware drives.
 
 ## Exceptions
 
@@ -121,7 +123,7 @@ Not MMIO here:
 
 | # | Pattern | Example | Verdict |
 |---|---------|---------|---------|
-| 1 | `Reg` enum over `veer_mmio::MmioBlock`, driver generic over `Mmio<Reg>` | `wdt.rs`, `mci.rs`, `otp.rs`, `lc_ctrl.rs`, `mcu_mbox.rs`, `axi_cdma.rs`, `flash.rs`, `i3c/lib.rs`, `ocp_recovery/ocp_recovery.rs` | Boundary form. Keep. The `unsafe fn new(base)` constructors are legacy. |
+| 1 | `Reg` enum over `veer_mmio::MmioBlock`, driver generic over `Mmio<Reg>` | `wdt.rs`, `mci.rs`, `otp.rs`, `lc_ctrl.rs`, `mcu_mbox.rs`, `soft_irq.rs`, `axi_cdma.rs`, `flash.rs`, `i3c/lib.rs`, `ocp_recovery/ocp_recovery.rs` | Boundary form. Keep. The `unsafe fn new(base)` constructors are legacy. |
 | 2 | `&'static` reference to a tock-registers struct, made from an address and stored in the driver | `mailbox.rs` | Violation, legacy. It has no host tests. |
 | 3 | Volatile access at a fixed address | `<product>/product.rs` | Allowed only as the exception above. |
 | 4 | Volatile access in an on-device test or benchmark | `tests/**/target.rs`, `syscall_latency/main.rs` | Legacy. See the enforcement section. |
