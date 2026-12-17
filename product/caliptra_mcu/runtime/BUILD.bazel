@@ -21,10 +21,11 @@ veer_system_image(
     visibility = ["//visibility:public"],
 )
 
-# The services of the image: MCTP over I3C, the SPDM responder and the
-# system info server. The I3C server and the MCTP server are the processes of
-# //product/caliptra_mcu/tests/mctp_i3c. The supervisor stops the image when
-# one of them ends.
+# The services of the image: MCTP over I3C, the SPDM responder, the system
+# info server and the partition server. The I3C server and the MCTP server are
+# the processes of //product/caliptra_mcu/tests/mctp_i3c. The supervisor stops
+# the image when one of them ends. The AST1080 has no flash layout, so its
+# image has no partition server.
 multi_process_app(
     name = "services",
     processes = [
@@ -34,7 +35,10 @@ multi_process_app(
         ":mctp_control",
         "//product/caliptra_mcu/spdm:spdm_responder",
         "//product/caliptra_mcu/system_info:system_info_server",
-    ],
+    ] + select({
+        "//product/caliptra_mcu/ast1080:product": [],
+        "//conditions:default": ["//product/caliptra_mcu/partition_service/server:partition_server"],
+    }),
     tags = ["kernel"],
 )
 
@@ -55,6 +59,10 @@ rust_process(
     name = "supervisor",
     srcs = ["supervisor.rs"],
     codegen_crate_name = "supervisor_codegen",
+    crate_features = select({
+        "//product/caliptra_mcu/ast1080:product": [],
+        "//conditions:default": ["partition_server"],
+    }),
     edition = "2024",
     tags = ["kernel"],
     deps = [
@@ -70,9 +78,25 @@ target_linker_script(
     template = "//product/caliptra_mcu/chip:linker_script_template",
 )
 
+# The template without the partition server, for the AST1080.
+genrule(
+    name = "system_config_ast1080_tmpl",
+    srcs = ["system.json5.tmpl"],
+    outs = ["system_ast1080.json5.tmpl"],
+    cmd = "sed '/partition_server begin/,/partition_server end/d' $< > $@",
+)
+
+alias(
+    name = "system_config_tmpl",
+    actual = select({
+        "//product/caliptra_mcu/ast1080:product": ":system_config_ast1080_tmpl",
+        "//conditions:default": "system.json5.tmpl",
+    }),
+)
+
 veer_system_config(
     name = "system_config",
-    src = "system.json5.tmpl",
+    src = ":system_config_tmpl",
 )
 
 target_codegen(

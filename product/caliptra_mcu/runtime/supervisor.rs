@@ -16,7 +16,7 @@ use userspace::time::Duration;
 /// The services of the image. The process ID of each is its position in
 /// `system.json5.tmpl`, in which the supervisor is first. The SoC reads the
 /// ID in the code of the shutdown, so an ID is not given to another process.
-const SERVICES: [Child; 5] = [
+const SERVICES: &[Child] = &[
     Child {
         handle: handle::I3C_SERVER_PROCESS,
         name: "i3c_server",
@@ -42,6 +42,13 @@ const SERVICES: [Child; 5] = [
         name: "system_info_server",
         id: 5,
     },
+    // The AST1080 has no flash layout, so its image has no partition server.
+    #[cfg(feature = "partition_server")]
+    Child {
+        handle: handle::PARTITION_SERVER_PROCESS,
+        name: "partition_server",
+        id: 6,
+    },
 ];
 
 /// The deadline of each wait of the supervisor. The supervisor has nothing
@@ -50,5 +57,5 @@ const WAIT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[process_entry("supervisor")]
 fn entry() -> u32 {
-    supervisor_fail_stop::run(handle::WG, &SERVICES, WAIT_INTERVAL)
+    supervisor_fail_stop::run(handle::WG, SERVICES, WAIT_INTERVAL)
 }

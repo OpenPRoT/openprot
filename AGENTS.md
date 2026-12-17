@@ -33,6 +33,6 @@ Wildcard builds need the tag filters: `//...` includes hardware-only and verilat
 - Thread priorities for servers and their clients: `docs/src/design/thread-priorities.md`.
 - Orchestrator state machine and platform contracts: `docs/src/design/orchestrator/`.
 - Caliptra MCU (`product/caliptra_mcu/`) products, MCI events and errors, MCU mailbox: `docs/src/design/caliptra-mcu/`.
-- Adding, removing or reordering a process or thread of the Caliptra MCU runtime image (the supervisor's children, process IDs, thread codes): `docs/src/design/caliptra-mcu/supervision.md`.
+- Adding, removing or reordering a process or thread of the Caliptra MCU runtime image (the supervisor's children, process IDs, thread codes): `docs/src/design/caliptra-mcu/supervision.md` for the rules, and `product/caliptra_mcu/runtime/README.md` for the tables.
 - Specification: `docs/src/specification/`.
 - Other `./pw` groups, direct Bazel usage and clippy: `docs/src/usage.md`. Docs build, watch and serve: `docs/src/getting-started.md`.

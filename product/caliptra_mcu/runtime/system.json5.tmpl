@@ -4,7 +4,7 @@
 // System config of the OpenPRoT runtime image for the Caliptra MCU. The
 // services of the image are the processes of the `services` app:
 //
-//   supervisor     -- waits for any of the other five to end and then asks
+//   supervisor     -- waits for any of the other processes to end and then asks
 //                     the kernel to shut down, so that the image reports a
 //                     fatal firmware error and stops.
 //   i3c_server     -- owns the I3C peripheral and its interrupt.
@@ -17,6 +17,12 @@
 //   system_info_server -- answers requests for the fields of the ROM's
 //                     handoff table on the channel handler "system_info".
 //                     No process uses it.
+//   partition_server -- owns both flash controllers and serves a window of
+//                     the flash on each of its channel handlers, and the
+//                     partition table's boot configuration operations on two
+//                     more. No process uses it. The AST1080 image has no
+//                     partition server: the lines between "partition_server
+//                     begin" and "end" are left out of its config.
 //
 // The sources of the SPDM responder are in //product/caliptra_mcu/spdm, those
 // of the system info server in //product/caliptra_mcu/system_info, and those
@@ -26,7 +32,8 @@
 //
 // The position of a process in the list is its process ID, which the SoC
 // reads when the supervisor reports that the process ended. A new process
-// goes at the end. See docs/src/design/caliptra-mcu/supervision.md.
+// goes at the end. See docs/src/design/caliptra-mcu/supervision.md, and the
+// tables in README.md.
 //
 // Addresses are rendered per platform (emulator or FPGA) from upstream
 // caliptra-mcu-sw's memory maps by `veer_system_config`:
@@ -47,7 +54,7 @@
   },
   kernel: {
     flash_start_address: @KERNEL_FLASH_START@,
-    flash_size_bytes: 0x12000,
+    flash_size_bytes: 0x14000,
     ram_start_address: @KERNEL_RAM_START@,
     ram_size_bytes: 0x8000,
     interrupt_table: {
@@ -62,7 +69,7 @@
   apps: [
     {
       name: "services",
-      flash_size_bytes: 0x2e000,
+      flash_size_bytes: 0x2c000,
       processes: [
         {
           name: "supervisor",
@@ -75,6 +82,9 @@
             { name: "spdm_responder_process", type: "process", linked_process: "spdm_responder" },
             { name: "mctp_control_process", type: "process", linked_process: "mctp_control" },
             { name: "system_info_server_process", type: "process", linked_process: "system_info_server" },
+            // partition_server begin
+            { name: "partition_server_process", type: "process", linked_process: "partition_server" },
+            // partition_server end
             {
               // Above every service, so that the supervisor runs as soon as
               // a service ends. It calls no service and no service calls it.
@@ -205,6 +215,42 @@
             },
           ],
         },
+        // partition_server begin
+        {
+          name: "partition_server",
+          ram_size_bytes: 0x2000,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            { name: "image_a", type: "channel_handler" },
+            { name: "image_a_read_only", type: "channel_handler" },
+            { name: "image_b", type: "channel_handler" },
+            { name: "staging", type: "channel_handler" },
+            { name: "cert_store", type: "channel_handler" },
+            { name: "boot_config_update", type: "channel_handler" },
+            { name: "boot_config_loader", type: "channel_handler" },
+            {
+              type: "thread",
+              name: "partition_server_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level15",
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "flash_ctrl",
+              type: "device",
+              start_address: @PRIMARY_FLASH_CTRL@,
+              size_bytes: 0x200,
+            },
+            {
+              name: "flash_ctrl_secondary",
+              type: "device",
+              start_address: @SECONDARY_FLASH_CTRL@,
+              size_bytes: 0x200,
+            },
+          ],
+        },
+        // partition_server end
       ],
     },
   ],
