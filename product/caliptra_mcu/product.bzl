@@ -18,6 +18,12 @@ MCU and for the build machine. It exports:
   mailbox 0 and 1.
 - `STAGING_BASE: u32`, the MCU's address of the staging memory.
 - `REPORTS_EXIT: bool`, whether a host takes the exit code of a test.
+- `IMAGE_A_PARTITION`, `IMAGE_B_PARTITION`, `PARTITION_TABLE`,
+  `STAGING_PARTITION`, `CERT_STORE_PARTITION` and `EXT_OTP_PARTITION`, the
+  `caliptra_mcu_config::flash::FlashPartition` of each partition of the flash:
+  its offset and size on its device. `Partition::device` in
+  `//product/caliptra_mcu/flash_layout` says which device holds each. Only a
+  product that uses `flash_layout` exports them.
 
 A product whose flash controllers `veer_flash` can drive also exports
 `FlashCtrl`, the driver for them. It implements `veer_flash::PageController`

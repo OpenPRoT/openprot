@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Partition-relative access to the two flash devices of the emulator.
+//! Partition-relative access to the two flash devices of a product.
 //!
 //! The flash service serves each device as one flat range. [`PartitionFlash`]
 //! takes a [`Partition`] and an offset inside it, checks the range against the
@@ -14,9 +14,9 @@
 //! client to some partitions needs the server to enforce address ranges.
 
 use caliptra_mcu_config::flash::FlashPartition;
-use caliptra_mcu_config_emulator::flash::{
-    CERT_STORE_PARTITION, EMULATED_EXT_OTP_PARTITION, IMAGE_A_PARTITION, IMAGE_B_PARTITION,
-    PARTITION_TABLE, STAGING_PARTITION,
+use caliptra_mcu_product::{
+    CERT_STORE_PARTITION, EXT_OTP_PARTITION, IMAGE_A_PARTITION, IMAGE_B_PARTITION, PARTITION_TABLE,
+    STAGING_PARTITION,
 };
 use hal_flash::{Flash, FlashAddress};
 use util_types::PowerOf2Usize;
@@ -28,7 +28,8 @@ pub enum Device {
     Secondary,
 }
 
-/// A partition of the emulator's flash: a region of one device.
+/// A partition of the product's flash: a region of one device. The product
+/// crate defines the regions (`//product/caliptra_mcu:product.bzl`).
 ///
 /// caliptra-mcu-sw's `PartitionId` is a different thing. It is the A/B state
 /// that the partition table stores, and has no offset or size.
@@ -56,7 +57,7 @@ impl Partition {
         match self {
             Self::ImageA => &IMAGE_A_PARTITION,
             Self::PartitionTable => &PARTITION_TABLE,
-            Self::ExtOtp => &EMULATED_EXT_OTP_PARTITION,
+            Self::ExtOtp => &EXT_OTP_PARTITION,
             Self::ImageB => &IMAGE_B_PARTITION,
             Self::Staging => &STAGING_PARTITION,
             Self::CertStore => &CERT_STORE_PARTITION,
@@ -143,9 +144,9 @@ impl<F: Flash> PartitionFlash<F> {
     /// `size` must be an erase size of the device. The block's device address,
     /// which is the partition's offset plus `offset`, must be a multiple of
     /// `size`. The flash service rejects any other erase and the result is
-    /// `Error::Flash`. The emulator's partitions start at multiples of 64 KiB,
-    /// so for a `size` up to 64 KiB it is enough that `offset` is a multiple of
-    /// `size`.
+    /// `Error::Flash`. The partitions of both products start at multiples of
+    /// 64 KiB, so for a `size` up to 64 KiB it is enough that `offset` is a
+    /// multiple of `size`.
     ///
     /// After `Error::Flash`, the block may be partly erased.
     pub fn erase(
