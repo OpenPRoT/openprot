@@ -21,15 +21,14 @@ env:
   RELEASE_BRANCH: ${{ vars.RELEASE_BRANCH || 'main' }}
 
 jobs:
+  # This job creates the release files and has no permission to sign anything.
   build-source-release:
-    name: Build and attest the source release
+    name: Build the source release
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     permissions:
       contents: read
-      id-token: write      # Sigstore OIDC identity for the attestations
-      attestations: write  # store the attestations
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -86,8 +85,35 @@ jobs:
         mv SHA256SUMS.txt release-artifacts/
         cat release-artifacts/SHA256SUMS.txt
 
+    - name: Upload artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-artifacts
+        path: release-artifacts/
+        if-no-files-found: error
+
+  # The only job with signing permissions. It downloads the files and attests
+  # them and does nothing else, so no step that creates the files can use the
+  # workflow's OIDC identity.
+  attest-source-release:
+    name: Attest the source release
+    needs: build-source-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # Sigstore OIDC identity for the attestations
+      attestations: write  # store the attestations
+    env:
+      TAG: ${{ needs.build-source-release.outputs.tag }}
+    steps:
+    - name: Download artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-artifacts
+        path: release-artifacts
+
     - name: Attest build provenance
-      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-path: 'release-artifacts/*'
 
@@ -97,16 +123,9 @@ jobs:
         subject-path: release-artifacts/openprot-${{ env.TAG }}.tar.gz
         sbom-path: release-artifacts/openprot-${{ env.TAG }}.spdx.json
 
-    - name: Upload artifacts
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: release-artifacts
-        path: release-artifacts/
-        if-no-files-found: error
-
   verify-release:
     name: Verify the attestations
-    needs: build-source-release
+    needs: [build-source-release, attest-source-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
