@@ -158,7 +158,7 @@ mod tests {
     use openprot_hal_blocking::gpio_port::GpioErrorType;
 
     // BMC boot-complete on line 4. Everything that is config is normally
-    // declared in the board device table (`target/<board>/devices.rs`).
+    // declared in the board device table (`product/<board>/devices.rs`).
     const BMC_READY: Mask = Mask(1 << 4);
 
     /// Bitmask over a single mock GPIO bank.

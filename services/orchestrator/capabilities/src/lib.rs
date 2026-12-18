@@ -46,7 +46,7 @@
 //! never drags in the stack behind it — the HAL-backed `HalBootControl` and
 //! the `GpioBootMonitor` read helper are in `orchestrator-hal-adapters`. The
 //! per-board device table schema lives in the separate `orchestrator-config`
-//! crate; board tables (`target/<board>/devices.rs`) declare the values.
+//! crate; board tables (`product/<board>/devices.rs`) declare the values.
 
 #![cfg_attr(not(test), no_std)]
 

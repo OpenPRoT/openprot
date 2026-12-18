@@ -3,7 +3,7 @@
 
 """Shared rule behind every "render one process's Rust source from system.json5" macro.
 
-`app_regions` (`//util/region`) and `app_pin_claims` (`//target/ast10x0/pins`) both run
+`app_regions` (`//util/region`) and `app_pin_claims` (`//product/ast1060/pins`) both run
 Pigweed's `system_generator_bin` with their own jinja template against the same manifest and
 compile the result into a `rust_library` — identical mechanics, differing only in which
 template, deps, and progress/mnemonic strings apply. `manifest_codegen` is that mechanism;

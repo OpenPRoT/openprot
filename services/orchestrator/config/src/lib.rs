@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Schema for the per-board device table. Board device tables
-//! (`target/<board>/devices.rs`) declare the values; no concrete line or
+//! (`product/<board>/devices.rs`) declare the values; no concrete line or
 //! device is named here.
 //!
 //! Invariants are enforced in the `const fn` constructors, so an invalid

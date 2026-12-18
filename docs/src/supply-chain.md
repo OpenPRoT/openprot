@@ -45,7 +45,7 @@ Each release publishes, together with its provenance:
 - `SHA256SUMS.txt` listing the digest of each image.
 
 The default release target is the AST10x0 eRoT image,
-`//target/ast10x0/erot:erot`, built for the `//target/ast10x0` platform. The
+`//product/ast1060/erot:erot`, built for the `//product/ast1060:ast10x0` platform. The
 workflow accepts other targets and platforms through `workflow_dispatch`
 inputs. Earlgrey and VeeR have no production images yet, only test images.
 

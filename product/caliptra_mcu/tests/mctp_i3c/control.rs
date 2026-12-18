@@ -5,7 +5,7 @@
 //! (message type 0) a bus owner sends to this endpoint. The process of an image
 //! calls [`run`] with the message types of that image.
 //!
-//! It is the same app as `target/ast10x0/tests/mctp/control`, a client of the MCTP
+//! It is the same app as `product/ast1060/tests/mctp/control`, a client of the MCTP
 //! server like the echo app, with its own channel. It registers a listener for
 //! message type `0x00` and hands each request to [`ControlResponder::handle`],
 //! which reads and writes the endpoint's EID in the MCTP stack.
