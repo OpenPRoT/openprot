@@ -145,11 +145,12 @@ pub fn dispatch_read(
 ///
 /// An accepted `RECOVERY_CTRL` or `DEVICE_RESET` write sets the register, and
 /// the recovery flow reads the command with
-/// [`RecoveryInterface::take_activation`] and
-/// [`RecoveryInterface::take_reset_request`]. `dispatch_write` stores an
+/// [`RecoveryInterface::pending_activation`] and
+/// [`RecoveryInterface::pending_reset_request`]. `dispatch_write` stores an
 /// accepted `RECOVERY_CTRL` write in every state, `DeviceHealthy` included,
 /// because `RECOVERY_CTRL` has no scope limit. The activation byte of an
-/// `Activate` write stays set until the recovery flow calls `take_activation`.
+/// `Activate` write stays set until the recovery flow calls
+/// `acknowledge_activation`.
 ///
 /// An `INDIRECT_FIFO_CTRL` write without the reset bit stores the new component
 /// memory space and image size, and the sink keeps the size of the earlier
@@ -447,7 +448,7 @@ fn copy(src: &[u8], resp: &mut [u8]) -> Result<usize, Refusal> {
 mod tests {
     use super::*;
     use crate::ram_staging::RamStaging;
-    use crate::registers::{ActivationRequest, RecoveryDeviceConfig};
+    use crate::registers::{ActivationRequest, RecoveryDeviceConfig, ResetRequest};
     use core::ops::Range;
     use openprot_ocp_recovery_api::regs::{
         ComponentMemorySpace, DeviceRecoveryStatus, DeviceStatus, FifoEntryCount, FifoReset,
@@ -970,13 +971,14 @@ mod tests {
             RecoveryCommand::RecoveryCtrl,
             &activate,
         );
-        let request = iface.take_activation().expect("activation pending");
+        let request = iface.pending_activation().expect("activation pending");
         assert_eq!(request.cms, IMAGE_CMS);
         assert_eq!(
             request.selection,
             RecoveryImageSelection::UseRecoveryImageFromCms
         );
-        assert!(iface.take_activation().is_none());
+        iface.acknowledge_activation(request);
+        assert!(iface.pending_activation().is_none());
         let len = read(&mut iface, RecoveryCommand::RecoveryCtrl, &mut resp)
             .expect("`RECOVERY_CTRL` has scope A");
         let cleared = RecoveryCtrl::agent_write(
@@ -1132,7 +1134,7 @@ mod tests {
         assert!(sink.is_complete());
         assert_eq!(sink.staged_len(), IMAGE_ENTRIES as usize * chunk.len());
         assert_eq!(
-            iface.take_activation(),
+            iface.pending_activation(),
             Some(ActivationRequest {
                 cms: IMAGE_CMS,
                 selection: RecoveryImageSelection::UseRecoveryImageFromCms,
@@ -1402,7 +1404,7 @@ mod tests {
                 ProtocolError::GeneralProtocolError,
                 "{reported:?}"
             );
-            assert_eq!(iface.take_reset_request(), None, "{reported:?}");
+            assert_eq!(iface.pending_reset_request(), None, "{reported:?}");
             assert_eq!(
                 iface.device_reset().interface_control(),
                 InterfaceControl::DisableInterfaceMastering,
@@ -1423,7 +1425,7 @@ mod tests {
         );
 
         assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
-        assert_eq!(iface.take_reset_request(), None);
+        assert_eq!(iface.pending_reset_request(), None);
         assert_eq!(
             iface.device_reset().interface_control(),
             InterfaceControl::EnableInterfaceMastering
@@ -1446,8 +1448,11 @@ mod tests {
             InterfaceControl::EnableInterfaceMastering
         );
         assert_eq!(
-            iface.take_reset_request(),
-            Some(DeviceResetControl::ResetManagement)
+            iface.pending_reset_request(),
+            Some(ResetRequest {
+                control: DeviceResetControl::ResetManagement,
+                forced_recovery: ForcedRecovery::NoForcedRecovery,
+            })
         );
     }
 
@@ -1479,7 +1484,7 @@ mod tests {
                     ProtocolError::UnsupportedParameter,
                     "{reported:?} {reset:?}"
                 );
-                assert_eq!(iface.take_reset_request(), None);
+                assert_eq!(iface.pending_reset_request(), None);
                 assert_eq!(
                     iface.device_reset().interface_control(),
                     InterfaceControl::DisableInterfaceMastering
@@ -1593,8 +1598,11 @@ mod tests {
 
         assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
         assert_eq!(
-            iface.take_reset_request(),
-            Some(DeviceResetControl::ResetDevice)
+            iface.pending_reset_request(),
+            Some(ResetRequest {
+                control: DeviceResetControl::ResetDevice,
+                forced_recovery: ForcedRecovery::NoForcedRecovery,
+            })
         );
     }
 
@@ -1618,7 +1626,7 @@ mod tests {
             protocol_error(&mut iface),
             ProtocolError::UnsupportedParameter
         );
-        assert_eq!(iface.take_activation(), None);
+        assert_eq!(iface.pending_activation(), None);
         assert_eq!(iface.recovery_ctrl().cms(), ComponentMemorySpace::default());
     }
 
@@ -1667,7 +1675,7 @@ mod tests {
             protocol_error(&mut iface),
             ProtocolError::UnsupportedParameter
         );
-        assert_eq!(iface.take_activation(), None);
+        assert_eq!(iface.pending_activation(), None);
         assert_eq!(iface.recovery_ctrl().cms(), ComponentMemorySpace::default());
     }
 
@@ -2001,7 +2009,7 @@ mod tests {
 
         assert_eq!(protocol_error(&mut iface), ProtocolError::NoProtocolError);
         assert_eq!(
-            iface.take_activation(),
+            iface.pending_activation(),
             Some(ActivationRequest {
                 cms: IMAGE_CMS,
                 selection: RecoveryImageSelection::UseRecoveryImageFromCms,
