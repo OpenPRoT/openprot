@@ -1,5 +1,5 @@
 {
-  "checksum": "00f1618ccbe535f0e21265c84dcd9c22a7eb01886180cea2b85240b9c8a8e508",
+  "checksum": "25bd19be2e8f7abc6110557609a4cdc52d254201e15e022095da0d6e5e97d342",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1313,10 +1313,6 @@
     },
     "caliptra-drivers 0.1.0": {
       "common_attrs": {
-        "crate_features": [
-          "cfi",
-          "default"
-        ],
         "deps": [
           {
             "id": "arrayvec 0.7.6",
@@ -1828,8 +1824,6 @@
     "caliptra-image-crypto 0.1.0": {
       "common_attrs": {
         "crate_features": [
-          "default",
-          "openssl",
           "rustcrypto"
         ],
         "deps": [
@@ -1860,10 +1854,6 @@
           {
             "id": "fips204 0.4.6",
             "target": "fips204"
-          },
-          {
-            "id": "openssl 0.10.76",
-            "target": "openssl"
           },
           {
             "id": "p384 0.13.1",
@@ -5357,70 +5347,6 @@
       ],
       "version": "0.1.5"
     },
-    "foreign-types 0.3.2": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "foreign-types-shared 0.1.1",
-            "target": "foreign_types_shared"
-          }
-        ],
-        "edition": "2015"
-      },
-      "library_target_name": "foreign_types",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "foreign-types",
-      "package_url": "https://github.com/sfackler/foreign-types",
-      "repository": {
-        "Http": {
-          "sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
-          "url": "https://static.crates.io/crates/foreign-types/0.3.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "foreign_types",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.3.2"
-    },
-    "foreign-types-shared 0.1.1": {
-      "common_attrs": {
-        "edition": "2015"
-      },
-      "library_target_name": "foreign_types_shared",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "foreign-types-shared",
-      "package_url": "https://github.com/sfackler/foreign-types",
-      "repository": {
-        "Http": {
-          "sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
-          "url": "https://static.crates.io/crates/foreign-types-shared/0.1.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "foreign_types_shared",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.1"
-    },
     "fs2 0.4.3": {
       "common_attrs": {
         "deps": {
@@ -6059,14 +5985,7 @@
         "crate_features": [
           "alloc",
           "default",
-          "serde",
           "std"
-        ],
-        "deps": [
-          {
-            "id": "serde 1.0.228",
-            "target": "serde"
-          }
         ],
         "edition": "2018"
       },
@@ -8184,238 +8103,6 @@
       ],
       "version": "0.3.1"
     },
-    "openssl 0.10.76": {
-      "build_script_attrs": {
-        "link_deps": [
-          {
-            "alias": "ffi",
-            "id": "openssl-sys 0.9.112",
-            "target": "openssl_sys"
-          }
-        ]
-      },
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "vendored"
-        ],
-        "deps": [
-          {
-            "id": "bitflags 2.11.0",
-            "target": "bitflags"
-          },
-          {
-            "id": "cfg-if 1.0.4",
-            "target": "cfg_if"
-          },
-          {
-            "id": "foreign-types 0.3.2",
-            "target": "foreign_types"
-          },
-          {
-            "id": "libc 0.2.184",
-            "target": "libc"
-          },
-          {
-            "id": "once_cell 1.21.4",
-            "target": "once_cell"
-          },
-          {
-            "alias": "ffi",
-            "id": "openssl-sys 0.9.112",
-            "target": "openssl_sys"
-          }
-        ],
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_build"
-        ],
-        "proc_macro_deps": [
-          {
-            "id": "openssl-macros 0.1.1",
-            "target": "openssl_macros"
-          }
-        ]
-      },
-      "library_target_name": "openssl",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "openssl",
-      "package_url": "https://github.com/rust-openssl/rust-openssl",
-      "repository": {
-        "Http": {
-          "sha256": "951c002c75e16ea2c65b8c7e4d3d51d5530d8dfa7d060b4776828c88cfb18ecf",
-          "url": "https://static.crates.io/crates/openssl/0.10.76/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "openssl",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "0.10.76"
-    },
-    "openssl-macros 0.1.1": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "proc-macro2 1.0.106",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.45",
-            "target": "quote"
-          },
-          {
-            "id": "syn 2.0.117",
-            "target": "syn"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "openssl_macros",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "openssl-macros",
-      "repository": {
-        "Http": {
-          "sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
-          "url": "https://static.crates.io/crates/openssl-macros/0.1.1/download"
-        }
-      },
-      "targets": [
-        {
-          "ProcMacro": {
-            "crate_name": "openssl_macros",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.1"
-    },
-    "openssl-src 300.6.0+3.6.2": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "legacy"
-        ],
-        "deps": [
-          {
-            "id": "cc 1.2.59",
-            "target": "cc"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "openssl_src",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "openssl-src",
-      "package_url": "https://github.com/alexcrichton/openssl-src-rs",
-      "repository": {
-        "Http": {
-          "sha256": "a8e8cbfd3a4a8c8f089147fd7aaa33cf8c7450c4d09f8f80698a0cf093abeff4",
-          "url": "https://static.crates.io/crates/openssl-src/300.6.0+3.6.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "openssl_src",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "300.6.0+3.6.2"
-    },
-    "openssl-sys 0.9.112": {
-      "build_script_attrs": {
-        "deps": [
-          {
-            "id": "cc 1.2.59",
-            "target": "cc"
-          },
-          {
-            "id": "openssl-src 300.6.0+3.6.2",
-            "target": "openssl_src"
-          },
-          {
-            "id": "pkg-config 0.3.32",
-            "target": "pkg_config"
-          },
-          {
-            "id": "vcpkg 0.2.15",
-            "target": "vcpkg"
-          }
-        ],
-        "links": "openssl"
-      },
-      "common_attrs": {
-        "crate_features": [
-          "openssl-src",
-          "vendored"
-        ],
-        "deps": [
-          {
-            "id": "libc 0.2.184",
-            "target": "libc"
-          }
-        ],
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_main"
-        ]
-      },
-      "library_target_name": "openssl_sys",
-      "license": "MIT",
-      "license_file": "LICENSE-MIT",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "openssl-sys",
-      "package_url": "https://github.com/rust-openssl/rust-openssl",
-      "repository": {
-        "Http": {
-          "sha256": "57d55af3b3e226502be1526dfdba67ab0e9c96fc293004e79576b2b9edb0dbdb",
-          "url": "https://static.crates.io/crates/openssl-sys/0.9.112/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "openssl_sys",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_main",
-            "crate_root": "build/main.rs"
-          }
-        }
-      ],
-      "version": "0.9.112"
-    },
     "p384 0.13.1": {
       "common_attrs": {
         "crate_features": [
@@ -8990,35 +8677,6 @@
         }
       ],
       "version": "0.11.0"
-    },
-    "pkg-config 0.3.32": {
-      "common_attrs": {
-        "edition": "2018"
-      },
-      "library_target_name": "pkg_config",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "pkg-config",
-      "package_url": "https://github.com/rust-lang/pkg-config-rs",
-      "repository": {
-        "Http": {
-          "sha256": "7edddbd0b52d732b21ad9a5fab5c704c14cd949e5e9a1ec5929a24fded1b904c",
-          "url": "https://static.crates.io/crates/pkg-config/0.3.32/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "pkg_config",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.3.32"
     },
     "polyval 0.6.2": {
       "common_attrs": {
@@ -13405,35 +13063,6 @@
         }
       ],
       "version": "1.23.0"
-    },
-    "vcpkg 0.2.15": {
-      "common_attrs": {
-        "edition": "2015"
-      },
-      "library_target_name": "vcpkg",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "vcpkg",
-      "package_url": "https://github.com/mcgoo/vcpkg-rs",
-      "repository": {
-        "Http": {
-          "sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
-          "url": "https://static.crates.io/crates/vcpkg/0.2.15/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "vcpkg",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.15"
     },
     "version_check 0.9.5": {
       "common_attrs": {

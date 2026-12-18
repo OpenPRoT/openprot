@@ -105,7 +105,6 @@ zeroize = { version = "1.8", features = ["derive"] }
 
 # --- Caliptra host tool crates ---
 caliptra-image-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["rustcrypto"] }
-caliptra-image-app = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false, features = ["rustcrypto"] }
 caliptra-image-gen = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
 caliptra-image-elf = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
 caliptra-image-serde = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
