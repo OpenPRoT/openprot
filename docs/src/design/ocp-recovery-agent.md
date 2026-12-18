@@ -75,6 +75,12 @@ device booted:
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
 | a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
 | an image that the image source cannot serve yet (`ImageLookup::NotReady`) | `Booting` |
+| no sequence after the `Start` response, the repeat limit after failed reads from the image source or a scratch buffer too short for a chunk | `FailedRetriable` |
+
+The repeat limit (`MaxRepeats`) bounds the steps in a row that fail
+without a register access: a failed read from the image source, or a
+scratch buffer too short for a chunk. The state of the downstream device
+cannot end these repeats, because the failed step reads no register.
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -213,10 +219,10 @@ that needs a write of the whole FIFO size.
 `INDIRECT_FIFO_CTRL` states the image size in 4-byte entries, so the
 eRoT refuses an image whose size is not a multiple of 4 bytes before the
 first write. The spec has no field for a larger multiple and no rule for
-padding, so the board configuration sets both. `ImageMultiple` holds the
-multiple that the downstream device needs, and the default is 1 entry.
-The pad setting applies to an image whose size is not a multiple of
-`ImageMultiple`. By default the eRoT refuses an image of another size
+padding, so the board configuration sets both. `ImageSizeAlignment` sets
+the multiple that the downstream device needs, and the default is 1
+entry. The pad setting applies to an image whose size is not a multiple
+of `ImageSizeAlignment`. By default the eRoT refuses an image of another size
 before the first write. With the pad setting on, the eRoT fills the last
 chunk with zero bytes up to the multiple and writes the unpadded image
 size to `INDIRECT_FIFO_CTRL`, because the downstream device takes the
@@ -226,7 +232,7 @@ carries bytes past the announced size, as [OCP Recovery: the eRoT as
 Device](./ocp-recovery-device.md) describes.
 
 A board with a Caliptra subsystem changes both settings together: the
-chunk cap off and an `ImageMultiple` of 64 entries (256 bytes). Each
+chunk cap off and an `ImageSizeAlignment` of 64 entries (256 bytes). Each
 chunk then holds 64 entries, the FIFO size of the I3C target of the
 Caliptra subsystem, when the scratch buffer of the eRoT holds at least
 256 bytes. With the chunk cap on, a chunk holds at most 63 entries. From
@@ -234,12 +240,13 @@ the i3c-core RTL, the I3C target does not hand a FIFO of 63 entries to
 the Caliptra core before the activation, as [Open
 questions](#open-questions) describes.
 
-After a failed access the eRoT repeats the same step, except in the
-cases below. Each case ends the sequence with the error of the access,
-which is `SequenceError::Push` for an access in the push,
-`SequenceError::RegisterAtActivation` for the `RECOVERY_CTRL` write
-with the activation and the `DEVICE_STATUS` read after that write, and
-`SequenceError::Register` for any other access:
+After a failed access, `RecoverySequence::step` returns
+`StepError::Repeating` and the eRoT repeats the same step, except in the
+cases below. In each case `step` returns `StepError::Ended` with the
+error of the access, which is `SequenceError::Push` for an access in the
+push, `SequenceError::RegisterAtActivation` for the `RECOVERY_CTRL`
+write with the activation and the `DEVICE_STATUS` read after that write,
+and `SequenceError::Register` for any other access:
 
 - A failed chunk write. The downstream device may have stored the chunk,
   so a second write could store the chunk twice.
@@ -318,13 +325,15 @@ the `RecoveryImageSource` implementation.
 
 Where OCP Secure Firmware Recovery 1.2 leaves a behaviour to the
 implementer, the board configuration sets the behaviour, and each
-parameter has a default.
+parameter has a default. `BoardParameters::with_defaults` takes the
+component memory space and sets the defaults below for
+`ImageSizeAlignment`, `FifoChunkCap` and `MaxActivationCount`.
 
 | Parameter | Default | Other settings |
 | --- | --- | --- |
-| Multiple of the image size that the downstream device needs (`ImageMultiple`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
+| Multiple of the image size that the downstream device needs (`ImageSizeAlignment`) | 1 entry (4 bytes) | a larger count of entries, 64 entries for a Caliptra subsystem |
 | Image whose size is not the multiple | refuse before the first write | pad the last chunk with zero bytes |
-| Chunk cap at the FIFO size minus 1 entry | on | off |
+| Chunk cap at the FIFO size minus 1 entry (`FifoChunkCap`) | on | off |
 | Limit on the activations in 1 boot cycle (`MaxActivationCount`) | 4: the 3 images of a Caliptra streaming boot and 1 repeated request | a count of activations |
 
 ## Deviations from the spec
@@ -381,13 +390,22 @@ spec:
 ## Gaps
 
 - The orchestrator runs as an app and talks to other apps over IPC only
-  on the `ocp-global-demo-wip` branch. `main` holds neither the Recovery
-  Agent app nor the IPC channel to the orchestrator.
+  on the `ocp-global-demo-wip` branch. On `main`, no app runs
+  `AgentServer` or `RecoveryAgentClient`.
+- This page describes `Held`, `Released` and `Stop` posts and a report
+  with a boot cycle number. `RecoveryAgentClient` sends `Start`, `Stop`
+  and `QueryStatus` requests, and `RecoveryAgentLink` drops a `Start`
+  response while `RecoveryAgentClient` has a newer control request to
+  send.
+- Where OCP Recovery loads only the first firmware stage and the
+  downstream device loads the later stages over PLDM firmware update, this
+  page gives the downstream device a second checkpoint after the push.
+  The checkpoint walk passes the second checkpoint on the same `Booted`
+  status from `RecoveryAgentStatusReader` that passed the first, so the
+  second checkpoint reads no evidence of the PLDM stage.
 - The eRoT does not write `DEVICE_RESET` to the downstream device yet,
   so the orchestrator resets the downstream device only through the
   reset line.
-- The Recovery Agent code has no pad setting yet. `ImagePush::new`
-  refuses an image whose size is not the `ImageMultiple`.
-- The Recovery Agent code has no chunk cap yet. The length of a chunk is
-  the smallest of the max transfer size, the size of the scratch buffer
-  and the rest of the image.
+- The Recovery Agent code has no pad setting yet. `FifoImagePush::new`
+  refuses an image whose size is not a multiple of the
+  `ImageSizeAlignment`.
