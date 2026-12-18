@@ -2,14 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reject Bazel labels that break the dependency rule for class directories.
 
-A class directory is `product/<class>/`, or `target/<class>/` for a class that
-has not moved to `product/`. It holds what only that class uses. Shared code
-does not name a label in one: the BUILD and `.bzl` files under `hal/`,
-`services/`, `util/` and `drivers/`, and those directly in `product/` and
-`target/`. A class directory does not name a label in another class, with one
-exception: a class may name a label in `product/caliptra_mcu/` that is not in
-one of its product directories, for a product built on a Caliptra MCU in a
-larger SoC.
+A class directory is `product/<class>/`. It holds what only that class uses.
+Shared code does not name a label in one: the BUILD and `.bzl` files under
+`hal/`, `services/`, `util/` and `drivers/`, and those directly in `product/`.
+A class directory does not name a label in another class, with one exception: a
+class may name a label in `product/caliptra_mcu/` that is not in one of its
+product directories, for a product built on a Caliptra MCU in a larger SoC.
 
 Labels are found as strings that start with `//`, `@//` or `@@//`, so a label
 in a comment is not checked unless it is quoted.
@@ -24,7 +22,6 @@ from pw_presubmit.presubmit import PresubmitContext, PresubmitFailure, filter_pa
 
 _LOG = logging.getLogger("class_deps")
 
-_CLASS_ROOTS = ("product", "target")
 _SHARED_DIRS = ("hal", "services", "util", "drivers")
 _SHARED = "shared"
 
@@ -34,7 +31,7 @@ _BASE_CLASS = "product/caliptra_mcu"
 
 # A quoted label in a class directory: the class directory and the rest of the
 # package path.
-_LABEL = re.compile(r'"(?:@@?)?//((?:product|target)/[a-z0-9_]+)(?:/([^":]+))?')
+_LABEL = re.compile(r'"(?:@@?)?//(product/[a-z0-9_]+)(?:/([^":]+))?')
 
 
 def _owner(path: str) -> str | None:
@@ -43,7 +40,7 @@ def _owner(path: str) -> str | None:
     None means the file is not checked.
     """
     parts = path.split("/")
-    if parts[0] in _CLASS_ROOTS:
+    if parts[0] == "product":
         return "/".join(parts[:2]) if len(parts) > 2 else _SHARED
     if parts[0] in _SHARED_DIRS:
         return _SHARED

@@ -52,76 +52,76 @@ class Target:
 
 
 _AST10X0_ALLOWLIST: dict[str, frozenset[str]] = {
-    "target/ast10x0/tests/flash_service/system.json5": frozenset(
+    "product/ast1060/tests/flash_service/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/interrupts/user/system.json5": frozenset(("tail",)),
-    "target/ast10x0/tests/mctp/control/qemu_system.json5": frozenset(("tail",)),
-    "target/ast10x0/tests/mctp/control/system.json5": frozenset(
+    "product/ast1060/tests/interrupts/user/system.json5": frozenset(("tail",)),
+    "product/ast1060/tests/mctp/control/qemu_system.json5": frozenset(("tail",)),
+    "product/ast1060/tests/mctp/control/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/mctp/ipc_client/system.json5": frozenset(("padding",)),
-    "target/ast10x0/tests/mctp/multi_protocol/system.json5": frozenset(("overflow",)),
-    "target/ast10x0/tests/mctp/server/peer_system.json5": frozenset(
+    "product/ast1060/tests/mctp/ipc_client/system.json5": frozenset(("padding",)),
+    "product/ast1060/tests/mctp/multi_protocol/system.json5": frozenset(("overflow",)),
+    "product/ast1060/tests/mctp/server/peer_system.json5": frozenset(
         (
             "gap",
             "overflow",
         )
     ),
-    "target/ast10x0/tests/mctp/server/system.json5": frozenset(
+    "product/ast1060/tests/mctp/server/system.json5": frozenset(
         (
             "gap",
             "overflow",
         )
     ),
-    "target/ast10x0/tests/orchestrator/runtime/system.json5": frozenset(
+    "product/ast1060/tests/orchestrator/runtime/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/orchestrator/timer/system.json5": frozenset(
+    "product/ast1060/tests/orchestrator/timer/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/peripherals/gpio/gpio_irq/system.json5": frozenset(
+    "product/ast1060/tests/peripherals/gpio/gpio_irq/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/peripherals/i2c/i2c_slave_rx_burst/master_system.json5": frozenset(
+    "product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master_system.json5": frozenset(
         ("tail",)
     ),
-    "target/ast10x0/tests/peripherals/i2c/i2c_slave_rx_burst/system.json5": frozenset(
+    "product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/system.json5": frozenset(
         ("tail",)
     ),
-    "target/ast10x0/tests/peripherals/i2c/i2c_slave_rx_ipc/system.json5": frozenset(
+    "product/ast1060/tests/peripherals/i2c/i2c_slave_rx_ipc/system.json5": frozenset(
         ("tail",)
     ),
-    "target/ast10x0/tests/peripherals/sgpiom/sgpiom_irq/system.json5": frozenset(
+    "product/ast1060/tests/peripherals/sgpiom/sgpiom_irq/system.json5": frozenset(
         (
             "gap",
             "tail",
         )
     ),
-    "target/ast10x0/tests/spdm/auth/peer_system.json5": frozenset(("overflow",)),
-    "target/ast10x0/tests/spdm/auth/system.json5": frozenset(("overflow",)),
-    "target/ast10x0/tests/spdm/responder/system.json5": frozenset(("padding",)),
-    "target/ast10x0/tests/spdm/vca/peer_system.json5": frozenset(("overflow",)),
-    "target/ast10x0/tests/spdm/vca/system.json5": frozenset(("overflow",)),
-    "target/ast10x0/tests/util_ipc/async_transaction/system.json5": frozenset(
+    "product/ast1060/tests/spdm/auth/peer_system.json5": frozenset(("overflow",)),
+    "product/ast1060/tests/spdm/auth/system.json5": frozenset(("overflow",)),
+    "product/ast1060/tests/spdm/responder/system.json5": frozenset(("padding",)),
+    "product/ast1060/tests/spdm/vca/peer_system.json5": frozenset(("overflow",)),
+    "product/ast1060/tests/spdm/vca/system.json5": frozenset(("overflow",)),
+    "product/ast1060/tests/util_ipc/async_transaction/system.json5": frozenset(
         ("tail",)
     ),
-    "target/ast10x0/tests/util_service/deferred_single_channel/system.json5": frozenset(
+    "product/ast1060/tests/util_service/deferred_single_channel/system.json5": frozenset(
         (
             "gap",
             "tail",
@@ -132,10 +132,10 @@ _AST10X0_ALLOWLIST: dict[str, frozenset[str]] = {
 TARGETS = (
     # The AST10x0 is non-XIP: kernel and app "flash" and RAM all live in the
     # cached SRAM window, which ends where `RAM_NC` starts (see
-    # `target/ast10x0/target.ld.tmpl`).
+    # `product/ast1060/target.ld.tmpl`).
     Target(
         name="ast10x0",
-        root=Path("target/ast10x0"),
+        root=Path("product/ast1060"),
         ram_limit=0xA0000,
         flash_before_ram=True,
         allowlist=_AST10X0_ALLOWLIST,
