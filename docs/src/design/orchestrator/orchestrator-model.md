@@ -326,7 +326,7 @@ reset lines, transports, timers, measurement results — lives in the platform.
 
 ```mermaid
 graph LR
-    subgraph WORLD ["World  (board / platform)  —  examples/board.rs"]
+    subgraph WORLD ["World  (product / platform)"]
         W1["reads OTP/UFM<br/>hardware IRQs<br/>measurement results"]
         W2["Platform::execute<br/>drives flash / reset<br/>SPI / I3C / MCTP"]
     end
@@ -385,8 +385,8 @@ component executes between its reset assertion and its post-verification
 precondition the recovery re-boot (§5) depends on.
 
 **The core is policy-free.** It carries no tunable policy and no mechanism of
-its own — every policy input is either board-supplied config data or arrives as
-an event:
+its own — every policy input is either product-supplied config data or arrives
+as an event:
 
 - **Failure handling is data-driven.** The handlers *read* each component's
   `FailurePolicy` from the chain and branch on it; nothing is hardcoded.

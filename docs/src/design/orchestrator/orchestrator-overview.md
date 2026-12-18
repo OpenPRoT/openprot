@@ -25,12 +25,13 @@ avoid the two drifting apart.
   boundary, `ComponentAttrs`, and concrete sequencing examples.
 - [**State Machine**](./orchestrator-machine.md): All states, shared storage, entry
   actions, transition table, and the `SupervisingPlatform` superstate.
-- [**Platform Architecture**](./orchestrator-platform.md): The platform half around
-  the core — surrounding services, capability contracts, the board device table,
-  and the fail-safe rules at the responsibility boundary.
-- [**Platform Driver and Board**](./platform-driver.md): How the
-  `PlatformDriver` turns each effect into a capability call, and what a board
-  supplies to `bring_up`: the device table, `BoardCapabilities` and `Board`.
+- [**Platform Architecture**](./orchestrator-platform.md): The platform half
+  around the core — surrounding services, capability contracts, the product
+  device table, and the fail-safe rules at the responsibility boundary.
+- [**Platform Driver and Product**](./platform-driver.md): How the
+  `PlatformDriver` turns each effect into a capability call, and what a product
+  crate supplies to `bring_up`: the device table, `BoardCapabilities` and
+  `Board`.
 
 ## Design Principles
 
@@ -47,7 +48,7 @@ and handles them immediately, making them visible in the effect trace rather tha
 hiding them as implicit state changes. See the
 [`Recovering` state](./orchestrator-machine.md#recovering) for a worked example.
 
-**Board-supplied policy.** The core hard-codes no deployment-specific values.
+**Product-supplied policy.** The core hard-codes no deployment-specific values.
 The platform supplies the trust chain (component ids, kinds, and required/optional
 policy) and the recovery-retry cap at startup.
 
