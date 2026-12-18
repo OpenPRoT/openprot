@@ -7,21 +7,20 @@
 //! adds an `assert` only for a value outside the script, such as the
 //! activation count.
 
-use std::cell::Cell;
-
 use openprot_ocp_recovery_api::regs::{
-    FifoRegionType, FifoReset, ProtCap, RecoveryReason, RecoveryReasonCode, FIFO_ENTRY_BYTES,
-    PROT_CAP_MAGIC,
+    FifoRegionType, ProtCap, RecoveryReason, RecoveryReasonCode, FIFO_ENTRY_BYTES, PROT_CAP_MAGIC,
 };
 use openprot_ocp_recovery_api::ResponseError;
-use zerocopy::IntoBytes;
 
 use super::*;
 use crate::script::{
-    device_status, device_status_no_error, fifo_size, indirect_fifo_ctrl_bytes,
-    indirect_fifo_status_with, max_transfer_size, prot_cap_read, prot_cap_with_response_time,
-    BusFault, ExpectedRegisterAccess, FifoFill, ScriptedDevice, VecImage, FIFO_SIZE_ENTRY_COUNT,
-    TEST_MAX_RESPONSE_TIME,
+    access_failed, device_status, device_status_no_error, done, ended_with, fifo_size, index,
+    indirect_fifo_status_with, max_transfer_size, prot_cap_read, prot_cap_read_with_time,
+    push_and_activate, push_of, recovery_ctrl_write, recovery_status, until_first_write,
+    until_request, until_second_prot_cap_read, waiting, BusFault, ExpectedRegisterAccess, FifoFill,
+    ScriptedDevice, ScriptedStep, StepResult, TestSource, VecImage, ACTIVATE_BYTE, CMS, CONTINUE,
+    DO_NOT_ACTIVATE_BYTE, FIFO_SIZE_ENTRY_COUNT, FURTHER_IMAGE, IMAGE, MAX_TRANSFER_ENTRY_COUNT,
+    SCRATCH_BYTES, TEST_BOARD, TEST_MAX_ACTIVATION_COUNT, TEST_MAX_RESPONSE_TIME,
 };
 
 mod further_images;
@@ -52,6 +51,11 @@ fn the_sequence_pushes_and_activates_the_image() {
     ]);
     let sequence = run(steps);
     assert_eq!(sequence.activation_count().get(), 1);
+    // `step` clears `push` in every phase other than `PushImage`.
+    assert!(
+        sequence.push.is_none(),
+        "`push` is still `Some` after `Recovered`"
+    );
 }
 
 #[test]
@@ -106,7 +110,7 @@ fn a_first_prot_cap_without_the_status_bit_ends_the_sequence_with_missing_capabi
         run([
             (
                 Some(prot_cap_read(reported)),
-                Err(SequenceError::MissingCapabilities(
+                ended_with(SequenceError::MissingCapabilities(
                     RecoverySequence::CAPABILITIES_FOR_STATUS,
                 )),
             ),
@@ -130,7 +134,7 @@ fn a_second_prot_cap_without_a_push_bit_ends_the_sequence_with_missing_capabilit
                 Some(prot_cap_read(
                     RecoverySequence::CAPABILITIES_FOR_PUSH.difference(missing),
                 )),
-                Err(SequenceError::MissingCapabilities(missing)),
+                ended_with(SequenceError::MissingCapabilities(missing)),
             ),
             (None, ended()),
         ]);
@@ -189,7 +193,7 @@ fn max_response_time_holds_the_time_of_a_prot_cap_with_a_missing_bit() {
     const TIME: MaxResponseTime = MaxResponseTime { exponent: 10 };
     let sequence = run([(
         Some(prot_cap_read_with_time(Capabilities::empty(), TIME)),
-        Err(SequenceError::MissingCapabilities(
+        ended_with(SequenceError::MissingCapabilities(
             RecoverySequence::CAPABILITIES_FOR_STATUS,
         )),
     )]);
@@ -266,7 +270,7 @@ fn a_failure_state_before_the_first_activation_keeps_the_sequence_waiting() {
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::RecoveryStatus,
             )),
-            Err(access_failed(RecoveryCommand::RecoveryStatus)),
+            repeating(access_failed(RecoveryCommand::RecoveryStatus)),
         ),
         request,
     ]);
@@ -383,7 +387,7 @@ fn a_protocol_error_after_each_recovery_ctrl_write_ends_the_sequence_with_protoc
                     ReportedState::RecoveryMode(RecoveryReasonCode::NO_BOOT_FAILURE_DETECTED),
                     ProtocolError::UnsupportedParameter,
                 )),
-                Err(SequenceError::Protocol {
+                ended_with(SequenceError::Protocol {
                     activation,
                     error: ProtocolError::UnsupportedParameter,
                 }),
@@ -404,7 +408,7 @@ fn device_status_bus_fault_after_the_first_recovery_ctrl_write_ends_the_sequence
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::DeviceStatus,
             )),
-            Err(access_failed(RecoveryCommand::DeviceStatus)),
+            ended_with(access_failed(RecoveryCommand::DeviceStatus)),
         ),
         (None, ended()),
     ]);
@@ -422,7 +426,7 @@ fn device_status_bus_fault_after_the_activation_write_ends_the_sequence_with_reg
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::DeviceStatus,
             )),
-            Err(access_failed_at_activation(RecoveryCommand::DeviceStatus)),
+            ended_with(access_failed_at_activation(RecoveryCommand::DeviceStatus)),
         ),
         (None, ended()),
     ]);
@@ -513,7 +517,7 @@ fn first_recovery_ctrl_write_bus_fault_then_the_write_repeats() {
         Some(ExpectedRegisterAccess::BusFault(
             RecoveryCommand::RecoveryCtrl,
         )),
-        Err(access_failed(RecoveryCommand::RecoveryCtrl)),
+        repeating(access_failed(RecoveryCommand::RecoveryCtrl)),
     ));
     // The repeated write and the steps after the write, as in
     // `until_request`.
@@ -529,7 +533,7 @@ fn activation_write_bus_fault_ends_the_sequence_with_register_at_activation() {
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::RecoveryCtrl,
             )),
-            Err(access_failed_at_activation(RecoveryCommand::RecoveryCtrl)),
+            ended_with(access_failed_at_activation(RecoveryCommand::RecoveryCtrl)),
         ),
         (None, ended()),
     ]);
@@ -560,7 +564,7 @@ fn chunk_write_bus_fault_ends_the_sequence_with_push_access() {
             Some(ExpectedRegisterAccess::BusFault(
                 RecoveryCommand::IndirectFifoData,
             )),
-            Err(SequenceError::Push(FifoPushError::Register(
+            ended_with(SequenceError::Push(FifoPushError::Register(
                 AgentError::Access {
                     command: RecoveryCommand::IndirectFifoData,
                     error: BusFault,
