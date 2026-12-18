@@ -29,22 +29,20 @@
 //! the hash of the PCRs and the nonce of the quote, and that the key of the
 //! second certificate, the FMC alias certificate, signed the quote. The
 //! order in which Caliptra hashes the bytes of the nonce differs between the
-//! emulator and the FPGA (see `//product/caliptra_mcu/chip/peripherals:pcr_quote`). It
-//! reads the response again on a connection with a smaller
-//! `DataTransferSize`, for which the signature of the response starts in
-//! one chunk and ends in the next.
+//! emulator and the FPGA (see `//product/caliptra_mcu/chip/peripherals:pcr_quote`). The
+//! signature of the response starts in one chunk and ends in the next.
 //!
 //! The test then starts a session. It sends `KEY_EXCHANGE` with an ECDH
 //! P-384 public key and checks that the key of the last certificate signed
 //! `KEY_EXCHANGE_RSP`. It derives the handshake secrets from the shared
 //! secret and the transcript, as the key schedule of SPDM does, and checks
 //! the `ResponderVerifyData` of the response. It sends `FINISH` in a secured
-//! message, derives the data secrets, and sends `GET_MEASUREMENTS` and
-//! `END_SESSION` in secured messages. A secured message is the payload of
-//! an MCTP message of type 6 (DSP0276 1.1.1 section 5): the session ID, the
-//! low two bytes of the sequence number, a length, the ciphertext and the
-//! tag. The plaintext is a length, the MCTP message type of SPDM and the SPDM
-//! message.
+//! message and derives the data secrets. In secured messages, it reads the
+//! signed `MEASUREMENTS` response in chunks, checks its signature, and sends
+//! `END_SESSION`. A secured message is the payload of an MCTP message of
+//! type 6 (DSP0276 1.1.1 section 5): the session ID, the low two bytes of
+//! the sequence number, a length, the ciphertext and the tag. The plaintext
+//! is a length, the MCTP message type of SPDM and the SPDM message.
 //!
 //! Last, it sends two requests for a slot that has no chain,
 //! `GET_CERTIFICATE` and `CHALLENGE`, and checks that the responder answers
@@ -238,17 +236,15 @@ const CERTIFICATE_PORTION: u16 = 500;
 const CHAIN_CERTIFICATES: usize = 4;
 
 /// The `DataTransferSize` of the responder (`MAX_SPDM_MESSAGE` in
-/// `spdm_responder.rs`) and of this requester: the largest SPDM message
-/// that they send or receive without chunks.
-const MAX_SPDM_MESSAGE: u32 = 1024;
+/// `product/caliptra_mcu/spdm/platform.rs`) and of this requester: the
+/// largest SPDM message that they send or receive without chunks. In a
+/// session, the secured message of an SPDM message this long fills the 1032
+/// bytes that the responder's MCTP server accepts.
+const MAX_SPDM_MESSAGE: u32 = 1005;
 
 /// The `MaxSPDMmsgSize` of this requester: the largest SPDM message that it
 /// reads in chunks.
 const MAX_LARGE_SPDM_MESSAGE: u32 = 4096;
-
-/// A `DataTransferSize` for which the signature of the signed
-/// `MEASUREMENTS` response starts in one chunk and ends in the next.
-const SPLIT_SIGNATURE_TRANSFER_SIZE: u32 = 1000;
 
 /// `BaseAsymAlgo` bit for ECDSA with NIST P-384.
 const ECDSA_P384: u32 = 1 << 7;
@@ -501,6 +497,15 @@ impl<M: McuHwModel> Requester<M> {
         response
     }
 
+    /// Send one SPDM request, in a secured message with `keys` if there are
+    /// any, and return the SPDM response.
+    fn exchange_in(&mut self, keys: Option<&mut SessionKeys>, request: &[u8]) -> Vec<u8> {
+        match keys {
+            Some(keys) => self.exchange_secured(keys, request),
+            None => self.exchange(request),
+        }
+    }
+
     /// Send one SPDM request in a secured message with `keys` and return
     /// the SPDM response, which the responder sends in a secured message.
     fn exchange_secured(&mut self, keys: &mut SessionKeys, request: &[u8]) -> Vec<u8> {
@@ -514,16 +519,16 @@ impl<M: McuHwModel> Requester<M> {
         response
     }
 
-    /// Send `GET_CAPABILITIES` with `data_transfer_size`, then
-    /// `NEGOTIATE_ALGORITHMS`. Return the two responses.
-    fn negotiate(&mut self, data_transfer_size: u32) -> (Vec<u8>, Vec<u8>) {
+    /// Send `GET_CAPABILITIES`, then `NEGOTIATE_ALGORITHMS`. Return the two
+    /// responses.
+    fn negotiate(&mut self) -> (Vec<u8>, Vec<u8>) {
         // GET_CAPABILITIES of SPDM 1.2:
         // [version][code][param1][param2][reserved][CTExponent][reserved x2]
         // [Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
         let mut request = vec![SPDM_12, GET_CAPABILITIES, 0, 0, 0, 0, 0, 0];
         let flags = ENCRYPT_CAP | MAC_CAP | KEY_EX_CAP | CHUNK_CAP;
         request.extend_from_slice(&flags.to_le_bytes());
-        request.extend_from_slice(&data_transfer_size.to_le_bytes());
+        request.extend_from_slice(&MAX_SPDM_MESSAGE.to_le_bytes());
         request.extend_from_slice(&MAX_LARGE_SPDM_MESSAGE.to_le_bytes());
         let capabilities = self.exchange(&request);
         assert_eq!(
@@ -549,12 +554,17 @@ impl<M: McuHwModel> Requester<M> {
         (capabilities, algorithms)
     }
 
-    /// Send one SPDM request and return the SPDM response. If the responder
-    /// answers that the response is large, read the response with
-    /// `CHUNK_GET` requests and return the size of each chunk with it. The
-    /// list of sizes is empty for a response that is not large.
-    fn exchange_large(&mut self, request: &[u8]) -> (Vec<u8>, Vec<usize>) {
-        let response = self.exchange(request);
+    /// Send one SPDM request, in a secured message with `keys` if there are
+    /// any, and return the SPDM response. If the responder answers that the
+    /// response is large, read the response with `CHUNK_GET` requests and
+    /// return the size of each chunk with it. The list of sizes is empty for
+    /// a response that is not large.
+    fn exchange_large(
+        &mut self,
+        mut keys: Option<&mut SessionKeys>,
+        request: &[u8],
+    ) -> (Vec<u8>, Vec<usize>) {
+        let response = self.exchange_in(keys.as_deref_mut(), request);
         if response[1] != ERROR || response[2] != LARGE_RESPONSE {
             return (response, Vec::new());
         }
@@ -571,7 +581,7 @@ impl<M: McuHwModel> Requester<M> {
             // CHUNK_GET: [version][code][param1][handle][ChunkSeqNo x2]
             let mut request = vec![SPDM_12, CHUNK_GET, 0, handle];
             request.extend_from_slice(&sequence.to_le_bytes());
-            let response = self.exchange(&request);
+            let response = self.exchange_in(keys.as_deref_mut(), &request);
             // CHUNK_RESPONSE: [version][code][param1 = attributes][handle]
             // [ChunkSeqNo x2][reserved x2][ChunkSize x4]
             // [LargeMessageSize x4, in the first chunk only][chunk]
@@ -884,7 +894,7 @@ fn spdm_measurements_host_test() {
     let versions = requester.get_version();
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
 
-    let (response, algorithms) = requester.negotiate(MAX_SPDM_MESSAGE);
+    let (response, algorithms) = requester.negotiate();
     // CAPABILITIES: [version][code][param1][param2][reserved][CTExponent]
     // [reserved x2][Flags x4][DataTransferSize x4][MaxSPDMmsgSize x4]
     assert_eq!(response.len(), 20, "CAPABILITIES length");
@@ -1074,13 +1084,17 @@ fn spdm_measurements_host_test() {
     let mut request = vec![SPDM_12, GET_MEASUREMENTS, 0x01, 0xff];
     request.extend_from_slice(&nonce);
     request.push(0);
-    let (response, chunks) = requester.exchange_large(&request);
+    let (response, chunks) = requester.exchange_large(None, &request);
     println!(
         "spdm host: MEASUREMENTS of {} bytes in chunks of {:?} bytes",
         response.len(),
         chunks
     );
     assert!(chunks.len() > 1, "MEASUREMENTS is sent in chunks");
+    assert!(
+        *chunks.last().unwrap() < SIGNATURE_LEN,
+        "the last chunk starts inside the signature"
+    );
     assert_eq!(
         &response[..2],
         [SPDM_12, MEASUREMENTS],
@@ -1306,13 +1320,49 @@ fn spdm_measurements_host_test() {
     );
 
     // The responder answers a request in the session.
-    let response = requester.exchange_secured(&mut data_keys, &count_request);
+    let session_count_response = requester.exchange_secured(&mut data_keys, &count_request);
+    assert_eq!(
+        &session_count_response[..2],
+        [SPDM_12, MEASUREMENTS],
+        "MEASUREMENTS header"
+    );
+    assert_eq!(session_count_response[2], 1, "number of measurements");
+
+    // The signed `MEASUREMENTS` response is longer than `DataTransferSize`,
+    // so the responder sends it in chunks, each in a secured message. The
+    // signature covers the three exchanges that negotiate the connection and
+    // the `GET_MEASUREMENTS` exchanges of the session.
+    let mut request = vec![SPDM_12, GET_MEASUREMENTS, 0x01, 0xff];
+    request.extend_from_slice(&nonce);
+    request.push(0);
+    let (response, chunks) = requester.exchange_large(Some(&mut data_keys), &request);
+    println!(
+        "spdm host: MEASUREMENTS of {} bytes in a session in chunks of {:?} bytes",
+        response.len(),
+        chunks
+    );
+    assert!(chunks.len() > 1, "MEASUREMENTS is sent in chunks");
     assert_eq!(
         &response[..2],
         [SPDM_12, MEASUREMENTS],
         "MEASUREMENTS header"
     );
-    assert_eq!(response[2], 1, "number of measurements");
+    let signature_start = response.len() - SIGNATURE_LEN;
+    let signature = Signature::from_slice(&response[signature_start..])
+        .expect("MEASUREMENTS has an ECDSA P-384 signature");
+    let mut measurement_transcript = vca.clone();
+    measurement_transcript.extend_from_slice(&count_request);
+    measurement_transcript.extend_from_slice(&session_count_response);
+    measurement_transcript.extend_from_slice(&request);
+    measurement_transcript.extend_from_slice(&response[..signature_start]);
+    assert!(
+        verify(
+            leaf,
+            &signed_message(MEASUREMENTS_CONTEXT, &measurement_transcript),
+            &signature
+        ),
+        "MEASUREMENTS in the session is signed by the key of the leaf certificate"
+    );
 
     // END_SESSION: [version][code][param1 = attributes][param2].
     // END_SESSION_ACK: [version][code][param1][param2].
@@ -1336,36 +1386,4 @@ fn spdm_measurements_host_test() {
     // The responder still answers after the errors.
     let versions = requester.get_version();
     assert!(versions.contains(&SPDM_12), "responder supports SPDM 1.2");
-
-    // A connection with a `DataTransferSize` for which the signature of
-    // `MEASUREMENTS` starts in one chunk and ends in the next.
-    requester.negotiate(SPLIT_SIGNATURE_TRANSFER_SIZE);
-    let mut transcript = requester.transcript.clone();
-    let mut request = vec![SPDM_12, GET_MEASUREMENTS, 0x01, 0xff];
-    request.extend_from_slice(&nonce);
-    request.push(0);
-    let (response, chunks) = requester.exchange_large(&request);
-    println!(
-        "spdm host: MEASUREMENTS of {} bytes in chunks of {:?} bytes",
-        response.len(),
-        chunks
-    );
-    let signature_start = response.len() - SIGNATURE_LEN;
-    let last_chunk_start = response.len() - chunks.last().unwrap();
-    assert!(
-        last_chunk_start > signature_start,
-        "the last chunk starts inside the signature"
-    );
-    let signature = Signature::from_slice(&response[signature_start..])
-        .expect("MEASUREMENTS has an ECDSA P-384 signature");
-    transcript.extend_from_slice(&request);
-    transcript.extend_from_slice(&response[..signature_start]);
-    assert!(
-        verify(
-            leaf,
-            &signed_message(MEASUREMENTS_CONTEXT, &transcript),
-            &signature
-        ),
-        "MEASUREMENTS is signed by the key of the leaf certificate"
-    );
 }
