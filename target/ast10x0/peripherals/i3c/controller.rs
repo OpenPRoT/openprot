@@ -1057,6 +1057,21 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
         Ok(())
     }
 
+    /// Give an attached target a new dynamic address with SETNEWDA.
+    ///
+    /// The device table follows the change, so later transfers to the device,
+    /// by PID, use `new`. The target reports the new address through its own
+    /// interrupt service.
+    pub fn set_new_dynamic_address(
+        &mut self,
+        current: SevenBitAddress,
+        new: SevenBitAddress,
+    ) -> Result<(), I3cError> {
+        self.ensure_primary()?;
+        let (hw, config) = self.parts();
+        ccc::ccc_setnewda(hw, config, current, new)
+    }
+
     /// Hot-join handler hook. Call [`assign_dynamic_address`](Self::assign_dynamic_address)
     /// after receiving a hot-join IBI; nothing else is required here.
     #[allow(clippy::unused_self)]
@@ -1136,7 +1151,8 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
     /// reassigns it (SETNEWDA, or RSTDAA and ENTDAA again). The copy in
     /// `target_config` changes only in
     /// [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned).
-    fn target_ibi_payload(&self) -> Option<[u8; 2]> {
+    #[must_use]
+    pub fn target_ibi_payload(&self) -> Option<[u8; 2]> {
         let mdb = self.config.target_config.as_ref()?.mdb;
         let da = self.target_dynamic_address()?;
         let addr_rnw = (da << 1) | 0x1;
