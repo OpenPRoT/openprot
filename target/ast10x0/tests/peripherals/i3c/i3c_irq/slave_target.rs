@@ -22,6 +22,8 @@
 #![no_std]
 #![no_main]
 
+mod master_write;
+
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, IbiConsumer,
@@ -149,6 +151,17 @@ fn log_target_read_payload(ibi_count: u32, data: &[u8; XFER_DATA_LEN]) {
     );
 }
 
+/// Checks that the write arrived whole: a capture shorter than the write cuts it.
+fn check_master_write(len: u8, data: &[u8]) -> Result<(), &'static str> {
+    if usize::from(len) != master_write::LEN {
+        return Err("master write length differs");
+    }
+    if data.get(..master_write::LEN) != Some(master_write::DATA.as_slice()) {
+        return Err("master write payload differs");
+    }
+    Ok(())
+}
+
 fn wait_for_master_write(ibi_cons: &mut IbiConsumer, exchange: u32) -> Result<(), &'static str> {
     let mut spin_count = 0u32;
     loop {
@@ -165,7 +178,7 @@ fn wait_for_master_write(ibi_cons: &mut IbiConsumer, exchange: u32) -> Result<()
             IbiWork::Overflow => return Err("IBI queue overflow"),
             IbiWork::TargetMasterWrite { len, data, .. } => {
                 log_target_master_write(exchange, len, &data);
-                return Ok(());
+                return check_master_write(len, &data);
             }
             IbiWork::TargetDaAssignment => pw_log::info!("[IBI] TargetDaAssignment"),
             IbiWork::HotJoin => pw_log::info!("[IBI] hotjoin"),

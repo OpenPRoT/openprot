@@ -50,7 +50,10 @@ target_linker_script(
 
 rust_binary(
     name = "target",
-    srcs = ["target.rs"],
+    srcs = [
+        "master_write.rs",
+        "target.rs",
+    ],
     edition = "2024",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -113,7 +116,10 @@ target_linker_script(
 
 rust_binary(
     name = "slave_target",
-    srcs = ["slave_target.rs"],
+    srcs = [
+        "master_write.rs",
+        "slave_target.rs",
+    ],
     edition = "2024",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
