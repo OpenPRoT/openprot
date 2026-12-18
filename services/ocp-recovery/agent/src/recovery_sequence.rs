@@ -144,23 +144,27 @@ pub enum SequenceProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SequenceWait {
     /// The `DEVICE_STATUS` read before the first `RECOVERY_CTRL` write, while
-    /// the Device does not report `RecoveryMode`.
+    /// the Device does not report `RecoveryMode`. The next step reads
+    /// `DEVICE_STATUS` again.
     ReadDeviceStatus(ReportedState),
     /// The `RECOVERY_STATUS` read that waits for an image request. Before the
     /// first activation, the read also waits on `RecoverySuccessful` and on a
     /// failure state, as [`ActivationCount`] describes. A Device that fails
     /// during the wait keeps the sequence waiting, as
-    /// [`SequenceOutcome::DeviceFailed`] describes.
+    /// [`SequenceOutcome::DeviceFailed`] describes. The next step reads
+    /// `RECOVERY_STATUS` again.
     WaitForRecoveryStatus {
         /// The state in `RECOVERY_STATUS`.
         state: DeviceRecoveryStatus,
         /// The image the state refers to.
         image: RecoveryImageIndex,
     },
-    /// The push returned the FIFO state that the [`FifoPushWait`] names.
+    /// The push returned the FIFO state that the [`FifoPushWait`] names. The
+    /// next step repeats the `INDIRECT_FIFO_CTRL` or `INDIRECT_FIFO_STATUS`
+    /// read that returned the state.
     PushImage(FifoPushWait),
     /// The `DEVICE_STATUS` read after the push, while the Device does not
-    /// report `RecoveryPending`.
+    /// report `RecoveryPending`. The next step reads `DEVICE_STATUS` again.
     WaitForRecoveryPending(ReportedState),
     /// The `DEVICE_STATUS` read after the activation, while the Device reports
     /// neither `RecoveryMode` nor a state that ends the sequence. The next
@@ -174,7 +178,9 @@ pub enum SequenceWait {
     /// and leaves a deadline for the image to the caller of `step`. Each
     /// step of the wait reads only `RECOVERY_STATUS`, so a failure that only
     /// `DEVICE_STATUS` shows keeps the sequence waiting, as
-    /// [`SequenceOutcome::DeviceFailed`] describes.
+    /// [`SequenceOutcome::DeviceFailed`] describes. The next step reads
+    /// `RECOVERY_STATUS`, and when the Device still requests an image, the
+    /// same `step` call makes the lookup again.
     ///
     /// [`ImageLookup::NotReady`]: crate::ImageLookup::NotReady
     ImageNotReady(RecoveryImageIndex),
