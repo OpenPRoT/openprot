@@ -26,6 +26,8 @@
 #![no_std]
 #![no_main]
 
+mod master_write;
+
 use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast10x0_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, IbiWork, Ready,
@@ -81,14 +83,15 @@ fn log_master_read_payload(exchange: u32, len: u32, data: &[u8; XFER_DATA_LEN]) 
     );
 }
 
-fn log_master_write_payload(exchange: u32, data: &[u8; XFER_DATA_LEN]) {
+fn log_master_write_payload(exchange: u32, len: u32, data: &[u8; XFER_DATA_LEN]) {
     let w0 = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
     let w1 = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
     let w2 = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
     let w3 = u32::from_be_bytes([data[12], data[13], data[14], data[15]]);
     pw_log::info!(
-        "MASTER_TX_TO_TARGET #{} 16B {:08x} {:08x} {:08x} {:08x}",
+        "MASTER_TX_TO_TARGET #{} {}B {:08x} {:08x} {:08x} {:08x}",
         exchange as u32,
+        len as u32,
         w0 as u32,
         w1 as u32,
         w2 as u32,
@@ -176,13 +179,12 @@ fn master_write_to_target(
     ctrl: &mut I3c2Controller<'_>,
     exchange: u32,
 ) -> Result<(), &'static str> {
-    let mut tx_buf: [u8; XFER_DATA_LEN] = [
-        0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-        0x88,
-    ];
+    let mut tx_buf = master_write::DATA;
     ctrl.priv_write(KNOWN_PID, &mut tx_buf)
         .map_err(|_| "private write failed")?;
-    log_master_write_payload(exchange, &tx_buf);
+    let mut head = [0u8; XFER_DATA_LEN];
+    head.copy_from_slice(&tx_buf[..XFER_DATA_LEN]);
+    log_master_write_payload(exchange, master_write::LEN as u32, &head);
     Ok(())
 }
 
