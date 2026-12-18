@@ -37,8 +37,16 @@ pub(super) enum Observation<'a, E> {
     RecoveryCtrlWritten,
     /// The register read or write of the phase failed.
     AccessFailed(AgentError<E>),
-    /// The result of [`FifoImagePush::step`].
-    Push(Result<FifoPushProgress, FifoPushError<E>>),
+    /// A push step. For an `Err` with `failed` set to `true`, `decide` ends
+    /// the sequence before `RecoverySequence::step` returns the error, so
+    /// `RecoverySequence::has_ended` returns `true` after the error.
+    Push {
+        /// The result of [`FifoImagePush::step`].
+        result: Result<FifoPushProgress, FifoPushError<E>>,
+        /// [`FifoImagePush::has_failed`] after the step: `true` when this
+        /// step or an earlier step ended the push with an error.
+        failed: bool,
+    },
     /// The answer of the image source to the lookup of `SelectImage`.
     Image(ImageLookup<'a>),
     /// `Done` and `EndedWithError` make no access. `execute` also returns
@@ -261,7 +269,7 @@ impl<'a> RecoverySequence<'a> {
                 self.wait_for_recovery_status(state, image)
             }
             (Phase::SelectImage(index), O::Image(lookup)) => self.select_image(index, lookup),
-            (Phase::PushImage, O::Push(result)) => Self::push_image(result),
+            (Phase::PushImage, O::Push { result, failed }) => Self::push_image(result, failed),
             (Phase::WaitForRecoveryPending, O::DeviceStatus { state, .. }) => {
                 Self::wait_for_recovery_pending(state)
             }
@@ -436,15 +444,18 @@ impl<'a> RecoverySequence<'a> {
         }
     }
 
-    fn push_image<E>(result: Result<FifoPushProgress, FifoPushError<E>>) -> Transition<E> {
+    fn push_image<E>(
+        result: Result<FifoPushProgress, FifoPushError<E>>,
+        failed: bool,
+    ) -> Transition<E> {
         let phase = Phase::PushImage;
         let progress = match result {
             Ok(progress) => progress,
-            // An earlier step returned the error that ended the push, so
-            // the sequence ends and returns `SequenceEnded` from now on.
-            Err(FifoPushError::PushFailed) => {
-                return Transition::end(SequenceError::SequenceEnded);
-            }
+            // `decide` ends the sequence at the step that ends the push with
+            // an error and sets `push` to `None`, so a later `PushFailed`
+            // means a bug in `RecoverySequence`.
+            Err(FifoPushError::PushFailed) => return Transition::inconsistent(),
+            Err(error) if failed => return Transition::end(error.into()),
             Err(error) => return Transition::stay(phase, Err(error.into())),
         };
         match progress {

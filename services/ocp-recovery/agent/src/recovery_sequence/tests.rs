@@ -561,22 +561,23 @@ fn chunk_write_bus_fault_ends_the_sequence_with_push_access() {
             ))
         )
     }));
-    steps.extend([
-        (
-            Some(ExpectedRegisterAccess::BusFault(
-                RecoveryCommand::IndirectFifoData,
-            )),
-            Err(SequenceError::Push(FifoPushError::Register(
-                AgentError::Access {
-                    command: RecoveryCommand::IndirectFifoData,
-                    error: BusFault,
-                },
-            ))),
-        ),
-        (None, ended()),
-        (None, ended()),
-    ]);
-    run(steps);
+    steps.push((
+        Some(ExpectedRegisterAccess::BusFault(
+            RecoveryCommand::IndirectFifoData,
+        )),
+        Err(SequenceError::Push(FifoPushError::Register(
+            AgentError::Access {
+                command: RecoveryCommand::IndirectFifoData,
+                error: BusFault,
+            },
+        ))),
+    ));
+    let sequence = run(steps);
+    assert!(
+        sequence.has_ended(),
+        "the failed `INDIRECT_FIFO_DATA` write ended the push and the sequence"
+    );
+    run_sequence(sequence, [(None, ended()), (None, ended())]);
 }
 
 #[test]
