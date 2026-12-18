@@ -94,10 +94,10 @@ bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
   //services/orchestrator/... //drivers/usart/...
 ```
 
-Crates that only build for an embedded target (those with
+Crates that only build for a chip (those with
 `target_compatible_with = TARGET_COMPATIBLE_WITH`, e.g. everything under
 `target/ast10x0/`) are skipped when generating for the host, so their files get no
-highlighting or hover. Pass the target's Bazel config to the generator's inner build
+highlighting or hover. Pass the product's Bazel config to the generator's inner build
 with `--config`:
 
 ```bash
@@ -121,7 +121,7 @@ in `rust-project.json`. Check, in order:
    If it is missing, add the target (or a parent package such as `//path/to/pkg/...`)
    to the `gen_rust_project` command. Remember that each run overwrites the file.
 2. **Is it embedded-only?** If the target uses `target_compatible_with`, it is skipped
-   on the host platform, with no error. Pass the config that selects its platform
+   on the host, with no error. Pass the config that selects its Bazel platform
    after the `--`. The configs are defined in `.bazelrc`:
 
    | Directory               | Config                           |
@@ -130,13 +130,13 @@ in `rust-project.json`. Check, in order:
    | `product/earlgrey/`     | `--config=k_earlgrey`            |
    | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator` |
 
-3. **No config exists for your target?** Add one to `.bazelrc` next to the existing
+3. **No config exists for your product?** Add one to `.bazelrc` next to the existing
    ones. It must use the `common:` prefix, not just `build:`, so the setting also
    reaches the generator's inner build:
 
    ```
-   common:k_mytarget --platforms=//target/mytarget:mytarget
-   build:k_mytarget --build_tag_filters=-do_not_build,-kernel_doc_test
+   common:myclass_myproduct --platforms=//product/myclass/myproduct
+   build:myclass_myproduct --build_tag_filters=-do_not_build,-kernel_doc_test
    ```
 
 4. **Reload.** After regenerating, run "rust-analyzer: Reload Workspace". Double-check
@@ -145,7 +145,7 @@ in `rust-project.json`. Check, in order:
 Notes:
 
 - Put `--config` after the `--`. Using `--platforms` on `bazel run` itself builds the
-  generator for the embedded target and fails.
+  generator for the chip and fails.
 - Each run overwrites `rust-project.json`, so list every target you need in one command.
 - Regenerate after adding crates or changing dependencies, then run
   "rust-analyzer: Reload Workspace".
@@ -210,11 +210,11 @@ suggested starting point:
 - `[rust]` formats on save with rustfmt, which the pinned toolchain in `rust-toolchain.toml`
   provides. Run "Format Document" once to confirm it works.
 
-**Use the config for your target.** `--config=virt_ast10x0` appears twice above, in
+**Use the config for your product.** `--config=virt_ast10x0` appears twice above, in
 `discoverConfig` (as `--bazel_arg=--config=...`) and in `check.overrideCommand`. Change both
 to the config for the code you work on, and change the label in `check.overrideCommand` to
 match. The configs are listed in the table in step 3 and defined in `.bazelrc`; for
 example, use `k_earlgrey` and `//product/earlgrey/...` for Earl Grey. Without the right
-config, crates that only build for an embedded target are skipped with no error, so their
+config, crates that only build for a chip are skipped with no error, so their
 files get no highlighting or diagnostics. After changing either command, run
 "rust-analyzer: Restart server".

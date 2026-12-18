@@ -61,7 +61,7 @@ impl<M: Mmio<Reg>> Wdt<M> {
 }
 ```
 
-Specific to this target:
+Specific to VeeR:
 
 - A safe `read` or `write` can reach only the registers in `Reg`, so a driver
   bug cannot turn into an access to another address. Keep `Reg` to the
