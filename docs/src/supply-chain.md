@@ -73,15 +73,24 @@ the vendored OpenTitan constants. Each is listed with the commit or hash that
 pins it.
 
 The script fails if git tracks a `Cargo.lock` file that was not passed to it, if
-two lockfiles disagree about the checksum of a crate, or if
-`MODULE.bazel.lock` selects a module from a registry other than
-`bcr.bazel.build`. It also fails if a tracked `.bzl`, `MODULE.bazel`, `BUILD`,
-`WORKSPACE` or `.bazelrc` file has a fetch rule, a repository download or a
-registry flag that it does not know. `./pw presubmit` runs this check
-(`presubmit/sbom_check.py`), so a new pin has to be added to the SBOM, or
-explained in `_KNOWN_FETCH_CALLS`, in the pull request that introduces it. The
-check does not see a download that a repository rule makes by running another
-program.
+two entries for the same component disagree about its checksum (two lockfiles,
+or a pin and a lockfile crate), or if `MODULE.bazel.lock` selects a module from
+a registry other than `bcr.bazel.build`. It also fails if a tracked
+`requirements*.txt` file is not one that it reads.
+
+It fails too if a tracked `.bzl`, `MODULE.bazel`, `BUILD`, `WORKSPACE` or
+`.bazelrc` file has a fetch rule, a repository download or a registry flag that
+it does not know. Rule names (`*_repository`, `http_*`, `*_override` in
+`MODULE.bazel`, `use_repo_rule`, `repository_rule`, `module_extension`) are
+found as words in the code, whatever the form of the call, and so is a rule that
+`load()` imports under another name. Comments, strings and `load()` statements
+are skipped. `./pw presubmit` runs this check (`presubmit/sbom_check.py`), so a
+new pin has to be added to the SBOM, or explained in `_KNOWN_FETCH_CALLS`, in
+the pull request that introduces it.
+
+The check does not see a download that a repository rule makes by running
+another program, a rule whose name the patterns do not match, or the
+repositories that other modules generate.
 
 ## Verifying a release artifact
 

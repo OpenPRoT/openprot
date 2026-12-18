@@ -23,8 +23,12 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     constants. The script fails if a Bazel file (.bzl, MODULE.bazel, BUILD,
     WORKSPACE or .bazelrc) declares a fetch rule, a repository download or a
     registry flag that it does not know, so a new pin cannot be left out of
-    the SBOM unnoticed. Fetches made by running other programs from a
-    repository rule are not detected.
+    the SBOM unnoticed. Rule names are found as words in the code, outside
+    comments, strings and `load()` statements, and a rule imported under
+    another name is reported. A tracked pip requirements file that is not read
+    here fails too. Not detected: a fetch made by running another program from
+    a repository rule, a rule whose name the patterns do not match, and the
+    repos that other modules generate.
 
 `--check` runs all of these checks without writing an SBOM; presubmit uses it.
 
@@ -190,21 +194,29 @@ def bazel_modules_from_lock(lock_text: str) -> list[Package]:
     return packages
 
 
-# Calls that fetch code or define how it is fetched. The rules are matched by
+# Names that fetch code or define how it is fetched. They are matched by
 # pattern, so a new `*_repository`, `http_*` or `*_override` rule fails the
-# check instead of being missed. `*_override` is matched only in MODULE.bazel,
-# where it is a module override; elsewhere the name is an ordinary function.
-_FETCH_CALL = re.compile(
-    r"^[ \t]*(?:\w+[ \t]*=[ \t]*)?"
-    r"(\w+_repository|http_\w+|\w+_override|use_repo_rule|repository_rule"
-    r"|module_extension)\(",
-    re.MULTILINE,
+# check instead of being missed, and as words anywhere in the code, so
+# `native.http_archive(...)`, `maybe(http_archive, ...)`, `return http_archive(...)`
+# and a call nested in another call are found too. Comments, string contents
+# and `load()` statements are skipped. `*_override` is matched only in
+# MODULE.bazel, where it is a module override; elsewhere the name is an
+# ordinary function.
+_FETCH_NAME = re.compile(
+    r"\b(\w+_repository|http_\w+|\w+_override|use_repo_rule|repository_rule"
+    r"|module_extension)\b"
 )
+# A rule that `load()` imports under another name, as in
+# `load("...", dl = "http_archive")`. The calls of `dl` cannot be told apart
+# from other calls, so the import is what is reported.
+_LOAD_ALIAS = re.compile(r'\b\w+\s*=\s*"(\w+)"')
 # A download from inside a repository rule or module extension, which
 # declares no fetch rule of its own.
-_DOWNLOAD_CALL = re.compile(
-    r"^[^#\n]*\.(download|download_and_extract)\(", re.MULTILINE
-)
+_DOWNLOAD_CALL = re.compile(r"\.(download|download_and_extract)\b")
+# A pip requirements file read by pin_packages. Another tracked one is not in
+# the SBOM.
+_REQUIREMENTS_FILES = ("third_party/qemu/requirements.txt",)
+_REQUIREMENTS_NAME = re.compile(r"requirements[\w.-]*\.txt")
 # Bazel flags that change where modules or repositories come from.
 _BAZELRC_FLAG = re.compile(
     r"^[^#\n]*?(--(?:registry|override_repository|override_module|distdir))\b",
@@ -216,17 +228,18 @@ _BAZELRC_FLAG = re.compile(
 # the drift check, so whoever adds a rule has to decide how the SBOM covers it.
 #
 # MODULE.bazel: git_override and archive_override are read by module_pins, the
-# http_file repos too. single_version_override only patches a BCR module that
-# is already in MODULE.bazel.lock, and local_path_override is a directory of
-# this repository. The two use_repo_rule calls load http_file and the
-# nonhermetic repo, which reads the environment and fetches nothing.
+# http_file repos too (two calls, and the name that use_repo_rule binds).
+# single_version_override only patches a BCR module that is already in
+# MODULE.bazel.lock, and local_path_override is a directory of this repository.
+# The two use_repo_rule calls load http_file and the nonhermetic repo, which
+# reads the environment and fetches nothing.
 # The module_extension and repository_rule definitions live next to the repos
 # they create, which the pin readers below list.
 _KNOWN_FETCH_CALLS = {
     "MODULE.bazel": {
         "archive_override": 1,
         "git_override": 2,
-        "http_file": 2,
+        "http_file": 3,
         "local_path_override": 1,
         "single_version_override": 1,
         "use_repo_rule": 2,
@@ -272,16 +285,104 @@ def _is_bazelrc(base: str) -> bool:
     return base.endswith(".bazelrc") or base.startswith(".bazelrc")
 
 
+def _strip_comments(text: str) -> str:
+    """`text` without `#` comments; a `#` in a string stays."""
+    out = []
+    quote = None
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote:
+            out.append(char)
+            if char == "\\":
+                out.append(text[i + 1 : i + 2])
+                i += 1
+            elif char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+            out.append(char)
+        elif char == "#":
+            i = text.find("\n", i)
+            if i == -1:
+                break
+            continue
+        else:
+            out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _blank_strings(text: str) -> str:
+    """`text` with the content of every string removed."""
+    out = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in "\"'":
+            i += 1
+            while i < len(text) and text[i] != char:
+                i += 2 if text[i] == "\\" else 1
+            out.append('""')
+        else:
+            out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _after_call(text: str, start: int) -> int:
+    """The index after the parenthesis that closes the call opened before `start`."""
+    depth, quote = 1, None
+    i = start
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == "\\":
+                i += 1
+            elif char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    raise ValueError("unbalanced parentheses in a load() statement")
+
+
+def _remove_loads(text: str) -> tuple[str, list[str]]:
+    """`text` without `load()` statements, and the rules they import by alias."""
+    kept, aliased, pos = [], [], 0
+    for match in re.finditer(r"^[ \t]*load\(", text, re.MULTILINE):
+        if match.start() < pos:
+            continue
+        end = _after_call(text, match.end())
+        body = text[match.end() : end - 1]
+        aliased += [r for r in _LOAD_ALIAS.findall(body) if _FETCH_NAME.fullmatch(r)]
+        kept.append(text[pos : match.start()])
+        pos = end
+    kept.append(text[pos:])
+    return "".join(kept), aliased
+
+
 def fetch_calls(path: str, text: str) -> dict[str, int]:
     """The fetch rules, downloads and registry flags in one file, by name."""
     base = path.rsplit("/", 1)[-1]
     counts = collections.Counter()
     if _is_starlark(base):
-        for rule in _FETCH_CALL.findall(text):
-            if rule.endswith("_override") and base != "MODULE.bazel":
-                continue
-            counts[rule] += 1
-        counts.update(f".{name}" for name in _DOWNLOAD_CALL.findall(text))
+        code, aliased = _remove_loads(_strip_comments(text))
+        code = _blank_strings(code)
+
+        def is_rule(name: str) -> bool:
+            # An override is a module override only in MODULE.bazel.
+            return base == "MODULE.bazel" or not name.endswith("_override")
+
+        counts.update(r for r in _FETCH_NAME.findall(code) if is_rule(r))
+        counts.update(f"{r} (imported by alias)" for r in aliased if is_rule(r))
+        counts.update(f".{name}" for name in _DOWNLOAD_CALL.findall(code))
     elif _is_bazelrc(base):
         counts.update(_BAZELRC_FLAG.findall(text))
     return dict(counts)
@@ -316,6 +417,17 @@ def _fetch_scan_files(repo_root: Path) -> dict[str, str]:
             continue
         files[name] = (repo_root / name).read_text(encoding="utf-8")
     return files
+
+
+def untracked_requirements(tracked: list[str]) -> list[str]:
+    """Tracked pip requirements files that pin_packages does not read."""
+    return [
+        name
+        for name in tracked
+        if "testdata" not in name
+        and _REQUIREMENTS_NAME.fullmatch(name.rsplit("/", 1)[-1])
+        and name not in _REQUIREMENTS_FILES
+    ]
 
 
 def _call_bodies(text: str, rule: str) -> list[str]:
@@ -571,7 +683,7 @@ def python_pins(requirements_text: str) -> list[Package]:
         Package(
             name=p["name"],
             version=p["version"],
-            purl=f"pkg:pypi/{p['name'].lower()}@{p['version']}",
+            purl=f"pkg:pypi/{p['name'].lower().replace('_', '-')}@{p['version']}",
             download_location=(f"https://pypi.org/project/{p['name']}/{p['version']}/"),
             comment=(
                 f"Pinned with {len(p['hashes'])} allowed hashes: "
@@ -614,7 +726,7 @@ def pin_packages(repo_root: Path) -> list[Package]:
         )
         + hsm_pin(read("third_party/hsm/extensions.bzl"))
         + qemu_pin(read("third_party/qemu/extensions.bzl"))
-        + python_pins(read("third_party/qemu/requirements.txt"))
+        + [pkg for path in _REQUIREMENTS_FILES for pkg in python_pins(read(path))]
         + vendored_opentitan(read("third_party/opentitan_rtl/VENDORED_FROM.md"))
     )
 
@@ -628,7 +740,15 @@ def collect_packages(
     packages = crates_from_cargo_locks(cargo_lock_texts)
     packages += bazel_modules_from_lock(module_lock_text)
     packages += pins or []
-    unique = {(p.name, p.version, p.purl, p.download_location): p for p in packages}
+    unique: dict[tuple[str, str, str, str], Package] = {}
+    for package in packages:
+        key = (package.name, package.version, package.purl, package.download_location)
+        seen = unique.setdefault(key, package)
+        if seen.sha256 != package.sha256:
+            raise ValueError(
+                f"conflicting checksums for {package.name} {package.version} "
+                f"({package.purl}): {seen.sha256} and {package.sha256}"
+            )
     if not unique:
         raise ValueError("no packages found")
     return [unique[key] for key in sorted(unique)]
@@ -858,6 +978,13 @@ def main(argv: list[str] | None = None) -> int:
             _refuse_in_ci("--skip-drift-check")
         else:
             check_fetch_calls(_fetch_scan_files(args.repo_root))
+            unread = untracked_requirements(list_tracked_files(args.repo_root))
+            if unread:
+                raise ValueError(
+                    "pip requirements files tracked by git are not read by "
+                    f"gen_sbom.py, so their packages would be missing: {unread}; "
+                    "read them in pin_packages and add them to _REQUIREMENTS_FILES"
+                )
         packages = collect_packages(
             [path.read_text(encoding="utf-8") for path in args.cargo_lock],
             args.module_lock.read_text(encoding="utf-8"),

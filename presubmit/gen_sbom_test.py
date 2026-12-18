@@ -598,7 +598,7 @@ _FIXTURE_FETCH_CALLS = {
     "MODULE.bazel": {
         "archive_override": 1,
         "git_override": 2,
-        "http_file": 2,
+        "http_file": 3,
         "use_repo_rule": 1,
     },
     "third_party/ast1060_pac.bzl": {"git_repository": 1, "http_archive": 1},
@@ -778,6 +778,22 @@ class OtherPinsTest(unittest.TestCase):
         self.assertIn("2 allowed hashes", pins["hjson"].comment)
         self.assertIn("1 allowed hashes", pins["pyelftools"].comment)
 
+    def test_python_purl_names_are_lowercase_with_dashes(self):
+        text = (
+            "Typing_Extensions==4.12.2 \\\n"
+            "    --hash=sha256:" + "a" * 64 + "\n"
+            "PyYAML==6.0.2 \\\n"
+            "    --hash=sha256:" + "b" * 64 + "\n"
+        )
+        purls = {p.name: p.purl for p in gen_sbom.python_pins(text)}
+        self.assertEqual(
+            purls,
+            {
+                "Typing_Extensions": "pkg:pypi/typing-extensions@4.12.2",
+                "PyYAML": "pkg:pypi/pyyaml@6.0.2",
+            },
+        )
+
     def test_vendored_opentitan_commit(self):
         (opentitan,) = gen_sbom.vendored_opentitan(_VENDORED_MD)
         self.assertEqual(
@@ -926,8 +942,75 @@ class FetchCallsTest(unittest.TestCase):
         )
         self.assertEqual(
             gen_sbom.fetch_calls("ext.bzl", text),
-            {"repository_rule": 1, "module_extension": 1, "use_repo_rule": 1},
+            {
+                "repository_rule": 1,
+                "module_extension": 1,
+                "use_repo_rule": 1,
+                "http_file": 1,
+            },
         )
+
+    def test_rules_are_found_in_every_form_a_statement_can_take(self):
+        forms = {
+            "native.http_archive(name = 'x')": "http_archive",
+            "maybe(http_archive, name = 'x')": "http_archive",
+            "    return http_archive(name = 'x')": "http_archive",
+            "deps = [http_archive(name = 'x')]": "http_archive",
+            "outer(inner(git_repository(name = 'x')))": "git_repository",
+            "x = struct(rule = http_jar)": "http_jar",
+            "native.new_local_repository(name = 'x')": "new_local_repository",
+        }
+        for text, rule in forms.items():
+            with self.subTest(text=text):
+                self.assertEqual(
+                    gen_sbom.fetch_calls("deps.bzl", text + "\n"), {rule: 1}
+                )
+
+    def test_a_rule_imported_under_another_name_is_found(self):
+        text = (
+            'load("@bazel_tools//tools/build_defs/repo:http.bzl", dl = "http_archive")\n'
+            "dl(name = 'x')\n"
+        )
+        self.assertEqual(
+            gen_sbom.fetch_calls("deps.bzl", text),
+            {"http_archive (imported by alias)": 1},
+        )
+
+    def test_a_multi_line_load_of_an_alias_is_found(self):
+        text = (
+            "load(\n"
+            '    "@bazel_tools//tools/build_defs/repo:git.bzl",\n'
+            "    # the alias hides the rule from a name search\n"
+            '    clone = "new_git_repository",\n'
+            ")\n"
+        )
+        self.assertEqual(
+            gen_sbom.fetch_calls("deps.bzl", text),
+            {"new_git_repository (imported by alias)": 1},
+        )
+
+    def test_loads_comments_and_strings_are_not_uses(self):
+        text = (
+            'load("//x:http.bzl", "http_archive", "http_file")\n'
+            "load(\n"
+            '    "//x:git.bzl",\n'
+            '    "git_repository",\n'
+            ")\n"
+            "# http_archive(name = 'commented')\n"
+            'doc = "call http_archive( or git_repository( here"  # git_repository(\n'
+            "ok = 'a # not a comment, http_jar'\n"
+            "def helper(repository_ctx, get_override):\n"
+            "    return get_override(repository_ctx)\n"
+        )
+        self.assertEqual(gen_sbom.fetch_calls("deps.bzl", text), {})
+
+    def test_a_call_after_a_string_with_a_hash_is_found(self):
+        text = "x = 'a # b'; http_archive(name = 'x')\n"
+        self.assertEqual(gen_sbom.fetch_calls("deps.bzl", text), {"http_archive": 1})
+
+    def test_unbalanced_load_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "unbalanced"):
+            gen_sbom.fetch_calls("deps.bzl", 'load("x.bzl", "y"\n')
 
     def test_downloads_inside_a_repository_rule_are_found(self):
         text = (
@@ -1024,6 +1107,66 @@ class CollectPinsTest(unittest.TestCase):
         pin = gen_sbom.Package("pigweed", "abc", "pkg:generic/pigweed@abc", "git+u@abc")
         packages = _collect_with_pins([pin, pin])
         self.assertEqual([p.name for p in packages].count("pigweed"), 1)
+
+    def _bitflags_pin(self, sha256):
+        return gen_sbom.Package(
+            "bitflags",
+            "2.9.1",
+            gen_sbom._cargo_purl("bitflags", "2.9.1"),
+            gen_sbom._crates_io_download("bitflags", "2.9.1"),
+            sha256=sha256,
+        )
+
+    def test_a_pin_that_agrees_with_a_lockfile_crate_is_listed_once(self):
+        packages = _collect_with_pins([self._bitflags_pin(_BITFLAGS_SUM)])
+        self.assertEqual([p.name for p in packages].count("bitflags"), 1)
+
+    def test_a_pin_and_a_lockfile_crate_with_different_checksums_are_an_error(self):
+        with self.assertRaisesRegex(ValueError, "conflicting checksums") as raised:
+            _collect_with_pins([self._bitflags_pin("f" * 64)])
+        self.assertIn(_BITFLAGS_SUM, str(raised.exception))
+        self.assertIn("f" * 64, str(raised.exception))
+
+    def test_a_pin_without_a_checksum_conflicts_with_a_lockfile_crate(self):
+        with self.assertRaisesRegex(ValueError, "conflicting checksums"):
+            _collect_with_pins([self._bitflags_pin(None)])
+
+    def test_two_pins_with_different_checksums_are_an_error(self):
+        pins = [self._bitflags_pin("e" * 64), self._bitflags_pin("f" * 64)]
+        with self.assertRaisesRegex(ValueError, "conflicting checksums"):
+            gen_sbom.collect_packages([], _MODULE_LOCK, pins)
+
+
+class RequirementsFilesTest(unittest.TestCase):
+    def test_the_file_that_is_read_is_not_reported(self):
+        self.assertEqual(
+            gen_sbom.untracked_requirements(["third_party/qemu/requirements.txt"]), []
+        )
+
+    def test_another_requirements_file_is_reported(self):
+        tracked = [
+            "third_party/qemu/requirements.txt",
+            "docs/requirements.txt",
+            "tools/requirements-dev.txt",
+            "tools/requirements_lock.txt",
+        ]
+        self.assertEqual(
+            gen_sbom.untracked_requirements(tracked),
+            [
+                "docs/requirements.txt",
+                "tools/requirements-dev.txt",
+                "tools/requirements_lock.txt",
+            ],
+        )
+
+    def test_other_files_are_not_requirements_files(self):
+        tracked = [
+            "third_party/qemu/requirements.in",
+            "docs/my-requirements.txt",
+            "docs/requirements.txt.md",
+            "x/testdata/requirements.txt",
+        ]
+        self.assertEqual(gen_sbom.untracked_requirements(tracked), [])
 
 
 def _collect_with_pins(pins):
@@ -1269,6 +1412,14 @@ class GitCheckoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._checkout(tmp)
             self._track(root, ".bazelrc", "build --registry=https://example.com\n")
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_a_requirements_file_that_is_not_read_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            self._track(root, "tools/requirements.txt", "six==1.16.0\n")
             code, out = self._main(root)
             self.assertEqual(code, 1)
             self.assertFalse(out.exists())
