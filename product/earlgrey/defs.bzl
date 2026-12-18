@@ -6,8 +6,8 @@
 load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("//product:unittest_image.bzl", "unittest_image")
 
-TARGET_COMPATIBLE_WITH = select({
-    "//product/earlgrey/chip:target_earlgrey": [],
+CHIP_COMPATIBLE_WITH = select({
+    "//product/earlgrey/chip:pw_kernel_target": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })
 

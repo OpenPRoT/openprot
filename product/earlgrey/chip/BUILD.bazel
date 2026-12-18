@@ -5,7 +5,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@pigweed//pw_build:merge_flags.bzl", "flags_from_dict")
 load("@pigweed//pw_kernel:flags.bzl", "KERNEL_DEVICE_COMMON_FLAGS")
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/earlgrey:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 # The Bazel platform of the chip. A product's platform has it as its parent
 # and adds the product's constraint value and flags. Firmware is built for a
@@ -13,7 +13,7 @@ load("//product/earlgrey:defs.bzl", "TARGET_COMPATIBLE_WITH")
 platform(
     name = "earlgrey",
     constraint_values = [
-        ":target_earlgrey",
+        ":pw_kernel_target",
         "@pigweed//pw_kernel/arch/riscv:timer_mtime",
         "@pigweed//pw_build/constraints/riscv/extensions:I",
         "@pigweed//pw_build/constraints/riscv/extensions:M",
@@ -50,7 +50,7 @@ config_setting(
 )
 
 constraint_value(
-    name = "target_earlgrey",
+    name = "pw_kernel_target",
     constraint_setting = "@pigweed//pw_kernel/target:target",
     visibility = [
         "//product/earlgrey:__subpackages__",
@@ -70,7 +70,7 @@ rust_library(
     }),
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//product/earlgrey:__subpackages__"],
     deps = [
         ":config",
@@ -86,7 +86,7 @@ rust_library(
     srcs = ["console.rs"],
     crate_name = "console_backend",
     edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//product/earlgrey/chip/registers",
         "@pigweed//pw_kernel/arch/riscv:arch_riscv",
@@ -102,7 +102,7 @@ rust_library(
     srcs = ["clock_domain.rs"],
     crate_name = "earlgrey_clock_domain",
     edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = ["//product/earlgrey:product_crate"],
 )
@@ -112,7 +112,7 @@ rust_library(
     srcs = ["config.rs"],
     crate_name = "kernel_config",
     edition = "2024",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//product/earlgrey:__subpackages__"],
     deps = [
         ":clock_domain",
