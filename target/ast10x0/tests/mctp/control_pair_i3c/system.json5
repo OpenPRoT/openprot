@@ -1,0 +1,149 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// AST10x0 MCTP control pair over I3C, device A: the control responder on I3C
+// bus 2 (HV pads) as an I3C target.
+//
+// The layout of tests/mctp/server with I3C in place of I2C:
+// - i3c_server: owns the I3C bus 2 controller block, takes its interrupt, and
+//   runs i3c_server_runtime
+// - mctp_server: MCTP over I3C (DSP0233) through the i3c server, and serves the
+//   MCTP channel
+// - mctp_control_responder: answers control requests, then ends the run
+//
+// Thread priorities follow docs/src/design/thread-priorities.md: a server
+// outranks the tasks that call it, so IPC goes "uphill".
+{
+    arch: {
+        type: "armv7m",
+        vector_table_start_address: 0x00000000,
+        vector_table_size_bytes: 1792,
+    },
+    kernel: {
+        flash_start_address: 0x00000700,
+        flash_size_bytes: 129280,
+        // Kernel RAM starts where the apps' flash ends and ends where the
+        // processes' RAM begins; the last process ends at 0xa0000.
+        ram_start_address: 0x0003c000,
+        ram_size_bytes: 278528,
+    },
+    apps: [
+        {
+            name: "i3c_server",
+            flash_size_bytes: 32768,
+            processes: [
+                {
+                    name: "i3c_server_process",
+                    ram_size_bytes: 65536,
+                    objects: [
+                        {
+                            name: "wg",
+                            type: "wait_group",
+                        },
+                        {
+                            name: "i3c_irq",
+                            type: "interrupt",
+                            irqs: [
+                                {
+                                    // ast1060_pac::Interrupt::i3c2 = 104
+                                    name: "i3c",
+                                    number: 104,
+                                },
+                            ],
+                        },
+                        {
+                            name: "channel",
+                            type: "channel_handler",
+                        },
+                        {
+                            type: "thread",
+                            name: "i3c_server_thread",
+                            kernel_stack_size_bytes: 4096,
+                            priority: "Level20",
+                        },
+                    ],
+                    memory_mappings: [
+                        // I3C global registers (reset and clock gating for each bus).
+                        {
+                            name: "i3c_global_regs",
+                            type: "device",
+                            start_address: 0x7e7a0000,
+                            size_bytes: 0x1000,
+                        },
+                        // I3C bus 2 controller block (PAC I3c2).
+                        {
+                            name: "i3c2_regs",
+                            type: "device",
+                            start_address: 0x7e7a4000,
+                            size_bytes: 0x1000,
+                        },
+                        // The driver's init writes the I3C reset and clock bits in
+                        // the SCU, behind its own unlock.
+                        {
+                            name: "scu_regs",
+                            type: "device",
+                            start_address: 0x7e6e2000,
+                            size_bytes: 0x1000,
+                        },
+                    ],
+                },
+            ],
+        },
+        {
+            name: "mctp_server",
+            flash_size_bytes: 65536,
+            processes: [
+                {
+                    name: "mctp_server_process",
+                    ram_size_bytes: 32768,
+                    objects: [
+                        {
+                            name: "wg",
+                            type: "wait_group",
+                        },
+                        {
+                            name: "mctp",
+                            type: "channel_handler",
+                        },
+                        {
+                            name: "i3c",
+                            type: "channel_initiator",
+                            handler_process: "i3c_server_process",
+                            handler_object_name: "channel",
+                        },
+                        {
+                            type: "thread",
+                            name: "mctp_server_thread",
+                            kernel_stack_size_bytes: 4096,
+                            priority: "Level15",
+                        },
+                    ],
+                },
+            ],
+        },
+        {
+            name: "mctp_control_responder",
+            flash_size_bytes: 16384,
+            processes: [
+                {
+                    name: "mctp_control_responder_process",
+                    ram_size_bytes: 32768,
+                    objects: [
+                        {
+                            name: "mctp",
+                            type: "channel_initiator",
+                            handler_process: "mctp_server_process",
+                            handler_object_name: "mctp",
+                        },
+                        {
+                            type: "thread",
+                            name: "mctp_control_responder_thread",
+                            kernel_stack_size_bytes: 2048,
+                            priority: "Level10",
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+}

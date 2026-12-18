@@ -55,6 +55,10 @@ impl I3cTarget for CaptureTarget<'_> {
         Ok(None)
     }
 
+    fn has_pending_events(&self) -> bool {
+        false
+    }
+
     fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
         self.sends.borrow_mut().push(data.to_vec());
         Ok(())

@@ -1057,6 +1057,21 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
         Ok(())
     }
 
+    /// Give an attached target a new dynamic address with SETNEWDA.
+    ///
+    /// The device table follows the change, so later transfers to the device,
+    /// by PID, use `new`. The target reports the new address through its own
+    /// interrupt service.
+    pub fn set_new_dynamic_address(
+        &mut self,
+        current: SevenBitAddress,
+        new: SevenBitAddress,
+    ) -> Result<(), I3cError> {
+        self.ensure_primary()?;
+        let (hw, config) = self.parts();
+        ccc::ccc_setnewda(hw, config, current, new)
+    }
+
     /// Hot-join handler hook. Call [`assign_dynamic_address`](Self::assign_dynamic_address)
     /// after receiving a hot-join IBI; nothing else is required here.
     #[allow(clippy::unused_self)]
@@ -1128,26 +1143,38 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
         true
     }
 
+    /// The IBI payload `[mdb, crc8_ccitt(addr_rnw, mdb)]` of this target, or
+    /// `None` without a dynamic address.
+    ///
+    /// The PEC covers the IBI's address byte, so it follows the address the
+    /// interrupt service latched. That address moves when the controller
+    /// reassigns it (SETNEWDA, or RSTDAA and ENTDAA again). The copy in
+    /// `target_config` changes only in
+    /// [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned).
+    #[must_use]
+    pub fn target_ibi_payload(&self) -> Option<[u8; 2]> {
+        let mdb = self.config.target_config.as_ref()?.mdb;
+        let da = self.target_dynamic_address()?;
+        let addr_rnw = (da << 1) | 0x1;
+        let crc = crc8_ccitt(crc8_ccitt(0, &[addr_rnw]), &[mdb]);
+        Some([mdb, crc])
+    }
+
     /// Build and submit the IBI payload `[mdb, crc8_ccitt(addr_rnw, mdb)]` for a
     /// pending target read, returning the number of bytes made available.
     pub fn target_get_ibi_payload(&mut self, buffer: &mut [u8]) -> Result<usize, I3cError> {
-        let (hw, config) = self.parts();
-        let (da, mdb) = match config.target_config.as_ref() {
-            Some(t) => (
-                match t.addr {
-                    Some(da) => da,
-                    None => return Ok(0),
-                },
-                t.mdb,
-            ),
-            None => return Ok(0),
+        if self
+            .config
+            .target_config
+            .as_ref()
+            .is_none_or(|t| t.addr.is_none())
+        {
+            return Ok(0);
+        }
+        let Some(payload) = self.target_ibi_payload() else {
+            return Ok(0);
         };
-
-        let addr_rnw = (da << 1) | 0x1;
-        let mut crc = crc8_ccitt(0, &[addr_rnw]);
-        crc = crc8_ccitt(crc, &[mdb]);
-
-        let payload = [mdb, crc];
+        let (hw, config) = self.parts();
         let mut ibi = I3cIbi {
             ibi_type: I3cIbiType::TargetIntr,
             payload: Some(&payload),
@@ -1158,6 +1185,58 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
             Ok(()) => Ok(buffer.len() + payload.len()),
             Err(e) => Err(e),
         }
+    }
+
+    /// Stage `data` as the response to the controller's next private read and
+    /// raise the IBI that prompts it, without waiting.
+    ///
+    /// The non-blocking counterpart of
+    /// [`target_get_ibi_payload`](Self::target_get_ibi_payload), which sends the
+    /// same IBI payload but then waits for the controller to take it and read
+    /// the data. Here the caller's own loop services the interrupt, so nothing
+    /// waits; the read shows up through [`take_target_read_done`].
+    ///
+    /// # Errors
+    ///
+    /// `Access` if this target has no dynamic address yet or SIRs are not yet
+    /// permitted (see
+    /// [`target_on_dynamic_address_assigned`](Self::target_on_dynamic_address_assigned)).
+    ///
+    /// [`take_target_read_done`]: super::hardware::take_target_read_done
+    pub fn target_stage_response(&mut self, data: &[u8]) -> Result<(), I3cError> {
+        let payload = self.target_ibi_payload().ok_or(I3cError::Access)?;
+        let (hw, config) = self.parts();
+        let mut ibi = I3cIbi {
+            ibi_type: I3cIbiType::TargetIntr,
+            payload: Some(&payload),
+        };
+        hw.target_pending_read_stage(config, data, &mut ibi)
+    }
+
+    /// Discard a response staged with
+    /// [`target_stage_response`](Self::target_stage_response) and the IBI still
+    /// being raised for it, by resetting the hardware queues.
+    ///
+    /// What the controller already sent is kept: the interrupt service runs
+    /// before the reset, so a write that arrived reaches the work queue, and the
+    /// read of the staged response, if it happened, is still reported by
+    /// [`take_target_read_done`](super::hardware::take_target_read_done).
+    pub fn target_cancel_response(&mut self) -> Result<(), I3cError> {
+        let (hw, config) = self.parts();
+        hw.target_cancel_pending(config)
+    }
+
+    /// Take this target off the bus: the engine stops answering and receiving.
+    pub fn target_disable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_disable(config.is_secondary);
+    }
+
+    /// Bring a target disabled with [`target_disable`](Self::target_disable)
+    /// back onto the bus.
+    pub fn target_enable(&mut self) {
+        let (hw, config) = self.parts();
+        hw.i3c_enable(config);
     }
 }
 

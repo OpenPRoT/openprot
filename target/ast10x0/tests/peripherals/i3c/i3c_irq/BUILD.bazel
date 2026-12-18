@@ -67,6 +67,7 @@ system_image(
     system_config = ":system_config",
     tags = ["kernel"],
     userspace = False,
+    visibility = ["//visibility:public"],
 )
 
 system_image_test(

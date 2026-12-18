@@ -168,6 +168,11 @@ pub trait I3cTarget {
     /// pending". Otherwise the first kind is lost: the runtime acts on the event
     /// it is given and acknowledges the interrupt, and a status already cleared
     /// cannot be reported on the next call.
+    ///
+    /// The runtime also calls it when no interrupt is pending, for example before
+    /// it gives up on a staged response, so that a read or a write that has
+    /// already arrived is reported first. A target with nothing to report returns
+    /// [`TargetEvent::None`].
     fn on_interrupt(&mut self) -> Result<TargetEvent, Self::Error>;
 
     /// Drain the next buffered inbound frame into `buf`.
@@ -188,6 +193,25 @@ pub trait I3cTarget {
     fn take_rx_error(&mut self) -> Option<u32> {
         None
     }
+
+    /// Whether another event is already waiting, so that calling
+    /// [`on_interrupt`](Self::on_interrupt) again would report it.
+    ///
+    /// One call to `on_interrupt` reports one event, and the runtime
+    /// acknowledges the interrupt after handling it. An event that the
+    /// controller raises again by itself, such as a level-triggered status,
+    /// needs no help: the interrupt fires again. A target that holds events in
+    /// its own queue, where nothing raises the interrupt again, returns `true`
+    /// while it holds more, and the runtime calls `on_interrupt` again before it
+    /// waits for the next interrupt.
+    ///
+    /// How a target holds and reports its events is up to the target. It
+    /// returns `false` once it has nothing more to report: while this returns
+    /// `true`, the runtime keeps calling `on_interrupt` without waiting, and waits
+    /// for a short time after a long run of such calls. A call that returns `Err`
+    /// ends the run: the runtime waits for the next interrupt before it asks
+    /// again.
+    fn has_pending_events(&self) -> bool;
 
     /// Send a message to the controller.
     ///
@@ -310,6 +334,10 @@ mod tests {
                 Some(_) => Err(FakeError),
                 None => Ok(None),
             }
+        }
+
+        fn has_pending_events(&self) -> bool {
+            false
         }
 
         fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
