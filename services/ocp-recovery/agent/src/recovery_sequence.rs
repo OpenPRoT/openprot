@@ -445,10 +445,15 @@ enum Phase {
 /// steps until a step returns [`SequenceProgress::Done`]. The function `run`
 /// in the example returns `Ok(Some(outcome))` when a step ends the sequence,
 /// `Err` with the first error that `step` returns, or `Ok(None)` when
-/// `MAX_STEP_COUNT` steps did not end the sequence. After an error that does
-/// not end the sequence, the caller calls `run` again, and `step` repeats the
-/// access that failed. After an error that ends the sequence, every later
-/// `step` returns [`SequenceError::SequenceEnded`].
+/// `MAX_STEP_COUNT` steps did not end the sequence. The function
+/// `run_with_retries` calls `run` and, after an error, calls
+/// [`RecoverySequence::has_ended`]. When `has_ended` returns `false`,
+/// `run_with_retries` calls `run` again, up to `MAX_RETRY_COUNT` times, and
+/// `RecoverySequence::step` repeats the access that failed. When `has_ended`
+/// returns `true`, `run_with_retries` returns the error, and every later
+/// `RecoverySequence::step` returns [`SequenceError::SequenceEnded`]. When
+/// `run` returns an error after the `MAX_RETRY_COUNT` retries,
+/// `run_with_retries` returns that error.
 ///
 /// ```
 /// # use openprot_ocp_recovery_agent::{
@@ -474,6 +479,25 @@ enum Phase {
 ///         }
 ///     }
 ///     Ok(None)
+/// }
+///
+/// /// The most times `run_with_retries` calls `run` again after an error.
+/// const MAX_RETRY_COUNT: u32 = 3;
+///
+/// fn run_with_retries<R: RegisterAccess>(
+///     sequence: &mut RecoverySequence<'_>,
+///     regs: &mut R,
+/// ) -> Result<Option<SequenceOutcome>, SequenceError<R::Error>> {
+///     for _ in 0..MAX_RETRY_COUNT {
+///         let result = run(sequence, regs);
+///         // `Ok(None)`: `run` made `MAX_STEP_COUNT` steps without an error
+///         // or `Done`, so `run_with_retries` returns `Ok(None)` without a
+///         // retry.
+///         if result.is_ok() || sequence.has_ended() {
+///             return result;
+///         }
+///     }
+///     run(sequence, regs)
 /// }
 /// ```
 pub struct RecoverySequence<'a> {
@@ -578,6 +602,15 @@ impl<'a> RecoverySequence<'a> {
     /// and the caller sets the deadline of each wait.
     pub fn max_response_time(&self) -> Option<MaxResponseTime> {
         self.max_response_time
+    }
+
+    /// `true` after a step returned [`SequenceProgress::Done`] or an error
+    /// that ended the sequence. Every later step then makes no register
+    /// access and returns `Done` with the same [`SequenceOutcome`], or
+    /// [`SequenceError::SequenceEnded`] after the error.
+    pub fn has_ended(&self) -> bool {
+        // `Phase::action` returns `None` only for `Done` and `EndedWithError`.
+        self.phase.action().is_none()
     }
 
     // ========================================================================

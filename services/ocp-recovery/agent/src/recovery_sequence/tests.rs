@@ -710,6 +710,7 @@ fn a_push_step_without_a_stored_push_returns_inconsistent_then_sequence_ended() 
         Err(SequenceError::Inconsistent),
         "the push step without a stored push"
     );
+    assert!(sequence.has_ended(), "`Inconsistent` ended the sequence");
     assert_eq!(
         sequence.step(&mut device, &mut scratch),
         ended(),
@@ -779,4 +780,47 @@ fn display_names_the_cause() {
     });
     let push_text = push_error.to_string();
     assert_eq!(SequenceError::Push(push_error).to_string(), push_text);
+}
+
+#[test]
+fn has_ended_returns_false_before_the_first_step() {
+    assert!(!default_sequence().has_ended(), "no step has run");
+}
+
+#[test]
+fn has_ended_returns_false_after_a_prot_cap_magic_mismatch() {
+    let sequence = run([prot_cap_that_does_not_parse()]);
+    assert!(
+        !sequence.has_ended(),
+        "the next step repeats the `PROT_CAP` read"
+    );
+}
+
+#[test]
+fn has_ended_returns_true_after_done() {
+    let sequence = run([
+        (
+            Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
+            CONTINUE,
+        ),
+        (
+            Some(device_status_no_error(ReportedState::DeviceHealthy)),
+            done(SequenceOutcome::DeviceHealthy),
+        ),
+    ]);
+    assert!(sequence.has_ended(), "`Done` ended the sequence");
+}
+
+#[test]
+fn has_ended_returns_true_after_missing_capabilities() {
+    let sequence = run([(
+        Some(prot_cap_read(Capabilities::empty())),
+        Err(SequenceError::MissingCapabilities(
+            RecoverySequence::CAPABILITIES_FOR_STATUS,
+        )),
+    )]);
+    assert!(
+        sequence.has_ended(),
+        "`MissingCapabilities` ended the sequence"
+    );
 }
