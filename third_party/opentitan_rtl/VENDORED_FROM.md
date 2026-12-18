@@ -57,5 +57,5 @@ Previously, `cfggen.py` (from the QEMU release archive) consumed the raw `.sv` a
 
 By extracting these constants into `qemu_constants.json` once, we:
 1.  Avoid cluttering the repository with large, unused RTL files.
-2.  Simplify the target build flow, which now only needs to run a simple, dependency-free Python script (`qemu_cfg_gen.py`) to generate the QEMU INI file from the JSON.
-3.  Remove the build-time dependency on python's `hjson` module for target runs (it is only a tool dependency for the dumper now).
+2.  Simplify the build flow, which now only needs to run a simple, dependency-free Python script (`qemu_cfg_gen.py`) to generate the QEMU INI file from the JSON.
+3.  Remove the build-time dependency on python's `hjson` module (it is only a tool dependency for the dumper now).
