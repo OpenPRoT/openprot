@@ -153,56 +153,56 @@ impl<'a> RecoverySequence<'a> {
     /// without a register access or an image lookup.
     ///
     /// The diagram shows each transition that moves to another phase without
-    /// an error:
+    /// an error. The text at an arrow is the register value, the lookup answer
+    /// or the push progress for the transition:
     ///
     /// ```text
-    ///         ReadProtCap
-    ///           |
-    ///           v
-    ///         ReadDeviceStatus ---------------------------------> Done(DeviceHealthy),
-    ///           | RecoveryMode                                    Done(DeviceFailed)
-    ///           v
-    ///         ReadProtCapForPush
-    ///           |
-    ///           v
-    ///         WriteRecoveryCtrl(DoNotActivateRecoveryImage)
-    ///           |
-    ///           v
-    ///         ConfirmRecoveryCtrl(DoNotActivateRecoveryImage) --> Done(DeviceHealthy),
-    ///           |                                                 Done(DeviceFailed)
-    ///           v
-    /// +--+--> WaitForRecoveryStatus ----------------------------> Done(Recovered),
-    /// |  |      | AwaitingRecoveryImage                           Done(Failed)
-    /// |  |      v
-    /// |  +--- SelectImage
-    /// |         | Ready
-    /// |         v
-    /// |       PushImage
-    /// |         | Pushed
-    /// |         v
-    /// |       WaitForRecoveryPending ---------------------------> Done(DeviceFailed)
-    /// |         | RecoveryPending
-    /// |         v
-    /// |       WriteRecoveryCtrl(ActivateRecoveryImage)
-    /// |         |
-    /// |         v
-    /// |       ConfirmRecoveryCtrl(ActivateRecoveryImage) -------> Done(DeviceFailed)
-    /// |         |
-    /// |         v
-    /// |  +--> ActivateReadRecoveryStatus -----------------------> Done(Recovered),
-    /// |  |      |                                                 Done(Failed)
-    /// |  |      v
-    /// +--+--- ActivateReadDeviceStatus -------------------------> Done(Recovered),
-    ///                                                             Done(DeviceFailed)
+    /// ReadProtCap
+    ///   | PROT_CAP sets CAPABILITIES_FOR_STATUS
+    ///   v
+    /// ReadDeviceStatus
+    ///   | RecoveryMode
+    ///   v
+    /// ReadProtCapForPush
+    ///   | PROT_CAP sets CAPABILITIES_FOR_PUSH
+    ///   v
+    /// WriteRecoveryCtrl(DoNotActivateRecoveryImage)
+    ///   | write completes
+    ///   v
+    /// ConfirmRecoveryCtrl(DoNotActivateRecoveryImage)
+    ///   | StatusPending, DeviceError, RecoveryMode or RecoveryPending
+    ///   v
+    /// WaitForRecoveryStatus <---------------------------------+---+
+    ///   | AwaitingRecoveryImage below the activation limit    |   |
+    ///   v                                                     |   |
+    /// SelectImage ------------- ImageLookup::NotReady --------+   |
+    ///   | ImageLookup::Ready                                      |
+    ///   v                                                         |
+    /// PushImage                                                   |
+    ///   | FifoPushProgress::Pushed                                |
+    ///   v                                                         |
+    /// WaitForRecoveryPending                                      |
+    ///   | RecoveryPending                                         |
+    ///   v                                                         |
+    /// WriteRecoveryCtrl(ActivateRecoveryImage)                    |
+    ///   | write completes                                         |
+    ///   v                                                         |
+    /// ConfirmRecoveryCtrl(ActivateRecoveryImage)                  |
+    ///   | any state but BootFailure and FatalError                |
+    ///   v                                                         |
+    /// ActivateReadRecoveryStatus <----------------------------+   |
+    ///   | NotInRecoveryMode, AwaitingRecoveryImage            |   |
+    ///   | or BootingRecoveryImage                             |   |
+    ///   v                                                     |   |
+    /// ActivateReadDeviceStatus -- StatusPending, DeviceError -+   |
+    ///   |                         or RecoveryPending              |
+    ///   +------------------------ RecoveryMode -------------------+
     /// ```
     ///
-    /// `SelectImage` moves back to `WaitForRecoveryStatus` on
-    /// `ImageLookup::NotReady`. `ActivateReadDeviceStatus` moves back to
-    /// `ActivateReadRecoveryStatus` on `StatusPending`, `DeviceError` or
-    /// `RecoveryPending`, and to `WaitForRecoveryStatus` on `RecoveryMode`.
-    /// The diagram leaves out the results that keep the phase and the
-    /// transitions to `EndedWithError`. [`Phase`] lists the next phase and the
-    /// result for each observation.
+    /// The diagram leaves out the results that keep the phase, the transitions
+    /// to `Done` and the transitions to `EndedWithError`. Each phase that reads
+    /// `DEVICE_STATUS` or `RECOVERY_STATUS` has a transition to `Done`.
+    /// [`Phase`] lists the next phase and the result for each observation.
     ///
     /// In each phase, `decide` accepts the observation variants for the action
     /// of the phase:
