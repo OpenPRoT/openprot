@@ -45,6 +45,7 @@
     * [State Machine](./design/orchestrator/orchestrator-machine.md)
     * [Platform Architecture](./design/orchestrator/orchestrator-platform.md)
     * [Platform Driver and Board](./design/orchestrator/platform-driver.md)
+    * [PLDM-FD as IPC Server](./design/orchestrator/pldm-server-ipc.md)
   * [Caliptra MCU](./design/caliptra-mcu/README.md)
     * [MCI Events and Errors](./design/caliptra-mcu/mci-events.md)
     * [Supervision](./design/caliptra-mcu/supervision.md)
