@@ -17,12 +17,24 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     checksum of the same crate.
   * The Bazel Central Registry modules that MODULE.bazel.lock selected. The
     script fails on a `source.json` entry from any other registry.
+  * The dependencies pinned outside the lockfiles: the git and archive
+    overrides and `http_file` repos in MODULE.bazel, the repos declared in
+    third_party/*.bzl, the Python requirements and the vendored OpenTitan
+    constants. The script fails if a Bazel file (.bzl, MODULE.bazel, BUILD,
+    WORKSPACE or .bazelrc) declares a fetch rule, a repository download or a
+    registry flag that it does not know, so a new pin cannot be left out of
+    the SBOM unnoticed. Fetches made by running other programs from a
+    repository rule are not detected.
+
+`--check` runs all of these checks without writing an SBOM; presubmit uses it.
 
 The output is deterministic: packages are sorted, and the creation time and
 document namespace come from the commit being released.
 """
 
 import argparse
+import base64
+import collections
 import dataclasses
 import hashlib
 import json
@@ -178,18 +190,448 @@ def bazel_modules_from_lock(lock_text: str) -> list[Package]:
     return packages
 
 
-def collect_packages(
-    cargo_lock_texts: list[str], module_lock_text: str
+# Calls that fetch code or define how it is fetched. The rules are matched by
+# pattern, so a new `*_repository`, `http_*` or `*_override` rule fails the
+# check instead of being missed. `*_override` is matched only in MODULE.bazel,
+# where it is a module override; elsewhere the name is an ordinary function.
+_FETCH_CALL = re.compile(
+    r"^[ \t]*(?:\w+[ \t]*=[ \t]*)?"
+    r"(\w+_repository|http_\w+|\w+_override|use_repo_rule|repository_rule"
+    r"|module_extension)\(",
+    re.MULTILINE,
+)
+# A download from inside a repository rule or module extension, which
+# declares no fetch rule of its own.
+_DOWNLOAD_CALL = re.compile(
+    r"^[^#\n]*\.(download|download_and_extract)\(", re.MULTILINE
+)
+# Bazel flags that change where modules or repositories come from.
+_BAZELRC_FLAG = re.compile(
+    r"^[^#\n]*?(--(?:registry|override_repository|override_module|distdir))\b",
+    re.MULTILINE,
+)
+
+# What each file with a fetch rule contains, with why it needs no pin of its
+# own. A rule anywhere else, or a different count in one of these files, fails
+# the drift check, so whoever adds a rule has to decide how the SBOM covers it.
+#
+# MODULE.bazel: git_override and archive_override are read by module_pins, the
+# http_file repos too. single_version_override only patches a BCR module that
+# is already in MODULE.bazel.lock, and local_path_override is a directory of
+# this repository. The two use_repo_rule calls load http_file and the
+# nonhermetic repo, which reads the environment and fetches nothing.
+# The module_extension and repository_rule definitions live next to the repos
+# they create, which the pin readers below list.
+_KNOWN_FETCH_CALLS = {
+    "MODULE.bazel": {
+        "archive_override": 1,
+        "git_override": 2,
+        "http_file": 2,
+        "local_path_override": 1,
+        "single_version_override": 1,
+        "use_repo_rule": 2,
+    },
+    "product/earlgrey/tooling/signing/nonhermetic.bzl": {"repository_rule": 1},
+    "third_party/ast1060_pac.bzl": {
+        "git_repository": 1,
+        "http_archive": 1,
+        "module_extension": 1,
+    },
+    "third_party/caliptra/extensions.bzl": {
+        "git_repository": 2,
+        "module_extension": 1,
+    },
+    "third_party/hsm/extensions.bzl": {"http_archive": 1, "module_extension": 1},
+    "third_party/qemu/extensions.bzl": {
+        "http_archive": 1,
+        "module_extension": 1,
+        "repository_rule": 1,
+    },
+}
+
+# Keys of CALIPTRA_VERSIONS. The cfi and dpe repos are listed through the
+# git crates in Cargo.lock and ureg through its git_override, so only the two
+# git_repository pins are listed from this file.
+_CALIPTRA_KEYS = {
+    "caliptra_cfi",
+    "caliptra_dpe",
+    "caliptra_mcu_sw",
+    "caliptra_sw",
+    "release_tag",
+    "ureg",
+}
+
+
+def _is_starlark(base: str) -> bool:
+    return base.endswith((".bzl", ".bazel", ".BUILD")) or base.startswith(
+        ("BUILD", "WORKSPACE")
+    )
+
+
+def _is_bazelrc(base: str) -> bool:
+    return base.endswith(".bazelrc") or base.startswith(".bazelrc")
+
+
+def fetch_calls(path: str, text: str) -> dict[str, int]:
+    """The fetch rules, downloads and registry flags in one file, by name."""
+    base = path.rsplit("/", 1)[-1]
+    counts = collections.Counter()
+    if _is_starlark(base):
+        for rule in _FETCH_CALL.findall(text):
+            if rule.endswith("_override") and base != "MODULE.bazel":
+                continue
+            counts[rule] += 1
+        counts.update(f".{name}" for name in _DOWNLOAD_CALL.findall(text))
+    elif _is_bazelrc(base):
+        counts.update(_BAZELRC_FLAG.findall(text))
+    return dict(counts)
+
+
+def check_fetch_calls(files: dict[str, str]) -> None:
+    """Fails if a fetch rule is used in a file this script does not read."""
+    found = {}
+    for path, text in files.items():
+        counts = fetch_calls(path, text)
+        if counts:
+            found[path] = counts
+    problems = [
+        f"{path}: found {found.get(path, {})}, expected "
+        f"{_KNOWN_FETCH_CALLS.get(path, {})}"
+        for path in sorted(found.keys() | _KNOWN_FETCH_CALLS.keys())
+        if found.get(path) != _KNOWN_FETCH_CALLS.get(path)
+    ]
+    if problems:
+        raise ValueError(
+            "fetch rules changed; make sure the SBOM lists the new pins, then "
+            "update _KNOWN_FETCH_CALLS in gen_sbom.py: " + "; ".join(problems)
+        )
+
+
+def _fetch_scan_files(repo_root: Path) -> dict[str, str]:
+    """The tracked Bazel files that can declare external repositories."""
+    files = {}
+    for name in list_tracked_files(repo_root):
+        base = name.rsplit("/", 1)[-1]
+        if "testdata" in name or not (_is_starlark(base) or _is_bazelrc(base)):
+            continue
+        files[name] = (repo_root / name).read_text(encoding="utf-8")
+    return files
+
+
+def _call_bodies(text: str, rule: str) -> list[str]:
+    """The text between the parentheses of every `rule(...)` call."""
+    bodies = []
+    for match in re.finditer(rf"^[^#\n]*?\b{rule}\(", text, re.MULTILINE):
+        start = i = match.end()
+        depth, quote_char = 1, None
+        while i < len(text) and depth:
+            char = text[i]
+            if quote_char:
+                if char == "\\":
+                    i += 1
+                elif char == quote_char:
+                    quote_char = None
+            elif char in "\"'":
+                quote_char = char
+            elif char == "#":
+                i = text.find("\n", i)
+                if i == -1:
+                    break
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            i += 1
+        if depth:
+            raise ValueError(f"unbalanced parentheses in a {rule}() call")
+        bodies.append(text[start : i - 1])
+    return bodies
+
+
+def _fields(body: str) -> dict[str, str]:
+    """The `key = "value"` fields of a call body."""
+    return dict(re.findall(r'\b(\w+)\s*=\s*"([^"]*)"', body))
+
+
+def _strings(body: str, key: str) -> list[str]:
+    """The strings of a `key = [...]` list in a call body."""
+    match = re.search(rf"\b{key}\s*=\s*\[(.*?)\]", body, re.DOTALL)
+    return re.findall(r'"([^"]+)"', match.group(1)) if match else []
+
+
+def _require(fields: dict[str, str], *keys: str, where: str) -> None:
+    missing = [k for k in keys if k not in fields]
+    if missing:
+        raise ValueError(f"{where} has no {missing}; has the format changed?")
+
+
+def _git_purl(remote: str, name: str, commit: str) -> str:
+    match = re.match(r"https://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", remote)
+    if match:
+        owner, repo = match.group(1).lower(), match.group(2).lower()
+        return f"pkg:github/{owner}/{repo}@{commit}"
+    return f"pkg:generic/{name}@{commit}"
+
+
+def _git_package(
+    name: str, remote: str, commit: str, comment: str | None = None
+) -> Package:
+    return Package(
+        name=name,
+        version=commit,
+        purl=_git_purl(remote, name, commit),
+        download_location=f"git+{remote}@{commit}",
+        comment=comment,
+    )
+
+
+def _archive_package(
+    name: str, version: str, url: str, sha256: str, comment: str | None = None
+) -> Package:
+    return Package(
+        name=name,
+        version=version,
+        purl=f"pkg:generic/{name}@{quote(version, safe='')}",
+        download_location=url,
+        sha256=sha256,
+        comment=comment,
+    )
+
+
+def _patch_comment(labels: list[str], repo_root: Path | None) -> str | None:
+    """Names and hashes the patch files that Bazel applies to a repository."""
+    if not labels:
+        return None
+    parts = []
+    for label in labels:
+        path = label.lstrip("/").replace(":", "/")
+        digest = "unknown"
+        if repo_root is not None:
+            digest = hashlib.sha256((repo_root / path).read_bytes()).hexdigest()
+        parts.append(f"{path} (sha256 {digest})")
+    return "Local patches applied: " + "; ".join(parts)
+
+
+def _tag_from_url(url: str) -> str | None:
+    match = re.search(r"/download/([^/]+)/", url)
+    return match.group(1) if match else None
+
+
+def module_pins(module_text: str, repo_root: Path | None) -> list[Package]:
+    """The overrides and `http_file` repos declared in MODULE.bazel."""
+    packages = []
+    for body in _call_bodies(module_text, "git_override"):
+        fields = _fields(body)
+        _require(fields, "module_name", "commit", "remote", where="git_override")
+        packages.append(
+            _git_package(
+                fields["module_name"],
+                fields["remote"],
+                fields["commit"],
+                _patch_comment(_strings(body, "patches"), repo_root),
+            )
+        )
+    for body in _call_bodies(module_text, "archive_override"):
+        fields = _fields(body)
+        _require(fields, "module_name", "integrity", "url", where="archive_override")
+        algorithm, _, encoded = fields["integrity"].partition("-")
+        if algorithm != "sha256":
+            raise ValueError(f"unsupported integrity: {fields['integrity']}")
+        packages.append(
+            _archive_package(
+                fields["module_name"].replace("_", "-"),
+                _tag_from_url(fields["url"]) or fields["module_name"],
+                fields["url"],
+                base64.b64decode(encoded).hex(),
+            )
+        )
+    for body in _call_bodies(module_text, "http_file"):
+        fields = _fields(body)
+        _require(fields, "name", "sha256", where="http_file")
+        urls = _strings(body, "urls")
+        if not urls:
+            raise ValueError(f"http_file {fields['name']} has no urls")
+        commit = re.search(r"[0-9a-f]{40}", urls[0])
+        packages.append(
+            _archive_package(
+                fields["name"],
+                commit.group(0) if commit else fields["sha256"][:12],
+                urls[0],
+                fields["sha256"],
+            )
+        )
+    return packages
+
+
+def ast1060_pac_pins(bzl_text: str) -> list[Package]:
+    """The AST1060 PAC and the vcell crate it needs."""
+    packages = []
+    for body in _call_bodies(bzl_text, "git_repository"):
+        fields = _fields(body)
+        _require(fields, "remote", "commit", where="ast1060_pac git_repository")
+        packages.append(_git_package("ast1060-pac", fields["remote"], fields["commit"]))
+    for body in _call_bodies(bzl_text, "http_archive"):
+        fields = _fields(body)
+        _require(fields, "sha256", where="vcell http_archive")
+        match = re.search(r"crates/vcell/([^/]+)/download", body)
+        if not match:
+            raise ValueError("cannot find the vcell version in ast1060_pac.bzl")
+        version = match.group(1)
+        packages.append(
+            Package(
+                name="vcell",
+                version=version,
+                purl=_cargo_purl("vcell", version),
+                download_location=_crates_io_download("vcell", version),
+                sha256=fields["sha256"],
+            )
+        )
+    return packages
+
+
+def caliptra_pins(
+    extensions_text: str, versions_text: str, repo_root: Path | None
 ) -> list[Package]:
-    """All packages, sorted by name, version and source."""
+    """The caliptra-sw and caliptra-mcu-sw repos at the commits in versions.bzl."""
+    versions = dict(re.findall(r'"(\w+)":\s*"([^"]*)"', versions_text))
+    unknown = versions.keys() - _CALIPTRA_KEYS
+    if unknown:
+        raise ValueError(
+            f"new keys in CALIPTRA_VERSIONS: {sorted(unknown)}; decide "
+            "whether gen_sbom.py lists them"
+        )
+    packages = []
+    for body in _call_bodies(extensions_text, "git_repository"):
+        fields = _fields(body)
+        _require(fields, "remote", where="caliptra git_repository")
+        key = re.search(r'CALIPTRA_VERSIONS\["(\w+)"\]', body)
+        if not key or key.group(1) not in versions:
+            raise ValueError("caliptra git_repository has no pinned commit")
+        packages.append(
+            _git_package(
+                fields["remote"].rstrip("/").rsplit("/", 1)[-1],
+                fields["remote"],
+                versions[key.group(1)],
+                _patch_comment(_strings(body, "patches"), repo_root),
+            )
+        )
+    return packages
+
+
+def hsm_pin(bzl_text: str) -> list[Package]:
+    """The Cloud KMS PKCS#11 library."""
+    packages = []
+    for body in _call_bodies(bzl_text, "http_archive"):
+        fields = _fields(body)
+        _require(fields, "name", "url", "sha256", where="hsm http_archive")
+        packages.append(
+            _archive_package(
+                fields["name"],
+                _tag_from_url(fields["url"]) or fields["name"],
+                fields["url"],
+                fields["sha256"],
+            )
+        )
+    return packages
+
+
+def qemu_pin(bzl_text: str) -> list[Package]:
+    """The prebuilt lowRISC QEMU, whose URL the extension assembles."""
+    version = re.search(r'QEMU_VERSION\s*=\s*"([^"]+)"', bzl_text)
+    base = re.search(r'"(https://[^"]+/releases/download)"', bzl_text)
+    template = re.search(r'"(qemu-[^"]*\{\}[^"]*)"', bzl_text)
+    if not (version and base and template):
+        raise ValueError("cannot read the QEMU version and URL pieces")
+    url = "/".join(
+        [base.group(1), version.group(1), template.group(1).format(version.group(1))]
+    )
+    packages = []
+    for body in _call_bodies(bzl_text, "http_archive"):
+        fields = _fields(body)
+        _require(fields, "sha256", where="qemu http_archive")
+        packages.append(
+            _archive_package("qemu-opentitan", version.group(1), url, fields["sha256"])
+        )
+    return packages
+
+
+def python_pins(requirements_text: str) -> list[Package]:
+    """The packages pinned with hashes in a pip-compile requirements file."""
+    packages = []
+    current: dict | None = None
+    for line in requirements_text.splitlines():
+        pin = re.match(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)", line)
+        digest = re.search(r"--hash=sha256:([0-9a-f]+)", line)
+        if pin:
+            current = {"name": pin.group(1), "version": pin.group(2), "hashes": []}
+            packages.append(current)
+        elif digest and current:
+            current["hashes"].append(digest.group(1))
+    return [
+        Package(
+            name=p["name"],
+            version=p["version"],
+            purl=f"pkg:pypi/{p['name'].lower()}@{p['version']}",
+            download_location=(f"https://pypi.org/project/{p['name']}/{p['version']}/"),
+            comment=(
+                f"Pinned with {len(p['hashes'])} allowed hashes: "
+                + ", ".join(p["hashes"])
+            ),
+        )
+        for p in packages
+    ]
+
+
+def vendored_opentitan(markdown_text: str) -> list[Package]:
+    """The OpenTitan commit that the vendored constants were extracted from."""
+    match = re.search(r"Upstream commit:\*\*\s*`([0-9a-f]{40})`", markdown_text)
+    if not match:
+        raise ValueError("no upstream commit in VENDORED_FROM.md")
+    return [
+        _git_package(
+            "opentitan",
+            "https://github.com/lowRISC/opentitan",
+            match.group(1),
+            "Constants extracted into third_party/opentitan_rtl; not a Bazel "
+            "dependency.",
+        )
+    ]
+
+
+def pin_packages(repo_root: Path) -> list[Package]:
+    """The dependencies pinned outside the lockfiles, read from `repo_root`."""
+
+    def read(path: str) -> str:
+        return (repo_root / path).read_text(encoding="utf-8")
+
+    return (
+        module_pins(read("MODULE.bazel"), repo_root)
+        + ast1060_pac_pins(read("third_party/ast1060_pac.bzl"))
+        + caliptra_pins(
+            read("third_party/caliptra/extensions.bzl"),
+            read("third_party/caliptra/versions.bzl"),
+            repo_root,
+        )
+        + hsm_pin(read("third_party/hsm/extensions.bzl"))
+        + qemu_pin(read("third_party/qemu/extensions.bzl"))
+        + python_pins(read("third_party/qemu/requirements.txt"))
+        + vendored_opentitan(read("third_party/opentitan_rtl/VENDORED_FROM.md"))
+    )
+
+
+def collect_packages(
+    cargo_lock_texts: list[str],
+    module_lock_text: str,
+    pins: list[Package] | None = None,
+) -> list[Package]:
+    """All packages once each, sorted by name, version and source."""
     packages = crates_from_cargo_locks(cargo_lock_texts)
     packages += bazel_modules_from_lock(module_lock_text)
-    if not packages:
+    packages += pins or []
+    unique = {(p.name, p.version, p.purl, p.download_location): p for p in packages}
+    if not unique:
         raise ValueError("no packages found")
-    return sorted(
-        packages,
-        key=lambda p: (p.name, p.version, p.purl, p.download_location),
-    )
+    return [unique[key] for key in sorted(unique)]
 
 
 def list_tracked_files(repo_root: Path) -> list[str]:
@@ -204,8 +646,8 @@ def list_tracked_files(repo_root: Path) -> list[str]:
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         raise ValueError(
-            f"cannot list files with git ({exc}); use --skip-lockfile-check "
-            "outside a git checkout"
+            f"cannot list files with git ({exc}); use --skip-lockfile-check and "
+            "--skip-drift-check outside a git checkout"
         ) from exc
     return [name for name in listing.split("\0") if name]
 
@@ -358,7 +800,8 @@ def main(argv: list[str] | None = None) -> int:
         "--repo-root",
         type=Path,
         default=Path("."),
-        help="Repository root, to find the Cargo.lock files that git tracks.",
+        help="Repository root, for the tracked files, the pinned dependencies "
+        "and the patch hashes.",
     )
     parser.add_argument(
         "--skip-lockfile-check",
@@ -366,8 +809,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Do not check that every tracked Cargo.lock is passed "
         "(needs git; not allowed in CI).",
     )
+    parser.add_argument(
+        "--skip-drift-check",
+        action="store_true",
+        help="Do not scan the tracked files for unknown fetch rules "
+        "(needs git; not allowed in CI).",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Check that the SBOM can be generated and write nothing. "
+        "--commit, --created and --output are not needed.",
+    )
     parser.add_argument("--name", default="openprot", help="Root package name.")
-    parser.add_argument("--commit", required=True, help="Released commit SHA.")
+    parser.add_argument("--commit", help="Released commit SHA.")
     parser.add_argument(
         "--version", help="Version of the root package, such as the release tag."
     )
@@ -376,10 +831,14 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Source archive whose SHA-256 goes on the root package.",
     )
-    parser.add_argument("--created", required=True, help="Commit time, ISO 8601.")
+    parser.add_argument("--created", help="Commit time, ISO 8601.")
     parser.add_argument("--repo-url", default=_DEFAULT_REPO_URL)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+    if not args.check:
+        for flag in ("commit", "created", "output"):
+            if getattr(args, flag) is None:
+                parser.error(f"--{flag} is required unless --check is given")
 
     try:
         if args.skip_lockfile_check:
@@ -395,10 +854,18 @@ def main(argv: list[str] | None = None) -> int:
                     "Cargo.lock files tracked by git are not passed with "
                     f"--cargo-lock, so their crates would be missing: {missing}"
                 )
+        if args.skip_drift_check:
+            _refuse_in_ci("--skip-drift-check")
+        else:
+            check_fetch_calls(_fetch_scan_files(args.repo_root))
         packages = collect_packages(
             [path.read_text(encoding="utf-8") for path in args.cargo_lock],
             args.module_lock.read_text(encoding="utf-8"),
+            pin_packages(args.repo_root),
         )
+        if args.check:
+            print(f"SBOM check passed: {len(packages)} packages")
+            return 0
         document = build_spdx(
             args.name,
             args.commit,

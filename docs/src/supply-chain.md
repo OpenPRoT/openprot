@@ -66,10 +66,22 @@ Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
 about the license of a component. It does not mean that the component has no
 license.
 
+Dependencies that the lockfiles do not cover are read from where the build
+declares them: the git and archive overrides and `http_file` repos in
+`MODULE.bazel`, the repos in `third_party/*.bzl`, the Python requirements and
+the vendored OpenTitan constants. Each is listed with the commit or hash that
+pins it.
+
 The script fails if git tracks a `Cargo.lock` file that was not passed to it, if
 two lockfiles disagree about the checksum of a crate, or if
 `MODULE.bazel.lock` selects a module from a registry other than
-`bcr.bazel.build`.
+`bcr.bazel.build`. It also fails if a tracked `.bzl`, `MODULE.bazel`, `BUILD`,
+`WORKSPACE` or `.bazelrc` file has a fetch rule, a repository download or a
+registry flag that it does not know. `./pw presubmit` runs this check
+(`presubmit/sbom_check.py`), so a new pin has to be added to the SBOM, or
+explained in `_KNOWN_FETCH_CALLS`, in the pull request that introduces it. The
+check does not see a download that a repository rule makes by running another
+program.
 
 ## Verifying a release artifact
 
