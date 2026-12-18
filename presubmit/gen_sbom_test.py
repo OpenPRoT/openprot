@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -75,19 +76,52 @@ name = "rust_caliptra_crates"
 version = "0.0.0"
 """
 
-_MODULE_LOCK = json.dumps(
-    {
-        "lockFileVersion": 28,
-        "registryFileHashes": {
-            "https://bcr.bazel.build/bazel_registry.json": "aaa",
-            "https://bcr.bazel.build/modules/rules_rust/0.70.0/MODULE.bazel": "b",
-            "https://bcr.bazel.build/modules/rules_rust/0.70.0/source.json": "c",
-            "https://bcr.bazel.build/modules/rules_rust/0.69.0/MODULE.bazel": "d",
-            "https://bcr.bazel.build/modules/bazel_skylib/1.9.0/MODULE.bazel": "e",
-            "https://bcr.bazel.build/modules/bazel_skylib/1.9.0/source.json": "f",
+_CRATE_EXTENSION = "@@rules_rust+//crate_universe:extensions.bzl%crate"
+_MCTP_COMMIT = "9e52b626863b916d900ca1ddfdd9215baf0f80fc"
+_HTTP_RULE = "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive"
+_GIT_RULE = "@@bazel_tools//tools/build_defs/repo:git.bzl%git_repository"
+_CIPD_RULE = "@@pigweed+//pw_env_setup/bazel/cipd_setup:cipd_rules.bzl%cipd_repository"
+
+# The repos that the extensions generated, which _LOCK_A and _LOCK_B account for.
+_GENERATED_REPOS = {
+    "crates__bitflags-2.9.1": {
+        "repoRuleId": _HTTP_RULE,
+        "attributes": {
+            "urls": ["https://static.crates.io/crates/bitflags/2.9.1/download"],
+            "sha256": _BITFLAGS_SUM,
         },
-    }
-)
+    },
+    "crates__mctp-rs": {
+        "repoRuleId": _GIT_RULE,
+        "attributes": {
+            "remote": "https://github.com/CodeConstruct/mctp-rs.git",
+            "commit": _MCTP_COMMIT,
+        },
+    },
+    "rust_crates": {"repoRuleId": "@@x//:y.bzl%_hub", "attributes": {}},
+}
+
+_MODULE_LOCK_DATA = {
+    "lockFileVersion": 28,
+    "registryFileHashes": {
+        "https://bcr.bazel.build/bazel_registry.json": "aaa",
+        "https://bcr.bazel.build/modules/rules_rust/0.70.0/MODULE.bazel": "b",
+        "https://bcr.bazel.build/modules/rules_rust/0.70.0/source.json": "c",
+        "https://bcr.bazel.build/modules/rules_rust/0.69.0/MODULE.bazel": "d",
+        "https://bcr.bazel.build/modules/bazel_skylib/1.9.0/MODULE.bazel": "e",
+        "https://bcr.bazel.build/modules/bazel_skylib/1.9.0/source.json": "f",
+    },
+    "moduleExtensions": {
+        _CRATE_EXTENSION: {"general": {"generatedRepoSpecs": _GENERATED_REPOS}}
+    },
+}
+_MODULE_LOCK = json.dumps(_MODULE_LOCK_DATA)
+
+
+def _lock_with_repos(repos: dict, extension: str = _CRATE_EXTENSION) -> str:
+    data = dict(_MODULE_LOCK_DATA)
+    data["moduleExtensions"] = {extension: {"general": {"generatedRepoSpecs": repos}}}
+    return json.dumps(data)
 
 
 def _collect(locks=(_LOCK_A, _LOCK_B), module_lock=_MODULE_LOCK):
@@ -609,9 +643,13 @@ _FIXTURE_FETCH_CALLS = {
 
 
 def _use_fixture_fetch_calls(test: unittest.TestCase) -> None:
-    patcher = mock.patch.object(gen_sbom, "_KNOWN_FETCH_CALLS", _FIXTURE_FETCH_CALLS)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    for name, value in (
+        ("_KNOWN_FETCH_CALLS", _FIXTURE_FETCH_CALLS),
+        ("_EXCLUDED_REPOS", ()),
+    ):
+        patcher = mock.patch.object(gen_sbom, name, value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
 
 
 def _sha256(text: str) -> str:
@@ -1137,6 +1175,162 @@ class CollectPinsTest(unittest.TestCase):
             gen_sbom.collect_packages([], _MODULE_LOCK, pins)
 
 
+def _http_repo(sha256=None, url=None, integrity=None, rule=_HTTP_RULE):
+    attributes = {}
+    if sha256:
+        attributes["sha256"] = sha256
+    if integrity:
+        attributes["integrity"] = integrity
+    if url:
+        attributes["urls"] = [url]
+    return {"repoRuleId": rule, "attributes": attributes}
+
+
+def _git_repo(commit):
+    return {
+        "repoRuleId": _GIT_RULE,
+        "attributes": {"remote": "https://example.com/r.git", "commit": commit},
+    }
+
+
+def _cipd_repo():
+    return {
+        "repoRuleId": _CIPD_RULE,
+        "attributes": {"path": "fuchsia/rust/host", "tag": "git_revision:abc"},
+    }
+
+
+_PIGWEED_RUST = "@@pigweed+//pw_toolchain/rust:extensions.bzl%pw_rust"
+
+
+class GeneratedReposTest(unittest.TestCase):
+    def setUp(self):
+        self.packages = _collect()
+
+    def _check(self, repos, excluded=(), extension=_CRATE_EXTENSION):
+        gen_sbom.check_generated_repos(
+            _lock_with_repos(repos, extension), self.packages, excluded
+        )
+
+    def test_repos_that_the_sbom_lists_pass(self):
+        gen_sbom.check_generated_repos(_MODULE_LOCK, self.packages, ())
+
+    def test_a_git_repo_is_matched_by_its_commit(self):
+        self._check({"r": _git_repo(_MCTP_COMMIT)})
+        with self.assertRaisesRegex(ValueError, "e" * 40):
+            self._check({"r": _git_repo("e" * 40)})
+
+    def test_an_archive_is_matched_by_its_sha256(self):
+        self._check({"r": _http_repo(sha256=_BITFLAGS_SUM)})
+        with self.assertRaisesRegex(ValueError, "d" * 64):
+            self._check({"r": _http_repo(sha256="d" * 64)})
+
+    def test_an_archive_is_matched_by_its_integrity_hash(self):
+        integrity = "sha256-" + base64.b64encode(bytes.fromhex(_BITFLAGS_SUM)).decode()
+        self._check({"r": _http_repo(integrity=integrity)})
+        other = "sha256-" + base64.b64encode(bytes.fromhex("d" * 64)).decode()
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self._check({"r": _http_repo(integrity=other)})
+
+    def test_an_archive_without_a_hash_is_matched_by_its_url(self):
+        url = gen_sbom._crates_io_download("bitflags", "2.9.1")
+        self._check({"r": _http_repo(url=url)})
+        with self.assertRaisesRegex(ValueError, "other"):
+            self._check({"r": _http_repo(url="https://example.com/other.tar.gz")})
+
+    def test_a_git_repo_is_not_matched_by_a_sha256_or_a_url(self):
+        repo = _git_repo("e" * 40)
+        repo["attributes"]["sha256"] = _BITFLAGS_SUM
+        with self.assertRaisesRegex(ValueError, "e" * 40):
+            self._check({"r": repo})
+
+    def test_a_repo_that_fetches_nothing_is_ignored(self):
+        hub = {"repoRuleId": "@@x//:y.bzl%_hub", "attributes": {"hosts": "[]"}}
+        self._check({"hub": hub, "r": _git_repo(_MCTP_COMMIT)})
+
+    def test_a_cipd_repo_is_checked_by_its_rule(self):
+        with self.assertRaisesRegex(ValueError, "fuchsia/rust/host"):
+            self._check({"toolchain": _cipd_repo()})
+
+    def test_an_unknown_rule_with_a_url_is_checked(self):
+        repo = _http_repo(sha256="d" * 64, rule="@@x//:y.bzl%new_download_rule")
+        with self.assertRaisesRegex(ValueError, "d" * 64):
+            self._check({"r": repo})
+
+    def test_one_platform_with_an_unlisted_repo_fails(self):
+        data = json.loads(_lock_with_repos({"r": _git_repo(_MCTP_COMMIT)}))
+        extension = data["moduleExtensions"][_CRATE_EXTENSION]
+        extension["os:linux"] = {"generatedRepoSpecs": {"r": _git_repo("e" * 40)}}
+        with self.assertRaisesRegex(ValueError, "e" * 40):
+            gen_sbom.check_generated_repos(json.dumps(data), self.packages, ())
+
+    def test_the_error_names_the_repo_and_says_what_to_do(self):
+        with self.assertRaises(ValueError) as raised:
+            self._check({"crates__new-1.0.0": _http_repo(sha256="d" * 64)})
+        message = str(raised.exception)
+        self.assertIn("crates__new-1.0.0", message)
+        self.assertIn("_EXCLUDED_REPOS", message)
+
+    def test_a_long_list_of_unlisted_repos_is_cut_short(self):
+        repos = {f"r{i}": _http_repo(sha256=f"{i:064x}") for i in range(25)}
+        with self.assertRaisesRegex(ValueError, "25 repos.*and 15 more"):
+            self._check(repos)
+
+    def _excluded(self, name=r"toolchain_.*", extension=_PIGWEED_RUST):
+        return (gen_sbom.ExcludedRepo(extension, name, "a reason"),)
+
+    def test_an_excluded_repo_passes(self):
+        self._check(
+            {"toolchain_host": _cipd_repo()},
+            self._excluded(),
+            _PIGWEED_RUST,
+        )
+
+    def test_an_exclusion_does_not_apply_to_another_extension(self):
+        with self.assertRaisesRegex(ValueError, "toolchain_host"):
+            self._check({"toolchain_host": _cipd_repo()}, self._excluded())
+
+    def test_an_exclusion_must_match_the_whole_name(self):
+        excluded = self._excluded(name=r"toolchain")
+        with self.assertRaisesRegex(ValueError, "toolchain_host"):
+            self._check({"toolchain_host": _cipd_repo()}, excluded, _PIGWEED_RUST)
+
+    def test_a_stale_exclusion_fails(self):
+        with self.assertRaisesRegex(ValueError, "no longer excuse"):
+            self._check({"r": _git_repo(_MCTP_COMMIT)}, self._excluded(), _PIGWEED_RUST)
+
+    def test_an_exclusion_for_a_repo_that_the_sbom_now_lists_is_stale(self):
+        excluded = self._excluded(name=r"crates__.*", extension=_CRATE_EXTENSION)
+        with self.assertRaisesRegex(ValueError, "no longer excuse"):
+            self._check(
+                {"crates__bitflags-2.9.1": _http_repo(sha256=_BITFLAGS_SUM)}, excluded
+            )
+
+    def test_unlisted_and_stale_are_both_reported(self):
+        with self.assertRaises(ValueError) as raised:
+            self._check(
+                {"other": _http_repo(sha256="d" * 64)}, self._excluded(), _PIGWEED_RUST
+            )
+        self.assertIn("other", str(raised.exception))
+        self.assertIn("no longer excuse", str(raised.exception))
+
+    def test_a_lockfile_without_generated_repos_is_an_error(self):
+        for text in ("{}", json.dumps({"moduleExtensions": {}})):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "no generated repos"):
+                    gen_sbom.check_generated_repos(text, self.packages, ())
+
+    def test_a_lockfile_that_is_not_json_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
+            gen_sbom.check_generated_repos("{", self.packages, ())
+
+    def test_every_exclusion_of_the_repository_has_a_reason(self):
+        for entry in gen_sbom._EXCLUDED_REPOS:
+            with self.subTest(entry=entry.name):
+                self.assertGreater(len(entry.reason), 20)
+                re.compile(entry.name)
+
+
 class RequirementsFilesTest(unittest.TestCase):
     def test_the_file_that_is_read_is_not_reported(self):
         self.assertEqual(
@@ -1415,6 +1609,26 @@ class GitCheckoutTest(unittest.TestCase):
             code, out = self._main(root)
             self.assertEqual(code, 1)
             self.assertFalse(out.exists())
+
+    def test_a_generated_repo_that_the_sbom_lacks_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            lock = _lock_with_repos({"new": _http_repo(sha256="d" * 64)})
+            (root / "MODULE.bazel.lock").write_text(lock, encoding="utf-8")
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_the_generated_repo_check_goes_with_the_drift_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            lock = _lock_with_repos({"new": _http_repo(sha256="d" * 64)})
+            (root / "MODULE.bazel.lock").write_text(lock, encoding="utf-8")
+            code, out = self._main(
+                root, ["a/Cargo.lock", "b/Cargo.lock"], "--skip-drift-check"
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(out.exists())
 
     def test_a_requirements_file_that_is_not_read_fails_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

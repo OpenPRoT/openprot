@@ -89,8 +89,23 @@ new pin has to be added to the SBOM, or explained in `_KNOWN_FETCH_CALLS`, in
 the pull request that introduces it.
 
 The check does not see a download that a repository rule makes by running
-another program, a rule whose name the patterns do not match, or the
-repositories that other modules generate.
+another program, or a rule whose name the patterns do not match.
+
+A second check reads `MODULE.bazel.lock`, which lists every repository that
+Bazel generated, including those of other modules that no scan of this
+repository's files can see. Each generated repository that fetches code (a git,
+http or CIPD repository) must match an SBOM package by commit, SHA-256 or URL,
+or be on the list `_EXCLUDED_REPOS` in `presubmit/gen_sbom.py`. Every entry of
+that list states why the SBOM leaves the repositories out. An entry that excuses
+no repository fails the check, so the list cannot go stale. The list holds:
+
+- the Rust toolchain, rust-analyzer and bindgen from Pigweed's CIPD packages;
+- the probe-rs binaries and the libusb sources that come with module
+  dependencies, which no file of this repository refers to;
+- crates of the `crates` universe of the protobuf module and of Pigweed's
+  `crates_std` and `crates_no_std` universes that no `Cargo.lock` of this
+  repository lists. Whether to list them in the SBOM is open
+  ([#1129](https://github.com/OpenPRoT/openprot/issues/1129)).
 
 ## Verifying a release artifact
 
