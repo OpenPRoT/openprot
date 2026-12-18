@@ -29,8 +29,8 @@
 //! the hash of the PCRs and the nonce of the quote, and that the key of the
 //! second certificate, the FMC alias certificate, signed the quote. The
 //! order in which Caliptra hashes the bytes of the nonce differs between the
-//! emulator and the FPGA (see `//product/caliptra_mcu/chip/peripherals:pcr_quote`). The
-//! signature of the response starts in one chunk and ends in the next.
+//! emulator and the FPGA (see `//product/caliptra_mcu/chip/peripherals:pcr_quote`). Each
+//! chunk but the last fills an MCTP message.
 //!
 //! The test then starts a session. It sends `KEY_EXCHANGE` with an ECDH
 //! P-384 public key and checks that the key of the last certificate signed
@@ -39,7 +39,9 @@
 //! the `ResponderVerifyData` of the response. It sends `FINISH` in a secured
 //! message and derives the data secrets. In secured messages, it reads the
 //! signed `MEASUREMENTS` response in chunks, checks its signature, and sends
-//! `END_SESSION`. A secured message is the payload of an MCTP message of
+//! `END_SESSION`. These chunks are smaller, so that their secured messages
+//! fit in MCTP messages, and the signature starts in one chunk and ends in
+//! the next. A secured message is the payload of an MCTP message of
 //! type 6 (DSP0276 1.1.1 section 5): the session ID, the low two bytes of
 //! the sequence number, a length, the ciphertext and the tag. The plaintext
 //! is a length, the MCTP message type of SPDM and the SPDM message.
@@ -235,16 +237,23 @@ const CERTIFICATE_PORTION: u16 = 500;
 /// runtime alias certificates of Caliptra, and the leaf certificate.
 const CHAIN_CERTIFICATES: usize = 4;
 
-/// The `DataTransferSize` of the responder (`MAX_SPDM_MESSAGE` in
-/// `product/caliptra_mcu/spdm/platform.rs`) and of this requester: the
-/// largest SPDM message that they send or receive without chunks. In a
-/// session, the secured message of an SPDM message this long fills the 1032
-/// bytes that the responder's MCTP server accepts.
-const MAX_SPDM_MESSAGE: u32 = 1005;
+/// The largest MCTP message that the responder's MCTP server accepts or
+/// sends, without the message type (`MAX_MCTP_MESSAGE` in
+/// `product/caliptra_mcu/spdm/platform.rs`). Outside a session, the
+/// responder sends and accepts SPDM messages of this size without chunks.
+const MAX_MCTP_MESSAGE: usize = 1032;
 
-/// The `MaxSPDMmsgSize` of this requester: the largest SPDM message that it
-/// reads in chunks.
+/// The largest SPDM message that the responder sends or accepts in a session
+/// without chunks: the secured message of an SPDM message this long fills an
+/// MCTP message. The responder advertises it as its `DataTransferSize`.
+const MAX_SESSION_SPDM_MESSAGE: u32 = 1005;
+
+/// The `DataTransferSize` and `MaxSPDMmsgSize` of this requester: the
+/// largest SPDM message that it reads without chunks, and in chunks.
 const MAX_LARGE_SPDM_MESSAGE: u32 = 4096;
+
+/// The header of the first `CHUNK_RESPONSE` of a response.
+const FIRST_CHUNK_HEADER_LEN: usize = 16;
 
 /// `BaseAsymAlgo` bit for ECDSA with NIST P-384.
 const ECDSA_P384: u32 = 1 << 7;
@@ -528,7 +537,7 @@ impl<M: McuHwModel> Requester<M> {
         let mut request = vec![SPDM_12, GET_CAPABILITIES, 0, 0, 0, 0, 0, 0];
         let flags = ENCRYPT_CAP | MAC_CAP | KEY_EX_CAP | CHUNK_CAP;
         request.extend_from_slice(&flags.to_le_bytes());
-        request.extend_from_slice(&MAX_SPDM_MESSAGE.to_le_bytes());
+        request.extend_from_slice(&MAX_LARGE_SPDM_MESSAGE.to_le_bytes());
         request.extend_from_slice(&MAX_LARGE_SPDM_MESSAGE.to_le_bytes());
         let capabilities = self.exchange(&request);
         assert_eq!(
@@ -910,8 +919,16 @@ fn spdm_measurements_host_test() {
             | ALIAS_CERT_CAP,
         "responder capability flags"
     );
-    assert_eq!(u32_at(&response, 12), MAX_SPDM_MESSAGE, "DataTransferSize");
-    assert_eq!(u32_at(&response, 16), MAX_SPDM_MESSAGE, "MaxSPDMmsgSize");
+    assert_eq!(
+        u32_at(&response, 12),
+        MAX_SESSION_SPDM_MESSAGE,
+        "DataTransferSize"
+    );
+    assert_eq!(
+        u32_at(&response, 16) as usize,
+        MAX_MCTP_MESSAGE,
+        "MaxSPDMmsgSize"
+    );
 
     let response = algorithms;
     // ALGORITHMS:
@@ -1091,9 +1108,10 @@ fn spdm_measurements_host_test() {
         chunks
     );
     assert!(chunks.len() > 1, "MEASUREMENTS is sent in chunks");
-    assert!(
-        *chunks.last().unwrap() < SIGNATURE_LEN,
-        "the last chunk starts inside the signature"
+    assert_eq!(
+        FIRST_CHUNK_HEADER_LEN + chunks[0],
+        MAX_MCTP_MESSAGE,
+        "first CHUNK_RESPONSE length"
     );
     assert_eq!(
         &response[..2],
@@ -1342,6 +1360,15 @@ fn spdm_measurements_host_test() {
         chunks
     );
     assert!(chunks.len() > 1, "MEASUREMENTS is sent in chunks");
+    assert_eq!(
+        FIRST_CHUNK_HEADER_LEN + chunks[0],
+        MAX_SESSION_SPDM_MESSAGE as usize,
+        "first CHUNK_RESPONSE length in a session"
+    );
+    assert!(
+        *chunks.last().unwrap() < SIGNATURE_LEN,
+        "the last chunk starts inside the signature"
+    );
     assert_eq!(
         &response[..2],
         [SPDM_12, MEASUREMENTS],

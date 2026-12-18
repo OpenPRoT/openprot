@@ -76,17 +76,6 @@ use veer_spdm_aes_gcm::{CaliptraSpdmAesGcm, MessageKey, TAG_SIZE};
 /// message type.
 const MAX_MCTP_MESSAGE: usize = 1032;
 
-/// The bytes that a secured message over MCTP adds to its SPDM message
-/// (DSP0276 1.1.1 section 5, DSP0277 1.1.1 section 4.1): the session ID,
-/// sequence number and length (8), the application data length (2), the
-/// MCTP message type of SPDM (1) and the AES-256-GCM tag (16).
-const SECURED_MESSAGE_OVERHEAD: usize = 27;
-
-/// The largest SPDM message that the responder sends or receives without
-/// chunks: its `DataTransferSize`. In a session, the secured message of an
-/// SPDM message this long fills an MCTP message.
-const MAX_SPDM_MESSAGE: usize = MAX_MCTP_MESSAGE - SECURED_MESSAGE_OVERHEAD;
-
 const SHA384_SIZE: usize = 48;
 const SIGNATURE_SIZE: usize = 96;
 
@@ -366,8 +355,8 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
 }
 
 impl<C: MctpClient, S: CertificateStore> SpdmPal for VeerPal<'_, '_, C, S> {
-    /// The responder sends a large response in chunks. It accepts no large
-    /// request.
+    /// The responder sends a large response in chunks. It accepts no request
+    /// longer than an MCTP message.
     fn max_inbound_spdm_request_size(&self) -> usize {
         self.mtu()
     }
@@ -417,10 +406,9 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> SpdmPalIoTransport for VeerPal<
     fn now(&self) -> Milliseconds {
         Milliseconds((SystemClock::now() - self.start).as_millis() as u64)
     }
-    // The MCTP server accepts fewer bytes than the transport's own MTU, and
-    // a secured message is longer than its SPDM message.
+    // The MCTP server accepts fewer bytes than the transport's own MTU.
     fn mtu(&self) -> usize {
-        MAX_SPDM_MESSAGE
+        MAX_MCTP_MESSAGE
     }
     fn recv_request(&self) -> PalResult<Self::Io<'_>> {
         Ok(VeerIo {
