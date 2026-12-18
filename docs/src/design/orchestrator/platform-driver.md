@@ -1,10 +1,10 @@
-# Platform Driver and Board
+# Platform Driver and Product
 
 The [state machine](./orchestrator-machine.md) emits effects and the
 `PlatformDriver` executes each effect. On this page, platform means the
 `Platform` trait, the `PlatformDriver` that implements the trait in the
 orchestrator process, and the services the `PlatformDriver` calls. This page
-describes how the `PlatformDriver` executes each effect, and what a board
+describes how the `PlatformDriver` executes each effect, and what a product
 supplies so that the `PlatformDriver` can act on real hardware. The
 Verification Model describes the split between the state machine and the
 platform in
@@ -12,8 +12,8 @@ platform in
 [Platform Architecture](./orchestrator-platform.md) describes the services
 around the orchestrator process.
 
-A board, on this page, is the crate that binds the capability traits to the
-hardware of one [product](../../architecture.md#terminology). The
+A product crate, on this page, is the crate that binds the capability traits to
+the hardware of one [product](../../architecture.md#terminology). The
 `PlatformDriver` names no chip and no pin.
 
 ## One effect, from trigger to hardware
@@ -114,21 +114,21 @@ the `PlatformDriver` has executed `AuthenticateStageUpdate`. After the
 activation the `PlatformDriver` checks the activated image of a downstream
 device again before the next release of that device.
 
-## What a board supplies
+## What a product supplies
 
-A board crate builds the capability values and calls the `bring_up` function
+A product crate builds the capability values and calls the `bring_up` function
 with the chain, the device table, a `Board` value and the retry cap.
 `bring_up` returns the `Orchestrator` and the `PlatformDriver`, both built from
 the chain, so the state machine and the `PlatformDriver` hold the same
 component list.
 
 The device table is a `static` array of `DeviceConfig<R, P>`, where `R` is the
-board enum of reset lines and `P` the board enum of boot probes. Each row names
+product's enum of reset lines and `P` its enum of boot probes. Each row names
 the reset line, the boot checkpoints (probe and time window), the optional
 `ImageLayout` (slots and golden image), and the `ComponentAttrs`. The row index
-is the `ComponentId`. A board declares `const CHAIN = chain_of(&DEVICES)`, and
-`chain_of` checks the table during the build: the eRoT at index 0 and nowhere
-else, each `depends_on` naming an earlier row.
+is the `ComponentId`. A product crate declares `const CHAIN =
+chain_of(&DEVICES)`, and `chain_of` checks the table during the build: the eRoT
+at index 0 and nowhere else, each `depends_on` naming an earlier row.
 
 The eRoT row has no reset line and no checkpoints, because the orchestrator
 runs on the eRoT and never releases or walks the eRoT. The eRoT row carries an
@@ -136,15 +136,15 @@ runs on the eRoT and never releases or walks the eRoT. The eRoT row carries an
 eRoT.
 
 `Board<B, N>` holds a `ComponentWiring` per component and the parts that serve
-every component. The `BoardCapabilities` implementation of the board names the
-concrete type of each capability in a single place. A `ComponentWiring` keeps
-the reset, boot watch, SVN floor, update, trial and recovery parts of one
-component in one struct, and names the row of the component in the device
-table. The `bring_up` function checks at every boot that each
-`ComponentWiring` names the matching row, before the `PlatformDriver` releases
-a reset line.
+every component. The `BoardCapabilities` implementation of the product crate
+names the concrete type of each capability in a single place. A
+`ComponentWiring` keeps the reset, boot watch, SVN floor, update, trial and
+recovery parts of one component in one struct, and names the row of the
+component in the device table. The `bring_up` function checks at every boot that
+each `ComponentWiring` names the matching row, before the `PlatformDriver`
+releases a reset line.
 
-| Effect | What the `PlatformDriver` does | Board part | Ends |
+| Effect | What the `PlatformDriver` does | `Board` part | Ends |
 |---|---|---|---|
 | `ReadFirmware` | no work, because the crypto service reads the image for `VerifyFirmware` | none | inside `execute` |
 | `VerifyFirmware` | sends the check request for the flash region of the image to the crypto service, and sets a deadline for the check | `ImageLayout` of the row, `Board::verifier` | later, as `VerificationPassed` or `VerificationFailed` |
@@ -159,20 +159,20 @@ a reset line.
 | `LatchLockdown` | `LockdownLatch::latch` | `Board::lockdown` | inside `execute` |
 | `Report*` | `ReportSink::report` | `Board::report_sink` | inside `execute` |
 
-The board sets `ComponentWiring::svn_floor`, an `SvnFloorBinding`, to state who
-writes the slots and keeps the SVN floor of the component, whether the
-component is active or passive.
-`Erot(floor)` means the eRoT writes the slots of the component and keeps the
-SVN floor of the component. The `PlatformDriver` compares the SVN at boot. On
-`CommitSvnFloor` the `PlatformDriver` first re-syncs the slots, copying the
-confirmed image into the slot the component did not boot, and then advances
-the SVN floor. `SelfManaged` means the component writes its slots and keeps its
-SVN floor, so the eRoT compares no SVN and `CommitSvnFloor` neither re-syncs a
-slot nor advances an SVN floor for that component.
+The product crate sets `ComponentWiring::svn_floor`, an `SvnFloorBinding`, to
+state who writes the slots and keeps the SVN floor of the component, whether the
+component is active or passive. `Erot(floor)` means the eRoT writes the slots of
+the component and keeps the SVN floor of the component. The `PlatformDriver`
+compares the SVN at boot. On `CommitSvnFloor` the `PlatformDriver` first
+re-syncs the slots, copying the confirmed image into the slot the component did
+not boot, and then advances the SVN floor. `SelfManaged` means the component
+writes its slots and keeps its SVN floor, so the eRoT compares no SVN and
+`CommitSvnFloor` neither re-syncs a slot nor advances an SVN floor for that
+component.
 
-A board may wire `()` for a capability whose hardware the board lacks.
-`LockdownLatch` has no `()` implementation, so every board names the safe
-state that `LockdownLatch::latch` sets.
+A product crate may wire `()` for a capability whose hardware the product lacks.
+`LockdownLatch` has no `()` implementation, so every product crate names the
+safe state that `LockdownLatch::latch` sets.
 
 ## Where a capability runs
 
@@ -184,13 +184,13 @@ the IPC deadline. A long call, an image check or a restore, sends the request
 and returns. `AsyncTransaction` in `util/ipc` starts, collects and cancels such
 a request on a kernel channel.
 
-The board chooses per capability which task owns the hardware, through the
-type the `BoardCapabilities` implementation names. The process layout in
-`system.json5` gives each peripheral to the process the board chose.
+The product crate chooses per capability which task owns the hardware, through
+the type the `BoardCapabilities` implementation names. The process layout in
+`system.json5` gives each peripheral to the process the product crate chose.
 
 ## Boot and update entry points
 
-1. The board crate builds the capability values and calls the `bring_up`
+1. The product crate builds the capability values and calls the `bring_up`
    function, which returns the `Orchestrator` and the `PlatformDriver`.
 2. `settle_self_update_at_boot` reads the self-update session and dispatches
    the event for the state of the session, for example `SelfTrialBooted`,
@@ -236,7 +236,7 @@ send the check for the candidate after `AuthenticateStageUpdate`, the request
 that `ActivateUpdate` and `DiscardStaged` send to the Firmware Device, or the
 event that answers the request.
 
-The board supplies a byte reader in `ComponentWiring::image`, so no code
+The product crate supplies a byte reader in `ComponentWiring::image`, so no code
 derives the region to check from `ImageLayout`. `Recovery::restore` returns
 `RestoreOutcome::Restored` without the source, so the `PlatformDriver` cannot
 tell whether the component now runs the golden image. Whether a fallback boots
@@ -266,9 +266,9 @@ The `PlatformDriver` compares no SVN with the SVN floor during
 `VerifyFirmware`, and the verify status of the crypto service carries no SVN
 and no measurement.
 
-No board passes an `ImageLayout` for the eRoT row, and the self-update path
-does not read the layout. `Board::self_update` is an `Option`, so a board can
-build without a self-update.
+No product crate passes an `ImageLayout` for the eRoT row, and the self-update
+path does not read the layout. `Board::self_update` is an `Option`, so a product
+crate can build without a self-update.
 
 With a slot re-sync queued, `CommitSvnFloor` returns `Ok` before the SVN floor
 write, and a failed write sends only a `Report`.
@@ -276,9 +276,9 @@ write, and a failed write sends only a `Report`.
 Firmware Device answers the Update Agent while the re-sync and the SVN floor
 write are pending.
 
-No code checks that the capability types of a board and the process layout in
-`system.json5` agree, so a mismatch shows only at runtime, as an access fault
-or as a request on a channel that no task serves.
+No code checks that the capability types of a product crate and the process
+layout in `system.json5` agree, so a mismatch shows only at runtime, as an
+access fault or as a request on a channel that no task serves.
 
 No capability carries `SignAttestation`, so the `PlatformDriver` returns
 `EffectError` for the effect, and an attestation challenge ends in `Locked`.

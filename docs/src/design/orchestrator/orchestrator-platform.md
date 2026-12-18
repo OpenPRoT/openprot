@@ -7,7 +7,7 @@ they sequence is that page's subject, not this one's. The platform is
 everything around that core: the sensors that feed it events and the
 actuators that carry out its effects. This page describes that half —
 the layers inside the orchestrator process, the platform services it
-calls, the board device table, and the fail-safe rules at the
+calls, the product device table, and the fail-safe rules at the
 responsibility boundary.
 
 ## Structure
@@ -17,15 +17,15 @@ At the core sits the [state machine](./orchestrator-machine.md)
 (verification results, boot signals, update requests, timeouts) and
 emits effects (verify this image, release that reset, restore golden
 image), performing no I/O itself. It is the policy half, not part of
-the platform. The platform contributes two board-agnostic layers
+the platform. The platform contributes two product-agnostic layers
 inside the orchestrator process:
 
 - **Device capabilities** (`services/orchestrator/capabilities`) — the narrow contracts
   the state machine's effects are executed against, e.g. `BootControl`
   (hold a device in reset / release it). HAL bindings live in
   `services/orchestrator/adapters/hal`.
-- **Board device table** (`services/orchestrator/config`, schema; values in
-  the board crate, see [Platform Driver and Board](./platform-driver.md)) —
+- **Product device table** (`services/orchestrator/config`, schema; values in
+  the product crate, see [Platform Driver and Product](./platform-driver.md)) —
   declares the managed devices: reset signal, boot checkpoints and windows,
   commit policy. Validated at compile time, so a malformed table is a build
   error.
@@ -39,8 +39,8 @@ Two rules follow:
 
 - **Decide *what*, never *how*.** The orchestrator says "hold device 3
   in reset" — not "drive GPIO pin 14 low." The pin-to-device mapping lives
-  in the board device table; the register access lives in the HAL behind
-  the capability traits. Porting to a new board means a new table and HAL,
+  in the product device table; the register access lives in the HAL behind
+  the capability traits. Porting to a new product means a new table and HAL,
   zero policy changes.
 - **Protection survives its crash.** The SPI monitor filters flash traffic
   in hardware, on its own; the orchestrator only loads its rules at
@@ -51,7 +51,7 @@ Two rules follow:
 
 ```mermaid
 flowchart TB
-    TABLE["Board device table<br/>target/&lt;chip&gt;/board<br/>(pure data, board-owned)"]
+    TABLE["Product device table<br/>product/&lt;class&gt;/&lt;product&gt;<br/>(pure data, product-owned)"]
     BMC["Platform management<br/>(BMC / host)"]
 
     subgraph ORCH["Orchestrator&nbsp;(one&nbsp;process)"]
@@ -115,7 +115,7 @@ flowchart TB
     %% IPC edges in blue; indices count every link above in source order, invisible ~~~ links included
     linkStyle 7,8,9,10,11,12,13,14,15,16,17,22,23 stroke:#1f6feb,stroke-width:2.5px
 
-    %% all plain nodes outside the box are platform services: own tasks, shared, board-wired
+    %% all plain nodes outside the box are platform services: own tasks, shared, product-wired
     classDef svc fill:#eef6ee,stroke:#7a9a7a
     class NET,CRYPTO,STORE,SPI,RST,GPIO svc
     classDef legend fill:#f7f7f7,stroke:#999,stroke-dasharray:4 3
