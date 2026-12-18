@@ -332,7 +332,7 @@ fn decide_from_the_recovery_status_read_to_the_activation_write_returns_the_tran
 }
 
 #[test]
-fn decide_with_an_observation_the_phase_does_not_accept_returns_sequence_ended() {
+fn decide_with_an_observation_the_phase_does_not_accept_returns_inconsistent() {
     let index = RecoveryImageIndex::new(0).expect("index 0 is a valid image index");
     let access = AgentError::Access {
         command: RecoveryCommand::RecoveryStatus,
@@ -352,7 +352,7 @@ fn decide_with_an_observation_the_phase_does_not_accept_returns_sequence_ended()
         let transition = from_source(&source).decide(phase, observation);
         let expected = Transition {
             next: Phase::EndedWithError,
-            result: Err(SequenceError::SequenceEnded),
+            result: Err(SequenceError::Inconsistent),
         };
         assert_eq!(transition, expected, "phase {phase:?}");
     }

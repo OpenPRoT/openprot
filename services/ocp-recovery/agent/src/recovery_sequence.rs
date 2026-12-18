@@ -231,14 +231,14 @@ pub enum SequenceError<E> {
     /// The Device requests the image at this index in `RECOVERY_STATUS` after
     /// as many activations as the [`MaxActivationCount`] limit allows.
     ActivationLimit(RecoveryImageIndex),
+    /// A step got a result that the phase does not accept, or a push step
+    /// found no stored push, which means a bug in [`RecoverySequence`].
+    /// The step ends the sequence with `Inconsistent` and may have made an
+    /// access in the same call. Every later step returns
+    /// [`SequenceError::SequenceEnded`] without an access.
+    Inconsistent,
     /// An earlier step ended the sequence with an error. A step after that
     /// error makes no access and returns `SequenceEnded`.
-    ///
-    /// A bug in [`RecoverySequence`] also ends the sequence with
-    /// `SequenceEnded`: the step gets an answer that the phase cannot produce,
-    /// as when a push step finds no stored push. The step that finds the bug
-    /// may have made an access in the same call. The caller made no mistake,
-    /// and every later step returns `SequenceEnded` without an access.
     SequenceEnded,
 }
 
@@ -275,6 +275,9 @@ impl<E: core::fmt::Display> core::fmt::Display for SequenceError<E> {
                     "activation limit reached at the request for index {}",
                     index.get()
                 )
+            }
+            Self::Inconsistent => {
+                f.write_str("a bug in RecoverySequence: a step got a result that the phase does not accept")
             }
             Self::SequenceEnded => f.write_str("the sequence has ended"),
         }
@@ -382,7 +385,7 @@ impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for SequenceEr
 /// `EndedWithError` makes no access and returns `SequenceEnded`.
 ///
 /// For an observation that the phase does not accept, `decide` ends the
-/// sequence as [`SequenceError::SequenceEnded`] describes.
+/// sequence with [`SequenceError::Inconsistent`].
 ///
 /// In `ConfirmRecoveryCtrl(ActivateRecoveryImage)`, `decide` raises the
 /// activation count when the `DEVICE_STATUS` read reports no protocol error,
@@ -614,16 +617,18 @@ impl<'a> RecoverySequence<'a> {
     ///   image whose size [`FifoImagePush::new`] refuses.
     /// - [`SequenceError::ActivationLimit`]: the Device requests an image
     ///   after as many activations as the [`MaxActivationCount`] limit allows.
+    /// - [`SequenceError::Inconsistent`]: a step gets a result that the phase
+    ///   does not accept, or a push step finds no stored push, which means a
+    ///   bug in [`RecoverySequence`].
     /// - [`SequenceError::SequenceEnded`]: an earlier step ended the
-    ///   sequence with an error, or a bug in [`RecoverySequence`] ends the
-    ///   sequence, as the variant describes.
+    ///   sequence with an error.
     ///
     /// After an error the next step repeats the access that failed, except
     /// after [`SequenceError::MissingCapabilities`],
     /// [`SequenceError::Protocol`], [`SequenceError::NoImageForIndex`],
-    /// [`SequenceError::ImageSize`], [`SequenceError::ActivationLimit`], a
-    /// [`SequenceError::Push`] that ends the push,
-    /// [`SequenceError::RegisterAtActivation`], and a
+    /// [`SequenceError::ImageSize`], [`SequenceError::ActivationLimit`],
+    /// [`SequenceError::Inconsistent`], a [`SequenceError::Push`] that ends
+    /// the push, [`SequenceError::RegisterAtActivation`], and a
     /// [`SequenceError::Register`] from the `DEVICE_STATUS` read after a
     /// `RECOVERY_CTRL` write without the activation. These errors end the
     /// sequence, and every later step returns
@@ -694,8 +699,8 @@ impl<'a> RecoverySequence<'a> {
     /// Makes the access that `action` names and returns the observation.
     /// `execute` returns `Observation::NoAccess` for `None`. For
     /// `Action::StepPush` without a stored push, `execute` also returns
-    /// `NoAccess`, and `decide` then ends the sequence as
-    /// [`SequenceError::SequenceEnded`] describes. No other function of the
+    /// `NoAccess`, and `decide` then ends the sequence with
+    /// [`SequenceError::Inconsistent`]. No other function of the
     /// sequence reads or writes a register or looks up an image.
     fn execute<R: RegisterAccess>(
         &mut self,
