@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the source SBOM generator."""
 
+import base64
 import hashlib
 import json
 import os
@@ -435,7 +436,602 @@ class LockfileCoverageTest(unittest.TestCase):
                 gen_sbom.list_tracked_files(Path(tmp))
 
 
+_PIGWEED_PATCH = "third_party/pigweed/channel_respond_after_read.patch"
+_MCU_PATCH = "third_party/caliptra/caliptra-mcu-sw/emulator_i3c_recovery_fifo.patch"
+_SW_PATCH = "third_party/caliptra/caliptra-sw/caliptra_sw_rustcrypto.patch"
+_DEVBUNDLE_INTEGRITY = "sha256-LGKvET6WY+P4kwrZMSnkBrkqxS1f/ES/rmkPBQmfnwg="
+_DEVBUNDLE_SHA256 = base64.b64decode(_DEVBUNDLE_INTEGRITY[len("sha256-") :]).hex()
+
+_MODULE_BAZEL = f"""\
+# Comment with (unbalanced parentheses
+git_override(
+    module_name = "pigweed",
+    commit = "4b642c8c361dda7a3cc0cfe384d17287d8cbe05b",
+    patch_strip = 1,
+    patches = [
+        "//third_party/pigweed:channel_respond_after_read.patch",
+    ],
+    remote = "https://pigweed.googlesource.com/pigweed/pigweed",
+)
+
+git_override(
+    module_name = "ureg",
+    commit = "4762ed5eef323a4267720a6b6da287c88738f901",
+    remote = "https://github.com/chipsalliance/caliptra-ureg",
+)
+
+archive_override(
+    module_name = "opentitan_devbundle",
+    integrity = "{_DEVBUNDLE_INTEGRITY}",
+    url = "https://github.com/lowRISC/opentitan/releases/download/devbundle-2026-06-02-1/devbundle.tar.xz",
+)
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "caliptra_fpga_bitstream",
+    downloaded_file_path = "caliptra-bitstream.pdi",
+    sha256 = "bb4892661af8769104694e5bd307a993264460a286437e0d8bc3b2f1de60173d",
+    urls = ["https://storage.googleapis.com/caliptra-github-ci-bitstreams/v1/a2cd177353b7f06170766f367743b98c900b1d7b/runtime_a2cd177.pdi"],
+)
+
+http_file(
+    name = "caliptra_ss_otp_ctrl_mmap",
+    sha256 = "1c9dad8e3bf3b114ac55a81abcd692076f48c0c91a9519972725c1d284ecb033",
+    urls = ["https://raw.githubusercontent.com/chipsalliance/caliptra-ss/726db5ba926ec523f72962d8703d605fdd479ec9/src/fuse_ctrl/data/otp_ctrl_mmap.hjson"],
+)
+"""
+
+_PAC_BZL = """\
+load("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+def _impl(module_ctx):
+    http_archive(
+        name = "vcell",
+        urls = ["https://crates.io/api/v1/crates/vcell/0.1.2/download"],
+        sha256 = "876e32dcadfe563a4289e994f7cb391197f362b6315dc45e8ba4aa6f564a4b3c",
+    )
+
+    git_repository(
+        name = "ast1060_pac",
+        remote = "https://github.com/AspeedTech-BMC/ast1060-pac.git",
+        commit = "35ce8190e9b40deff918300b69d23079ca15a3f4",
+    )
+"""
+
+_CALIPTRA_EXTENSIONS = """\
+def _caliptra_repos_impl(module_ctx):
+    git_repository(
+        name = "caliptra_mcu_sw",
+        commit = CALIPTRA_VERSIONS["caliptra_mcu_sw"],
+        remote = "https://github.com/chipsalliance/caliptra-mcu-sw",
+        patches = [
+            # Lets a host test fill and drain the FIFO (see //product/x)
+            "//third_party/caliptra/caliptra-mcu-sw:emulator_i3c_recovery_fifo.patch",
+        ],
+    )
+    git_repository(
+        name = "caliptra_sw",
+        commit = CALIPTRA_VERSIONS["caliptra_sw"],
+        remote = "https://github.com/chipsalliance/caliptra-sw",
+        patches = [
+            "//third_party/caliptra/caliptra-sw:caliptra_sw_rustcrypto.patch",
+        ],
+    )
+"""
+
+_CALIPTRA_VERSIONS = """\
+CALIPTRA_VERSIONS = {
+    "caliptra_cfi": "72c75dc70cde4120a9ce149d4f5cb21621399958",
+    "caliptra_dpe": "f2b7121b69aa2bd05e69cee57f7a6993a07e5fef",
+    "caliptra_mcu_sw": "47d6c1bda2389583ff514eb5990233b3c89b6812",
+    "caliptra_sw": "757b7445b18483d624612f03b195cbff2b415963",
+    "release_tag": "",
+    "ureg": "4762ed5eef323a4267720a6b6da287c88738f901",
+}
+"""
+
+_HSM_BZL = """\
+def _hsm_repos():
+    http_archive(
+        name = "cloud_kms_hsm",
+        url = "https://github.com/GoogleCloudPlatform/kms-integrations/releases/download/pkcs11-v1.8/libkmsp11-1.8-linux-amd64.tar.gz",
+        sha256 = "3b932f22a8abb631442c3276e9c309554c81855526b74fbc9edaddcb57a557f7",
+    )
+"""
+
+_QEMU_BZL = """\
+def _qemu_opentitan_repos():
+    QEMU_VERSION = "v10.2.0-2026-06-14"
+
+    url = "/".join([
+        "https://github.com/lowRISC/qemu/releases/download",
+        QEMU_VERSION,
+        "qemu-ot-earlgrey-{}-x86_64-unknown-linux-gnu.tar.gz".format(QEMU_VERSION),
+    ])
+
+    http_archive(
+        name = "qemu_opentitan_src",
+        url = url,
+        sha256 = "0162acd6a5d262669910592304cd7771a4b4944889305357a22dcf10706dab36",
+        patch_cmds = ["touch {}".format(_ARCHIVE_MARKER_FILE)],
+    )
+"""
+
+_REQUIREMENTS = """\
+#    pip-compile --generate-hashes --output-file=requirements.txt requirements.in
+#
+hjson==3.1.0 \\
+    --hash=sha256:55af475a27cf83a7969c808399d7bccdec8fb836a07ddbd574587593b9cdcf75 \\
+    --hash=sha256:65713cdcf13214fb554eb8b4ef803419733f4f5e551047c9b711098ab7186b89
+    # via -r requirements.in
+pyelftools==0.29 \\
+    --hash=sha256:519f38cf412f073b2d7393aa4682b0190fa901f7c3fa0bff2b82d537690c7fc1
+    # via -r requirements.in
+"""
+
+_VENDORED_MD = """\
+# Vendored RTL Constants
+
+**Upstream commit:** `76d47da22f2310207ae72224f3835969f5a6d274`
+"""
+
+_REPO_FILES = {
+    "MODULE.bazel": _MODULE_BAZEL,
+    "third_party/ast1060_pac.bzl": _PAC_BZL,
+    "third_party/caliptra/extensions.bzl": _CALIPTRA_EXTENSIONS,
+    "third_party/caliptra/versions.bzl": _CALIPTRA_VERSIONS,
+    "third_party/hsm/extensions.bzl": _HSM_BZL,
+    "third_party/qemu/extensions.bzl": _QEMU_BZL,
+    "third_party/qemu/requirements.txt": _REQUIREMENTS,
+    "third_party/opentitan_rtl/VENDORED_FROM.md": _VENDORED_MD,
+    _PIGWEED_PATCH: "pigweed patch",
+    _MCU_PATCH: "mcu patch",
+    _SW_PATCH: "sw patch",
+}
+
+
+# What check_fetch_calls should find in _REPO_FILES. Tests swap it in for the
+# table of the real repository.
+_FIXTURE_FETCH_CALLS = {
+    "MODULE.bazel": {
+        "archive_override": 1,
+        "git_override": 2,
+        "http_file": 2,
+        "use_repo_rule": 1,
+    },
+    "third_party/ast1060_pac.bzl": {"git_repository": 1, "http_archive": 1},
+    "third_party/caliptra/extensions.bzl": {"git_repository": 2},
+    "third_party/hsm/extensions.bzl": {"http_archive": 1},
+    "third_party/qemu/extensions.bzl": {"http_archive": 1},
+}
+
+
+def _use_fixture_fetch_calls(test: unittest.TestCase) -> None:
+    patcher = mock.patch.object(gen_sbom, "_KNOWN_FETCH_CALLS", _FIXTURE_FETCH_CALLS)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _write_repo(root: Path, files=_REPO_FILES) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _by_name(packages):
+    return {p.name: p for p in packages}
+
+
+class CallBodiesTest(unittest.TestCase):
+    def test_nested_parentheses_comments_and_strings_do_not_end_a_call(self):
+        text = (
+            "other(1)\n"
+            "rule(\n"
+            '    a = "x)y",  # ) in a comment\n'
+            '    b = fn("z", (1, 2)),\n'
+            ")\n"
+        )
+        (body,) = gen_sbom._call_bodies(text, "rule")
+        self.assertIn('b = fn("z", (1, 2))', body)
+
+    def test_comment_lines_and_other_names_are_not_calls(self):
+        text = '# rule(a = "x")\nmy_rule(a = "y")\nrule = 1\n'
+        self.assertEqual(gen_sbom._call_bodies(text, "rule"), [])
+
+    def test_unbalanced_call_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "unbalanced"):
+            gen_sbom._call_bodies('rule(a = "x"', "rule")
+
+
+class ModulePinsTest(unittest.TestCase):
+    def _pins(self, root=None):
+        return _by_name(gen_sbom.module_pins(_MODULE_BAZEL, root))
+
+    def test_git_overrides(self):
+        pins = self._pins()
+        pigweed, ureg = pins["pigweed"], pins["ureg"]
+        self.assertEqual(
+            pigweed.download_location,
+            "git+https://pigweed.googlesource.com/pigweed/pigweed"
+            "@4b642c8c361dda7a3cc0cfe384d17287d8cbe05b",
+        )
+        self.assertEqual(
+            pigweed.purl, "pkg:generic/pigweed@4b642c8c361dda7a3cc0cfe384d17287d8cbe05b"
+        )
+        self.assertEqual(
+            ureg.purl,
+            "pkg:github/chipsalliance/caliptra-ureg"
+            "@4762ed5eef323a4267720a6b6da287c88738f901",
+        )
+        self.assertIsNone(ureg.comment)
+
+    def test_patch_hashes_come_from_the_patch_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_repo(Path(tmp))
+            pigweed = self._pins(Path(tmp))["pigweed"]
+        self.assertIn(_PIGWEED_PATCH, pigweed.comment)
+        self.assertIn(_sha256("pigweed patch"), pigweed.comment)
+
+    def test_patch_hash_is_unknown_without_a_repo_root(self):
+        self.assertIn("sha256 unknown", self._pins()["pigweed"].comment)
+
+    def test_archive_override_decodes_the_integrity_hash(self):
+        devbundle = self._pins()["opentitan-devbundle"]
+        self.assertEqual(devbundle.sha256, _DEVBUNDLE_SHA256)
+        self.assertEqual(devbundle.version, "devbundle-2026-06-02-1")
+        self.assertTrue(devbundle.download_location.endswith("devbundle.tar.xz"))
+
+    def test_other_integrity_algorithms_are_an_error(self):
+        text = (
+            'archive_override(module_name = "m", integrity = "sha512-AA==", url = "u")'
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported integrity"):
+            gen_sbom.module_pins(text, None)
+
+    def test_http_files_are_versioned_by_the_commit_in_the_url(self):
+        pins = self._pins()
+        bitstream = pins["caliptra_fpga_bitstream"]
+        self.assertEqual(bitstream.version, "a2cd177353b7f06170766f367743b98c900b1d7b")
+        self.assertTrue(bitstream.sha256.startswith("bb489266"))
+        mmap = pins["caliptra_ss_otp_ctrl_mmap"]
+        self.assertEqual(mmap.version, "726db5ba926ec523f72962d8703d605fdd479ec9")
+
+    def test_missing_field_is_an_error(self):
+        text = 'git_override(module_name = "x", remote = "https://example.com/x")'
+        with self.assertRaisesRegex(ValueError, "commit"):
+            gen_sbom.module_pins(text, None)
+
+    def test_http_file_without_urls_is_an_error(self):
+        text = 'http_file(name = "x", sha256 = "00")'
+        with self.assertRaisesRegex(ValueError, "no urls"):
+            gen_sbom.module_pins(text, None)
+
+
+class OtherPinsTest(unittest.TestCase):
+    def test_pac_and_vcell(self):
+        pins = _by_name(gen_sbom.ast1060_pac_pins(_PAC_BZL))
+        self.assertEqual(
+            pins["ast1060-pac"].purl,
+            "pkg:github/aspeedtech-bmc/ast1060-pac"
+            "@35ce8190e9b40deff918300b69d23079ca15a3f4",
+        )
+        self.assertEqual(pins["vcell"].purl, "pkg:cargo/vcell@0.1.2")
+        self.assertTrue(pins["vcell"].sha256.startswith("876e32dc"))
+
+    def test_caliptra_repos_use_the_commits_in_versions_bzl(self):
+        pins = _by_name(
+            gen_sbom.caliptra_pins(_CALIPTRA_EXTENSIONS, _CALIPTRA_VERSIONS, None)
+        )
+        self.assertEqual(set(pins), {"caliptra-sw", "caliptra-mcu-sw"})
+        self.assertEqual(
+            pins["caliptra-sw"].version, "757b7445b18483d624612f03b195cbff2b415963"
+        )
+        self.assertEqual(
+            pins["caliptra-mcu-sw"].download_location,
+            "git+https://github.com/chipsalliance/caliptra-mcu-sw"
+            "@47d6c1bda2389583ff514eb5990233b3c89b6812",
+        )
+        self.assertIn(_MCU_PATCH, pins["caliptra-mcu-sw"].comment)
+
+    def test_new_caliptra_versions_key_is_an_error(self):
+        versions = _CALIPTRA_VERSIONS.replace(
+            '"release_tag"', '"caliptra_new": "abc",\n    "release_tag"'
+        )
+        with self.assertRaisesRegex(ValueError, "caliptra_new"):
+            gen_sbom.caliptra_pins(_CALIPTRA_EXTENSIONS, versions, None)
+
+    def test_caliptra_repo_without_a_pinned_commit_is_an_error(self):
+        text = 'git_repository(name = "x", remote = "https://github.com/a/b")'
+        with self.assertRaisesRegex(ValueError, "no pinned commit"):
+            gen_sbom.caliptra_pins(text, _CALIPTRA_VERSIONS, None)
+
+    def test_hsm_library(self):
+        (hsm,) = gen_sbom.hsm_pin(_HSM_BZL)
+        self.assertEqual(hsm.version, "pkcs11-v1.8")
+        self.assertTrue(hsm.sha256.startswith("3b932f22"))
+
+    def test_qemu_url_is_assembled_from_its_pieces(self):
+        (qemu,) = gen_sbom.qemu_pin(_QEMU_BZL)
+        self.assertEqual(qemu.version, "v10.2.0-2026-06-14")
+        self.assertEqual(
+            qemu.download_location,
+            "https://github.com/lowRISC/qemu/releases/download/v10.2.0-2026-06-14/"
+            "qemu-ot-earlgrey-v10.2.0-2026-06-14-x86_64-unknown-linux-gnu.tar.gz",
+        )
+        self.assertTrue(qemu.sha256.startswith("0162acd6"))
+
+    def test_qemu_without_a_version_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "QEMU version"):
+            gen_sbom.qemu_pin("http_archive(name = 'x')")
+
+    def test_python_pins_record_every_allowed_hash(self):
+        pins = _by_name(gen_sbom.python_pins(_REQUIREMENTS))
+        self.assertEqual(set(pins), {"hjson", "pyelftools"})
+        self.assertEqual(pins["hjson"].purl, "pkg:pypi/hjson@3.1.0")
+        self.assertIn("2 allowed hashes", pins["hjson"].comment)
+        self.assertIn("1 allowed hashes", pins["pyelftools"].comment)
+
+    def test_vendored_opentitan_commit(self):
+        (opentitan,) = gen_sbom.vendored_opentitan(_VENDORED_MD)
+        self.assertEqual(
+            opentitan.purl,
+            "pkg:github/lowrisc/opentitan@76d47da22f2310207ae72224f3835969f5a6d274",
+        )
+
+    def test_vendored_file_without_a_commit_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "no upstream commit"):
+            gen_sbom.vendored_opentitan("# nothing here\n")
+
+    def test_pin_packages_reads_every_pin_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_repo(Path(tmp))
+            names = {p.name for p in gen_sbom.pin_packages(Path(tmp))}
+        self.assertEqual(
+            names,
+            {
+                "pigweed",
+                "ureg",
+                "opentitan-devbundle",
+                "caliptra_fpga_bitstream",
+                "caliptra_ss_otp_ctrl_mmap",
+                "ast1060-pac",
+                "vcell",
+                "caliptra-sw",
+                "caliptra-mcu-sw",
+                "cloud_kms_hsm",
+                "qemu-opentitan",
+                "hjson",
+                "pyelftools",
+                "opentitan",
+            },
+        )
+
+
+class DriftGuardTest(unittest.TestCase):
+    def setUp(self):
+        _use_fixture_fetch_calls(self)
+
+    def _files(self):
+        return {
+            name: text
+            for name, text in _REPO_FILES.items()
+            if name.endswith((".bzl", "MODULE.bazel"))
+        }
+
+    def test_the_known_fetch_rules_pass(self):
+        gen_sbom.check_fetch_calls(self._files())
+
+    def test_a_fetch_rule_in_a_new_file_is_an_error(self):
+        files = self._files() | {"third_party/new.bzl": "    http_archive(\n    )\n"}
+        with self.assertRaisesRegex(ValueError, "third_party/new.bzl"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_a_new_kind_of_rule_in_a_known_file_is_an_error(self):
+        files = self._files()
+        files["MODULE.bazel"] += 'new_thing_repository(name = "new")\n'
+        with self.assertRaisesRegex(ValueError, "new_thing_repository"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_an_extra_fetch_rule_in_a_known_file_is_an_error(self):
+        files = self._files()
+        files["MODULE.bazel"] += 'http_file(name = "new", sha256 = "0", urls = [])\n'
+        with self.assertRaisesRegex(ValueError, "MODULE.bazel"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_a_removed_fetch_rule_is_an_error(self):
+        files = self._files()
+        files["third_party/hsm/extensions.bzl"] = "# no fetches\n"
+        with self.assertRaisesRegex(ValueError, "hsm"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_a_registry_flag_in_bazelrc_is_an_error(self):
+        files = self._files() | {".bazelrc": "build --registry=https://example.com\n"}
+        with self.assertRaisesRegex(ValueError, "--registry"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_a_download_in_a_repository_rule_is_an_error(self):
+        files = self._files() | {
+            "third_party/repo.bzl": "    repository_ctx.download(url = 'u')\n"
+        }
+        with self.assertRaisesRegex(ValueError, r"\.download"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_loads_and_comments_are_not_fetch_calls(self):
+        files = self._files() | {
+            "third_party/other.bzl": (
+                'load("//x:http.bzl", "http_archive")\n'
+                '# http_archive(name = "x")\n'
+                'x = "http_archive("\n'
+            )
+        }
+        gen_sbom.check_fetch_calls(files)
+
+    def test_the_error_says_what_to_do(self):
+        files = self._files() | {"third_party/new.bzl": "http_archive(\n)\n"}
+        with self.assertRaisesRegex(ValueError, "_KNOWN_FETCH_CALLS"):
+            gen_sbom.check_fetch_calls(files)
+
+    def test_scan_outside_a_git_checkout_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "skip-lockfile-check"):
+                gen_sbom._fetch_scan_files(Path(tmp))
+
+
+class FetchCallsTest(unittest.TestCase):
+    def test_rules_are_matched_by_pattern(self):
+        text = "".join(
+            f"{rule}(\n    name = 'x',\n)\n"
+            for rule in (
+                "new_git_repository",
+                "new_local_repository",
+                "crates_repository",
+                "http_jar",
+                "http_deb",
+            )
+        )
+        self.assertEqual(
+            gen_sbom.fetch_calls("deps.bzl", text),
+            {
+                "new_git_repository": 1,
+                "new_local_repository": 1,
+                "crates_repository": 1,
+                "http_jar": 1,
+                "http_deb": 1,
+            },
+        )
+
+    def test_overrides_are_matched_by_pattern_in_module_bazel(self):
+        text = "multiple_version_override(\n)\nfuture_override(\n)\n"
+        self.assertEqual(
+            gen_sbom.fetch_calls("MODULE.bazel", text),
+            {"multiple_version_override": 1, "future_override": 1},
+        )
+
+    def test_a_function_that_ends_in_override_is_not_a_rule_outside_module_bazel(self):
+        text = 'key = get_override(ctx, "attr.key", kwargs)\nget_override(a)\n'
+        self.assertEqual(gen_sbom.fetch_calls("signing.bzl", text), {})
+
+    def test_rule_definitions_and_rule_loads_are_found(self):
+        text = (
+            "my_repo = repository_rule(\n    implementation = _impl,\n)\n"
+            "ext = module_extension(\n    implementation = _impl,\n)\n"
+            'http_file = use_repo_rule("//x:http.bzl", "http_file")\n'
+        )
+        self.assertEqual(
+            gen_sbom.fetch_calls("ext.bzl", text),
+            {"repository_rule": 1, "module_extension": 1, "use_repo_rule": 1},
+        )
+
+    def test_downloads_inside_a_repository_rule_are_found(self):
+        text = (
+            "def _impl(repository_ctx):\n"
+            '    repository_ctx.download(url = "https://x", output = "y")\n'
+            '    rctx.download_and_extract(url = "https://x")\n'
+            '    # repository_ctx.download(url = "commented out")\n'
+        )
+        self.assertEqual(
+            gen_sbom.fetch_calls("repo.bzl", text),
+            {".download": 1, ".download_and_extract": 1},
+        )
+
+    def test_build_workspace_and_overlay_files_are_scanned(self):
+        text = 'http_archive(\n    name = "x",\n)\n'
+        for path in (
+            "BUILD",
+            "a/BUILD.bazel",
+            "third_party/x.BUILD",
+            "third_party/x.BUILD.bazel",
+            "third_party/BUILD.qemu.bazel",
+            "third_party/caliptra/WORKSPACE",
+            "WORKSPACE.bzlmod",
+            "a/MODULE.bazel",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(gen_sbom.fetch_calls(path, text), {"http_archive": 1})
+
+    def test_other_files_are_not_scanned(self):
+        text = "http_archive(\n)\nrepository_ctx.download(\n)\n--registry=x\n"
+        for path in ("README.md", "a/script.sh", "a/lib.rs", "Cargo.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(gen_sbom.fetch_calls(path, text), {})
+
+    def test_bazelrc_flags_that_change_where_code_comes_from_are_found(self):
+        text = (
+            "build --registry=https://example.com/registry\n"
+            "build:ci --override_repository=qemu=/opt/qemu\n"
+            "build --override_module=foo=/src/foo\n"
+            "build --distdir=/mnt/dist\n"
+            "build --distdir=/mnt/other\n"
+            "# build --registry=https://commented.out\n"
+            "build --config=release  # --registry in a trailing comment\n"
+            "build --keep_going\n"
+        )
+        for path in (".bazelrc", "user.bazelrc", ".bazelrc.local"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    gen_sbom.fetch_calls(path, text),
+                    {
+                        "--registry": 1,
+                        "--override_repository": 1,
+                        "--override_module": 1,
+                        "--distdir": 2,
+                    },
+                )
+
+    def test_flags_are_not_looked_for_in_starlark(self):
+        self.assertEqual(gen_sbom.fetch_calls("flags.bzl", 'x = "--registry=a"\n'), {})
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_scan_reads_tracked_bazel_files_only(self):
+        tracked = {
+            "MODULE.bazel": "m",
+            "a/b.bzl": "b",
+            "a/BUILD.bazel": "build",
+            "a/BUILD": "build2",
+            "third_party/x.BUILD": "overlay",
+            "WORKSPACE": "w",
+            ".bazelrc": "rc",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root, tracked)
+            _write_repo(root, {"c.txt": "z", "README.md": "r"})
+            _write_repo(root, {"third_party/testdata/t.bzl": "w"})
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            (root / "untracked.bzl").write_text("u", encoding="utf-8")
+            self.assertEqual(gen_sbom._fetch_scan_files(root), tracked)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_scan_reads_files_as_utf_8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root, {"a.bzl": "# café — テスト\n"})
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            self.assertIn("—", gen_sbom._fetch_scan_files(root)["a.bzl"])
+
+
+class CollectPinsTest(unittest.TestCase):
+    def test_pins_are_added_and_listed_once(self):
+        pin = gen_sbom.Package("pigweed", "abc", "pkg:generic/pigweed@abc", "git+u@abc")
+        packages = _collect_with_pins([pin, pin])
+        self.assertEqual([p.name for p in packages].count("pigweed"), 1)
+
+
+def _collect_with_pins(pins):
+    return gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK, pins)
+
+
 _COMMIT = "0123456789abcdef0123456789abcdef01234567"
+_SKIP_CHECKS = ("--skip-lockfile-check", "--skip-drift-check")
 
 
 class MainTest(unittest.TestCase):
@@ -443,11 +1039,12 @@ class MainTest(unittest.TestCase):
         self,
         module_lock=_MODULE_LOCK,
         locks=(_LOCK_A, _LOCK_B),
-        extra=("--skip-lockfile-check",),
+        extra=_SKIP_CHECKS,
         env=None,
     ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            _write_repo(root)
             lock_paths = []
             for i, text in enumerate(locks):
                 path = root / f"Cargo{i}.lock"
@@ -455,13 +1052,17 @@ class MainTest(unittest.TestCase):
                 lock_paths.append(str(path))
             (root / "MODULE.bazel.lock").write_text(module_lock, encoding="utf-8")
             out = root / "sbom.json"
-            with mock.patch.dict(os.environ, env or {}):
+            with mock.patch.dict(
+                os.environ, {"CI": "", "GITHUB_ACTIONS": "", **(env or {})}
+            ):
                 code = gen_sbom.main(
                     [
                         "--cargo-lock",
                         *lock_paths,
                         "--module-lock",
                         str(root / "MODULE.bazel.lock"),
+                        "--repo-root",
+                        str(root),
                         "--commit",
                         _COMMIT,
                         "--created",
@@ -495,9 +1096,71 @@ class MainTest(unittest.TestCase):
         self.assertIsNone(doc)
 
     def test_skipping_the_lockfile_check_fails_in_ci(self):
-        code, doc = self._run(env={"GITHUB_ACTIONS": "true"})
+        code, doc = self._run(
+            extra=("--skip-lockfile-check",), env={"GITHUB_ACTIONS": "true"}
+        )
         self.assertEqual(code, 1)
         self.assertIsNone(doc)
+
+    def test_skipping_the_drift_check_fails_in_ci(self):
+        for variable in ("CI", "GITHUB_ACTIONS"):
+            with self.subTest(variable=variable):
+                code, doc = self._run(
+                    extra=("--skip-drift-check",), env={variable: "true"}
+                )
+                self.assertEqual(code, 1)
+                self.assertIsNone(doc)
+
+    def test_check_writes_nothing_and_needs_no_commit_time_or_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text(_MODULE_LOCK, encoding="utf-8")
+            code = gen_sbom.main(
+                [
+                    "--check",
+                    *_SKIP_CHECKS,
+                    "--repo-root",
+                    tmp,
+                    "--cargo-lock",
+                    str(root / "Cargo.lock"),
+                    "--module-lock",
+                    str(root / "MODULE.bazel.lock"),
+                ]
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(
+                sorted(p.name for p in root.iterdir() if p.suffix == ".json"), []
+            )
+
+    def test_check_still_reports_a_bad_lockfile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text("{}", encoding="utf-8")
+            code = gen_sbom.main(
+                [
+                    "--check",
+                    *_SKIP_CHECKS,
+                    "--repo-root",
+                    tmp,
+                    "--cargo-lock",
+                    str(root / "Cargo.lock"),
+                    "--module-lock",
+                    str(root / "MODULE.bazel.lock"),
+                ]
+            )
+            self.assertEqual(code, 1)
+
+    def test_commit_created_and_output_are_required_without_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as raised:
+                gen_sbom.main(
+                    ["--cargo-lock", "a", "--module-lock", "b", "--repo-root", tmp]
+                )
+        self.assertEqual(raised.exception.code, 2)
 
     def test_version_and_source_archive_end_up_on_the_root_package(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -505,7 +1168,7 @@ class MainTest(unittest.TestCase):
             archive.write_bytes(b"bytes")
             code, doc = self._run(
                 extra=(
-                    "--skip-lockfile-check",
+                    *_SKIP_CHECKS,
                     "--version",
                     "v1.2.3",
                     "--source-archive",
@@ -521,7 +1184,7 @@ class MainTest(unittest.TestCase):
 
     def test_missing_source_archive_returns_an_error(self):
         code, doc = self._run(
-            extra=("--skip-lockfile-check", "--source-archive", "/no/such/archive")
+            extra=(*_SKIP_CHECKS, "--source-archive", "/no/such/archive")
         )
         self.assertEqual(code, 1)
         self.assertIsNone(doc)
@@ -529,8 +1192,12 @@ class MainTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
 class GitCheckoutTest(unittest.TestCase):
+    def setUp(self):
+        _use_fixture_fetch_calls(self)
+
     def _checkout(self, tmp: str) -> Path:
         root = Path(tmp)
+        _write_repo(root)
         (root / "a").mkdir()
         (root / "b").mkdir()
         (root / "a/Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
@@ -540,7 +1207,9 @@ class GitCheckoutTest(unittest.TestCase):
         subprocess.run(["git", "-C", tmp, "add", "."], check=True)
         return root
 
-    def _main(self, root: Path, locks: list[str]) -> tuple[int, Path]:
+    def _main(
+        self, root: Path, locks: list[str] = ("a/Cargo.lock", "b/Cargo.lock"), *extra
+    ) -> tuple[int, Path]:
         out = root / "sbom.json"
         with mock.patch.dict(os.environ, clear=True):
             code = gen_sbom.main(
@@ -557,14 +1226,19 @@ class GitCheckoutTest(unittest.TestCase):
                     "2026-12-11T15:00:00Z",
                     "--output",
                     str(out),
+                    *extra,
                 ]
             )
         return code, out
 
+    def _track(self, root: Path, name: str, text: str) -> None:
+        _write_repo(root, {name: text})
+        subprocess.run(["git", "-C", str(root), "add", name], check=True)
+
     def test_every_tracked_lockfile_passed_writes_a_document(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._checkout(tmp)
-            code, out = self._main(root, ["a/Cargo.lock", "b/Cargo.lock"])
+            code, out = self._main(root)
             self.assertEqual(code, 0)
             self.assertTrue(out.exists())
 
@@ -578,12 +1252,55 @@ class GitCheckoutTest(unittest.TestCase):
     def test_a_lockfile_added_later_is_caught(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._checkout(tmp)
-            (root / "c").mkdir()
-            (root / "c/Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
-            subprocess.run(["git", "-C", tmp, "add", "c"], check=True)
-            code, out = self._main(root, ["a/Cargo.lock", "b/Cargo.lock"])
+            self._track(root, "c/Cargo.lock", _LOCK_A)
+            code, out = self._main(root)
             self.assertEqual(code, 1)
             self.assertFalse(out.exists())
+
+    def test_a_new_fetch_rule_in_a_build_file_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            self._track(root, "a/BUILD.bazel", 'http_archive(name = "x")\n')
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_a_registry_flag_in_bazelrc_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            self._track(root, ".bazelrc", "build --registry=https://example.com\n")
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_the_drift_check_can_be_skipped_outside_ci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            self._track(root, "a/BUILD.bazel", 'http_archive(name = "x")\n')
+            code, out = self._main(
+                root, ["a/Cargo.lock", "b/Cargo.lock"], "--skip-drift-check"
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(out.exists())
+
+    def test_check_passes_on_a_clean_checkout_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            with mock.patch.dict(os.environ, clear=True):
+                code = gen_sbom.main(
+                    [
+                        "--check",
+                        "--repo-root",
+                        tmp,
+                        "--module-lock",
+                        str(root / "MODULE.bazel.lock"),
+                        "--cargo-lock",
+                        str(root / "a/Cargo.lock"),
+                        str(root / "b/Cargo.lock"),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertFalse((root / "sbom.json").exists())
 
 
 if __name__ == "__main__":

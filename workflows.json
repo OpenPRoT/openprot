@@ -272,6 +272,13 @@
       "type": "ANALYZER"
     },
     {
+      "name": "sbom_check",
+      "description": "Fail if the source SBOM cannot be generated from the lockfiles and pins",
+      "use_config": "bazel_default",
+      "target": "//presubmit:sbom_check",
+      "type": "ANALYZER"
+    },
+    {
       "name": "zero_test_audit",
       "description": "Fail if a rust_test target in ci_tests ran zero tests",
       "build_config": {
@@ -295,7 +302,8 @@
         "lockfile_check",
         "memory_layout",
         "presubmit_checks",
-        "rust_toolchain_check"
+        "rust_toolchain_check",
+        "sbom_check"
       ],
       "builds": [
         "clippy",
