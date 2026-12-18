@@ -27,11 +27,7 @@
 //!
 //! The session cryptography uses the Caliptra core: ECDH, HKDF, HMAC and
 //! AES-256-GCM through its cryptographic mailbox. A key is a `Cmk`, so the
-//! secrets of a session do not cross the mailbox in the clear. A secured
-//! message is 24 bytes longer than its SPDM message and is built in a
-//! scratch slot, so a session carries SPDM responses of at most
-//! `SLOT_SIZE - 24` bytes. A chunk of a large response has
-//! `DataTransferSize` bytes, which is more.
+//! secrets of a session do not cross the mailbox in the clear.
 //!
 //! There is no heap: scratch comes from a small fixed pool, and a persistent
 //! allocation holds its value inline.
@@ -76,9 +72,20 @@ use veer_rng::CaliptraRng;
 use veer_sha::{CaliptraSha, Sha384State};
 use veer_spdm_aes_gcm::{CaliptraSpdmAesGcm, MessageKey, TAG_SIZE};
 
-/// The largest SPDM message that the responder sends or receives, which
-/// fits in the 1032 bytes that the MCTP server accepts.
-pub const MAX_SPDM_MESSAGE: u32 = 1024;
+/// The largest MCTP message that the MCTP server accepts, without the
+/// message type.
+const MAX_MCTP_MESSAGE: usize = 1032;
+
+/// The bytes that a secured message over MCTP adds to its SPDM message
+/// (DSP0276 1.1.1 section 5, DSP0277 1.1.1 section 4.1): the session ID,
+/// sequence number and length (8), the application data length (2), the
+/// MCTP message type of SPDM (1) and the AES-256-GCM tag (16).
+const SECURED_MESSAGE_OVERHEAD: usize = 27;
+
+/// The largest SPDM message that the responder sends or receives without
+/// chunks: its `DataTransferSize`. In a session, the secured message of an
+/// SPDM message this long fills an MCTP message.
+const MAX_SPDM_MESSAGE: usize = MAX_MCTP_MESSAGE - SECURED_MESSAGE_OVERHEAD;
 
 const SHA384_SIZE: usize = 48;
 const SIGNATURE_SIZE: usize = 96;
@@ -88,9 +95,9 @@ const SIGNATURE_SIZE: usize = 96;
 // ---------------------------------------------------------------------------
 
 const SLOTS: usize = 4;
-/// The largest SPDM message: `MAX_SPDM_MESSAGE`, which fits in the 1032 bytes
-/// that the MCTP server accepts.
-const SLOT_SIZE: usize = MAX_SPDM_MESSAGE as usize;
+/// The largest MCTP message, which holds the largest SPDM message or the
+/// secured message that carries it.
+const SLOT_SIZE: usize = MAX_MCTP_MESSAGE;
 /// The largest SPDM message that the responder sends in chunks. The signed
 /// `MEASUREMENTS` response with the quote is 1985 bytes.
 const LARGE_SIZE: usize = 2048;
@@ -410,10 +417,10 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> SpdmPalIoTransport for VeerPal<
     fn now(&self) -> Milliseconds {
         Milliseconds((SystemClock::now() - self.start).as_millis() as u64)
     }
-    // The MCTP server accepts messages of at most 1032 bytes, less than the
-    // transport's own MTU.
+    // The MCTP server accepts fewer bytes than the transport's own MTU, and
+    // a secured message is longer than its SPDM message.
     fn mtu(&self) -> usize {
-        MAX_SPDM_MESSAGE as usize
+        MAX_SPDM_MESSAGE
     }
     fn recv_request(&self) -> PalResult<Self::Io<'_>> {
         Ok(VeerIo {
