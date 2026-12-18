@@ -14,6 +14,8 @@
 //! `RECOVERY_CTRL` writes and the activation) and reports the end state. The
 //! sequence takes from a [`RecoveryImageSource`] the image for each image index
 //! the Device requests, up to a [`MaxActivationCount`] limit.
+//! [`RecoveryAgent`] starts, steps and stops 1 sequence at a time and keeps
+//! the status of the sequence, and the caller decides when each call runs.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -22,8 +24,10 @@
 // A test calls `expect` on a call it set up, so a panic marks a test bug.
 #![cfg_attr(test, allow(clippy::expect_used))]
 
+mod board_parameters;
 mod error;
 mod fifo_image_push;
+mod recovery_agent;
 mod recovery_image_source;
 mod recovery_sequence;
 mod register_access;
@@ -31,15 +35,17 @@ mod register_reads;
 #[cfg(test)]
 mod script;
 
+pub use board_parameters::BoardParameters;
 pub use error::AgentError;
 pub use fifo_image_push::{
     FifoChunkCap, FifoImagePush, FifoPushError, FifoPushProgress, FifoPushWait, ImageSizeAlignment,
     ImageSizeError,
 };
+pub use recovery_agent::{AgentStep, RecoveryAgent, SequenceStatus};
 pub use recovery_image_source::{ImageLookup, RecoveryImageSource};
 pub use recovery_sequence::{
     ActivationCount, MaxActivationCount, RecoverySequence, SequenceError, SequenceOutcome,
-    SequenceProgress, SequenceWait,
+    SequenceProgress, SequenceWait, StepError,
 };
 pub use register_access::RegisterAccess;
 pub use register_reads::{read_device_status, read_prot_cap, read_recovery_status};
