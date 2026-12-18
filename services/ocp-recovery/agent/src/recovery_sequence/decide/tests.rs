@@ -79,6 +79,22 @@ fn done(outcome: SequenceOutcome) -> StepResult {
     Ok(SequenceProgress::Done(outcome))
 }
 
+/// A failed `INDIRECT_FIFO_STATUS` read, which keeps the push.
+fn status_fault() -> FifoPushError<BusFault> {
+    FifoPushError::Register(AgentError::Access {
+        command: RecoveryCommand::IndirectFifoStatus,
+        error: BusFault,
+    })
+}
+
+/// A failed `INDIRECT_FIFO_DATA` write, which ends the push.
+fn chunk_fault() -> FifoPushError<BusFault> {
+    FifoPushError::Register(AgentError::Access {
+        command: RecoveryCommand::IndirectFifoData,
+        error: BusFault,
+    })
+}
+
 #[test]
 fn phase_action_returns_the_action_for_each_phase() {
     let index = RecoveryImageIndex::new(0).expect("index 0 is a valid image index");
@@ -284,15 +300,18 @@ fn decide_from_the_recovery_status_read_to_the_activation_write_returns_the_tran
         image: index,
     };
     let lookup = Observation::Image;
-    let push = Observation::Push;
+    let push = |result| Observation::Push {
+        result,
+        failed: false,
+    };
+    let failed_push = |result| Observation::Push {
+        result,
+        failed: true,
+    };
     let below_limit = ActivationCount::NONE;
     // `at_limit` is the count after the activation that `MAX_ACTIVATIONS`
     // allows.
     let at_limit = ActivationCount::NONE.next();
-    let access = || AgentError::Access {
-        command: RecoveryCommand::IndirectFifoData,
-        error: BusFault,
-    };
     // Any chunk length serves, because `decide` returns the length unchanged.
     let chunk = FifoEntryCount::new(1);
     let fifo_not_empty = FifoPushWait::FifoNotEmpty;
@@ -313,8 +332,9 @@ fn decide_from_the_recovery_status_read_to_the_activation_write_returns_the_tran
         (Phase::PushImage,               below_limit,      push(Ok(FifoPushProgress::ChunkWritten(chunk))),      Phase::PushImage,                    Ok(SequenceProgress::ChunkWritten(chunk))),
         (Phase::PushImage,               below_limit,      push(Ok(FifoPushProgress::Waiting(fifo_not_empty))),  Phase::PushImage,                    Ok(SequenceProgress::Waiting(SequenceWait::PushImage(fifo_not_empty)))),
         (Phase::PushImage,               below_limit,      push(Ok(FifoPushProgress::Pushed)),                   Phase::WaitForRecoveryPending,       CONTINUE),
-        (Phase::PushImage,               below_limit,      push(Err(FifoPushError::Register(access()))),         Phase::PushImage,                    Err(SequenceError::Push(FifoPushError::Register(access())))),
-        (Phase::PushImage,               below_limit,      push(Err(FifoPushError::PushFailed)),                 ENDED,                               Err(SequenceError::SequenceEnded)),
+        (Phase::PushImage,               below_limit,      push(Err(status_fault())),                            Phase::PushImage,                    Err(SequenceError::Push(status_fault()))),
+        (Phase::PushImage,               below_limit,      failed_push(Err(chunk_fault())),                      ENDED,                               Err(SequenceError::Push(chunk_fault()))),
+        (Phase::PushImage,               below_limit,      failed_push(Err(FifoPushError::PushFailed)),          ENDED,                               Err(SequenceError::Inconsistent)),
         (Phase::WaitForRecoveryPending,  below_limit,      pending,                                              Phase::WriteRecoveryCtrl(ACTIVATE),  CONTINUE),
     ];
     let source = NoImages;
@@ -371,6 +391,34 @@ fn decide_in_select_image_stores_a_push_only_for_an_image_that_fifo_image_push_n
             Observation::Image(ImageLookup::Ready(row_image));
         let _ = sequence.decide(Phase::SelectImage(index), observation);
         assert_eq!(sequence.push.is_some(), stored, "row {row}");
+    }
+}
+
+#[test]
+fn decide_in_push_image_sets_push_to_none_only_on_a_transition_out_of_push_image() {
+    let index = RecoveryImageIndex::new(0).expect("index 0 is a valid image index");
+    let image = VecImage(IMAGE.to_vec());
+    let source = NoImages;
+    #[rustfmt::skip]
+    let rows = [
+        // push step result                                          push failed  push stays `Some`
+        (Ok(FifoPushProgress::Continue),                             false,       true),
+        (Ok(FifoPushProgress::Waiting(FifoPushWait::FifoNotEmpty)),  false,       true),
+        (Err(status_fault()),                                        false,       true),
+        (Ok(FifoPushProgress::Pushed),                               false,       false),
+        (Err(chunk_fault()),                                         true,        false),
+        (Err(FifoPushError::PushFailed),                             true,        false),
+    ];
+    for (row, (result, failed, kept)) in rows.into_iter().enumerate() {
+        let mut sequence = from_source(&source);
+        let lookup: Observation<'_, BusFault> = Observation::Image(ImageLookup::Ready(&image));
+        let _ = sequence.decide(Phase::SelectImage(index), lookup);
+        assert!(
+            sequence.push.is_some(),
+            "row {row}: `decide` in `SelectImage` stored no push"
+        );
+        let _ = sequence.decide(Phase::PushImage, Observation::Push { result, failed });
+        assert_eq!(sequence.push.is_some(), kept, "row {row}");
     }
 }
 

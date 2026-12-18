@@ -201,9 +201,10 @@ pub enum SequenceError<E> {
     /// activation write keeps reporting `RecoveryPending`, and a new sequence
     /// waits on `RecoveryPending` and writes no `RECOVERY_CTRL`.
     RegisterAtActivation(AgentError<E>),
-    /// A step of the push failed. [`RecoverySequence::step`] returns
-    /// [`SequenceError::SequenceEnded`] in place of
-    /// [`FifoPushError::PushFailed`].
+    /// A step of the push failed. An error that ends the push, as the
+    /// [`FifoImagePush`] doc lists, also ends the sequence. For
+    /// [`FifoPushError::PushFailed`], [`RecoverySequence::step`] returns
+    /// [`SequenceError::Inconsistent`] in place of `Push`.
     Push(FifoPushError<E>),
     /// The Device reported a protocol error in `DEVICE_STATUS` after a
     /// `RECOVERY_CTRL` write. [`RecoverySequence::step`] returns a protocol
@@ -356,8 +357,11 @@ impl<E: core::fmt::Debug + core::fmt::Display> core::error::Error for SequenceEr
 /// `PushImage` makes the access of `FifoImagePush::step`:
 /// - `FifoPushProgress::Pushed`: `WaitForRecoveryPending`
 /// - any other `FifoPushProgress`: keeps the phase and returns the progress
-/// - `FifoPushError::PushFailed`: ends with `SequenceEnded`
-/// - any other `FifoPushError`: keeps the phase and returns `Push`
+/// - `FifoPushError::PushFailed`: ends with `Inconsistent`
+/// - a `FifoPushError` that ends the push, other than `PushFailed`: ends
+///   with `Push`
+/// - a `FifoPushError` that keeps the push: keeps the phase and returns
+///   `Push`
 ///
 /// `WaitForRecoveryPending` reads `DEVICE_STATUS`:
 /// - `RecoveryPending`: `WriteRecoveryCtrl(ActivateRecoveryImage)`
@@ -645,7 +649,9 @@ impl<'a> RecoverySequence<'a> {
     ///   with the activation fails, or the `DEVICE_STATUS` read after that
     ///   write fails.
     /// - [`SequenceError::Push`]: a step of the push fails, with an error
-    ///   that [`FifoImagePush::step`] lists.
+    ///   that [`FifoImagePush::step`] lists. For
+    ///   [`FifoPushError::PushFailed`], `step` returns
+    ///   [`SequenceError::Inconsistent`] in place of `Push`.
     /// - [`SequenceError::Protocol`]: the Device reports a protocol error
     ///   after a `RECOVERY_CTRL` write.
     /// - [`SequenceError::MissingCapabilities`]: a `PROT_CAP` read lacks a
@@ -670,8 +676,8 @@ impl<'a> RecoverySequence<'a> {
     /// the push, [`SequenceError::RegisterAtActivation`], and a
     /// [`SequenceError::Register`] from the `DEVICE_STATUS` read after a
     /// `RECOVERY_CTRL` write without the activation. These errors end the
-    /// sequence, and every later step returns
-    /// [`SequenceError::SequenceEnded`].
+    /// sequence, so [`RecoverySequence::has_ended`] returns `true` and every
+    /// later step returns [`SequenceError::SequenceEnded`].
     ///
     /// After [`SequenceError::RegisterAtActivation`], the sequence cannot tell
     /// whether the Device applied the activation write, and
@@ -776,7 +782,13 @@ impl<'a> RecoverySequence<'a> {
             }
             Some(Action::LookUpImage(index)) => Observation::Image(self.source.image(index)),
             Some(Action::StepPush) => match self.push.as_mut() {
-                Some(push) => Observation::Push(push.step(regs, scratch)),
+                Some(push) => {
+                    let result = push.step(regs, scratch);
+                    Observation::Push {
+                        result,
+                        failed: push.has_failed(),
+                    }
+                }
                 None => Observation::NoAccess,
             },
             None => Observation::NoAccess,
