@@ -50,8 +50,7 @@ target" or "Bazel platform".
 - The `:platform` target and the `platforms` package in
   `third_party/caliptra/`, which follow the naming in caliptra-mcu-sw.
 
-The top-level `target/` directory and the sections below do not follow these
-rules yet.
+The sections below do not follow these rules yet.
 [#702](https://github.com/OpenPRoT/openprot/issues/702) tracks the work to
 apply them.
 
@@ -66,9 +65,8 @@ openprot/
 ├── drivers/                  # Chip-independent driver APIs, clients, and servers
 ├── hal/                      # Hardware abstraction trait crates
 ├── presubmit/                # Python presubmit scripts
-├── product/                  # Caliptra MCU (caliptra_mcu/), Earl Grey (earlgrey/) and Bazel files shared by all chips
+├── product/                  # AST1060 (ast1060/), Caliptra MCU (caliptra_mcu/), Earl Grey (earlgrey/) and Bazel files shared by all chips
 ├── services/                 # Protocol and service crates: APIs, clients, servers
-├── target/                   # Per-chip backends, system images, and test runners
 ├── third_party/              # External code and its Bazel integration
 ├── tools/                    # Host-side tools
 └── util/                     # Shared support crates
@@ -77,10 +75,9 @@ openprot/
 The intent of the split is that hardware-facing contracts live under `hal/`
 or a driver's public API, and reusable protocol and service logic lives under
 `services/`. Silicon-specific backends, peripherals, linker scripts, system
-images, and test runners belong under `target/`, or under `product/` for
-Caliptra MCU and Earl Grey. For example,
+images, and test runners belong under `product/`. For example,
 `drivers/usart/` defines a target-agnostic interface while
-`target/ast10x0/backend/usart/` implements it for AST10x0.
+`product/ast1060/backend/usart/` implements it for AST10x0.
 
 ## Interfaces, implementations, and protocols
 
@@ -151,15 +148,14 @@ For a concrete cross-process example, see
 
 ## Targets
 
-Each silicon/SoC target lives under `target/<name>/`, or under
-`product/<name>/` for Caliptra MCU and Earl Grey, and provides its own linker
-script, entry point, `defs.bzl` helpers, register definitions, and
+Each silicon/SoC target lives under `product/<name>/` and provides its own
+linker script, entry point, `defs.bzl` helpers, register definitions, and
 test/runner tooling.
 
-- `target/ast10x0/` — ASPEED AST10x0. It contains board configuration,
+- `product/ast1060/` — ASPEED AST10x0. It contains board configuration,
   peripheral drivers, I2C and USART backends, PFR building blocks, and QEMU or
   hardware test harnesses. Run its executable QEMU tests with
-  `bazel test --config=virt_ast10x0 //target/ast10x0/...`.
+  `bazel test --config=virt_ast10x0 //product/ast1060/...`.
 - `product/earlgrey/` — OpenTitan Earl Grey. QEMU tests run on every PR;
   Verilator-driven tests are gated behind the `verilator` tag and the
   corresponding workflow group (see `workflows.json`).
@@ -180,12 +176,12 @@ Reference firmware is assembled close to the target that supplies its
 platform bindings. A target's `system.json5` declares the process topology,
 and Bazel `system_image()` rules combine that configuration with the kernel
 and application crates. Examples include the AST10x0 USART client/server image
-under `target/ast10x0/tests/usart/` and the Earl Grey and VeeR syscall-latency
+under `product/ast1060/tests/usart/` and the Earl Grey and VeeR syscall-latency
 images under `product/earlgrey/syscall_latency/` and
 `product/caliptra_mcu/syscall_latency/`.
 
 Host tests normally live next to the platform-independent API or service.
-Emulator, simulator, and hardware-backed tests live under `target/<name>/` or
+Emulator, simulator, and hardware-backed tests live under
 `product/<name>/` alongside the runner and build configuration they require.
 This keeps host wildcard tests from accidentally depending on target-only
 toolchains while still exercising the same protocol codecs and dispatch logic

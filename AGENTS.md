@@ -28,7 +28,7 @@ Wildcard builds need the tag filters: `//...` includes hardware-only and verilat
 - Contribution process, RFCs, and CLA: `docs/src/contributing.md` and `docs/src/development-process.md`.
 - Steps from branch to merged pull request (tests to run, prose editing, commit and PR description format, pushing, review updates): `docs/src/pr-workflow.md`.
 - Pigweed integration: `docs/src/design/pigweed-overview.md`.
-- MMIO and register access policy: `docs/src/design/mmio.md`, plus the `MMIO.md` of a product class (`product/caliptra_mcu/MMIO.md` for Caliptra MCU, `target/ast10x0/MMIO.md` for AST1060) for its rules.
+- MMIO and register access policy: `docs/src/design/mmio.md`, plus the `MMIO.md` of a product class (`product/caliptra_mcu/MMIO.md` for Caliptra MCU, `product/ast1060/MMIO.md` for AST1060) for its rules.
 - `pw_kernel` IPC: `docs/src/design/pw-kernel-ipc.md`; example in `product/caliptra_mcu/ipc/`.
 - Thread priorities for servers and their clients: `docs/src/design/thread-priorities.md`.
 - Orchestrator state machine and platform contracts: `docs/src/design/orchestrator/`.

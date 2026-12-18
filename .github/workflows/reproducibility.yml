@@ -15,11 +15,11 @@ on:
     inputs:
       platform:
         description: 'Bazel platform to build for'
-        default: '//target/ast10x0'
+        default: '//product/ast1060:ast10x0'
         required: true
       targets:
         description: 'Space-separated Bazel targets to compare'
-        default: '//target/ast10x0/erot:erot'
+        default: '//product/ast1060/erot:erot'
         required: true
   push:
     tags: [ 'v*' ]
@@ -28,8 +28,8 @@ permissions:
   contents: read
 
 env:
-  RELEASE_PLATFORM: ${{ inputs.platform || '//target/ast10x0' }}
-  RELEASE_TARGETS: ${{ inputs.targets || '//target/ast10x0/erot:erot' }}
+  RELEASE_PLATFORM: ${{ inputs.platform || '//product/ast1060:ast10x0' }}
+  RELEASE_TARGETS: ${{ inputs.targets || '//product/ast1060/erot:erot' }}
   # Different depth and name lengths, so any embedded absolute path differs.
   DIR_A: repro/a/openprot
   DIR_B: repro/bb/deeper/openprot-long-different-name

@@ -127,7 +127,7 @@ fairness arbitration support, and clause 6.13.3 requires an endpoint to
 report its support there. The bit stays clear because no I2C backend in this
 tree implements fairness arbitration, so `0` reports the stack truthfully.
 An image whose backend gains it sets bit 0 in its own `ControlConfig`.
-`target/ast10x0/tests/mctp/control/README.md` ties this to that image's
+`product/ast1060/tests/mctp/control/README.md` ties this to that image's
 I2C configuration.
 
 ## Version support
