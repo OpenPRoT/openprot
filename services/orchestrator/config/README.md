@@ -5,4 +5,4 @@
 
 Schema for the per-board device table: `DeviceConfig`, `BootCheckpoint`,
 `BootSignal`, `CommitPolicy`, and a compile-time `validate`. Board tables in
-`target/<board>/devices.rs` supply the values.
+`product/<board>/devices.rs` supply the values.

@@ -96,13 +96,13 @@ bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
 
 Crates that only build for a chip (those with
 `target_compatible_with = TARGET_COMPATIBLE_WITH`, e.g. everything under
-`target/ast10x0/`) are skipped when generating for the host, so their files get no
+`product/ast1060/`) are skipped when generating for the host, so their files get no
 highlighting or hover. Pass the product's Bazel config to the generator's inner build
 with `--config`:
 
 ```bash
 bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
-  --config=virt_ast10x0 //target/ast10x0/peripherals:peripherals
+  --config=virt_ast10x0 //product/ast1060/peripherals:peripherals
 ```
 
 The same applies to Earl Grey:
@@ -126,7 +126,7 @@ in `rust-project.json`. Check, in order:
 
    | Directory               | Config                           |
    |-------------------------|----------------------------------|
-   | `target/ast10x0/`       | `--config=virt_ast10x0`          |
+   | `product/ast1060/`      | `--config=virt_ast10x0`          |
    | `product/earlgrey/`     | `--config=earlgrey_silicon`      |
    | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator` |
 
@@ -175,7 +175,7 @@ suggested starting point:
         "bazel", "build", "--keep_going", "--config=virt_ast10x0",
         "--@rules_rust//:error_format=json",
         "--noshow_progress", "--ui_event_filters=-info,-warning,-debug",
-        "//target/ast10x0/..."
+        "//product/ast1060/..."
     ],
     "rust-analyzer.files.exclude": ["third_party/**", "bazel-*/**"],
     "bazel.buildifier.executable": "/usr/local/bin/buildifier",
@@ -203,7 +203,7 @@ suggested starting point:
 - `checkOnSave` and `check.overrideCommand` show compiler errors inline. rust-analyzer
   needs `--@rules_rust//:error_format=json` so rustc emits machine-readable diagnostics.
   This builds the whole target tree on every save, so narrow the label
-  (e.g. `//target/ast10x0/peripherals/...`) if it is slow.
+  (e.g. `//product/ast1060/peripherals/...`) if it is slow.
 - `cachePriming.enable`, `numThreads` and `files.exclude` limit rust-analyzer's memory
   use; relax them if your machine has plenty of RAM.
 - Set `bazel.buildifier.executable` to the output of `which buildifier`.
