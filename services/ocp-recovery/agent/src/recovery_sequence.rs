@@ -13,7 +13,7 @@ use openprot_ocp_recovery_api::regs::{
 };
 use openprot_ocp_recovery_api::{Capabilities, RecoveryCommand};
 
-use self::decide::{Action, Observation};
+use self::decide::{Action, Observation, Transition};
 use crate::register_access::write_register;
 use crate::{
     read_device_status, read_prot_cap, read_recovery_status, AgentError, FifoChunkCap,
@@ -482,8 +482,8 @@ pub struct RecoverySequence<'a> {
     phase: Phase,
     /// The push of the image that the Device requested. `push` is `Some`
     /// only in `PushImage`: `decide` sets `push` on the transition from
-    /// `SelectImage` to `PushImage`, and `step` clears `push` at the end of
-    /// each call that leaves the sequence in another phase.
+    /// `SelectImage` to `PushImage` and clears `push` on each transition to
+    /// another phase.
     push: Option<FifoImagePush<'a>>,
     activation_count: ActivationCount,
     max_response_time: Option<MaxResponseTime>,
@@ -649,21 +649,9 @@ impl<'a> RecoverySequence<'a> {
         regs: &mut R,
         scratch: &mut [u8],
     ) -> Result<SequenceProgress, SequenceError<R::Error>> {
-        let observation = self.execute(self.phase.action(), regs, scratch);
-        let mut transition = self.decide(self.phase, observation);
-        // `Phase::SelectImage` describes why the lookup runs in the same
-        // call, after `decide` checked the activation limit.
-        let action = transition.next.action();
-        if let Some(Action::LookUpImage(_)) = action {
-            let observation = self.execute(action, regs, scratch);
-            transition = self.decide(transition.next, observation);
-        }
+        let transition = self.run_phase(self.phase, regs, scratch);
+        let transition = self.run_select_image(transition, regs, scratch);
         self.phase = transition.next;
-        // Only `PushImage` steps the push, so `step` clears `push` in every
-        // other phase.
-        if self.phase != Phase::PushImage {
-            self.push = None;
-        }
         transition.result
     }
 }
@@ -671,8 +659,37 @@ impl<'a> RecoverySequence<'a> {
 // The first impl block of `RecoverySequence` holds only the public functions.
 impl<'a> RecoverySequence<'a> {
     // ========================================================================
-    // Execution of an action
+    // Execution of a phase
     // ========================================================================
+
+    /// Makes the access of `phase` and returns the transition that `decide`
+    /// picks for the observation.
+    fn run_phase<R: RegisterAccess>(
+        &mut self,
+        phase: Phase,
+        regs: &mut R,
+        scratch: &mut [u8],
+    ) -> Transition<R::Error> {
+        let observation = self.execute(phase.action(), regs, scratch);
+        self.decide(phase, observation)
+    }
+
+    /// Runs `SelectImage` when `transition` moves to that phase, and returns
+    /// any other transition unchanged. `Phase::SelectImage` describes why the
+    /// lookup runs in the same call as the `RECOVERY_STATUS` read, after
+    /// `decide` checked the activation limit.
+    fn run_select_image<R: RegisterAccess>(
+        &mut self,
+        transition: Transition<R::Error>,
+        regs: &mut R,
+        scratch: &mut [u8],
+    ) -> Transition<R::Error> {
+        if let Phase::SelectImage(_) = transition.next {
+            self.run_phase(transition.next, regs, scratch)
+        } else {
+            transition
+        }
+    }
 
     /// Makes the access that `action` names and returns the observation.
     /// `execute` returns `Observation::NoAccess` for `None`. For

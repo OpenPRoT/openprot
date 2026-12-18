@@ -152,6 +152,58 @@ impl<'a> RecoverySequence<'a> {
     /// Returns the next phase and the result of the step for `observation`,
     /// without a register access or an image lookup.
     ///
+    /// The diagram shows each transition that moves to another phase without
+    /// an error:
+    ///
+    /// ```text
+    ///         ReadProtCap
+    ///           |
+    ///           v
+    ///         ReadDeviceStatus ---------------------------------> Done(DeviceHealthy),
+    ///           | RecoveryMode                                    Done(DeviceFailed)
+    ///           v
+    ///         ReadProtCapForPush
+    ///           |
+    ///           v
+    ///         WriteRecoveryCtrl(DoNotActivateRecoveryImage)
+    ///           |
+    ///           v
+    ///         ConfirmRecoveryCtrl(DoNotActivateRecoveryImage) --> Done(DeviceHealthy),
+    ///           |                                                 Done(DeviceFailed)
+    ///           v
+    /// +--+--> WaitForRecoveryStatus ----------------------------> Done(Recovered),
+    /// |  |      | AwaitingRecoveryImage                           Done(Failed)
+    /// |  |      v
+    /// |  +--- SelectImage
+    /// |         | Ready
+    /// |         v
+    /// |       PushImage
+    /// |         | Pushed
+    /// |         v
+    /// |       WaitForRecoveryPending ---------------------------> Done(DeviceFailed)
+    /// |         | RecoveryPending
+    /// |         v
+    /// |       WriteRecoveryCtrl(ActivateRecoveryImage)
+    /// |         |
+    /// |         v
+    /// |       ConfirmRecoveryCtrl(ActivateRecoveryImage) -------> Done(DeviceFailed)
+    /// |         |
+    /// |         v
+    /// |  +--> ActivateReadRecoveryStatus -----------------------> Done(Recovered),
+    /// |  |      |                                                 Done(Failed)
+    /// |  |      v
+    /// +--+--- ActivateReadDeviceStatus -------------------------> Done(Recovered),
+    ///                                                             Done(DeviceFailed)
+    /// ```
+    ///
+    /// `SelectImage` moves back to `WaitForRecoveryStatus` on
+    /// `ImageLookup::NotReady`. `ActivateReadDeviceStatus` moves back to
+    /// `ActivateReadRecoveryStatus` on `StatusPending`, `DeviceError` or
+    /// `RecoveryPending`, and to `WaitForRecoveryStatus` on `RecoveryMode`.
+    /// The diagram leaves out the results that keep the phase and the
+    /// transitions to `EndedWithError`. [`Phase`] lists the next phase and the
+    /// result for each observation.
+    ///
     /// In each phase, `decide` accepts the observation variants for the action
     /// of the phase:
     /// - for the register that the phase reads or writes, `ProtCap`,
@@ -168,259 +220,96 @@ impl<'a> RecoverySequence<'a> {
     /// `self.phase`, because `step` calls `decide` a second time for
     /// `SelectImage` before `step` writes `self.phase`.
     ///
-    /// [`Phase`] lists the next phase and the result for each observation.
     /// `decide` writes these fields of the sequence and no other:
     /// - `max_response_time`, from each `PROT_CAP` that parses
     /// - `activation_count`, raised in
     ///   `ConfirmRecoveryCtrl(ActivateRecoveryImage)` when the `DEVICE_STATUS`
     ///   read reports no protocol error
     /// - `push`, set in `SelectImage` when `FifoImagePush::new` takes the
-    ///   image
+    ///   image, and cleared on each transition to a phase other than
+    ///   `PushImage`
     pub(super) fn decide<E>(
         &mut self,
         phase: Phase,
         observation: Observation<'a, E>,
     ) -> Transition<E> {
-        use ReportedState as S;
-        match phase {
-            Phase::ReadProtCap => match observation {
-                Observation::ProtCap(cap) => {
-                    self.check_prot_cap(cap, Self::CAPABILITIES_FOR_STATUS, Phase::ReadDeviceStatus)
-                }
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::ReadDeviceStatus => match observation {
-                Observation::DeviceStatus { state, .. } => match state {
-                    S::DeviceHealthy | S::RunningRecoveryImage => {
-                        Transition::done(SequenceOutcome::DeviceHealthy)
-                    }
-                    S::RecoveryMode(_) => Transition::advance(Phase::ReadProtCapForPush),
-                    S::BootFailure(_) | S::FatalError => {
-                        Transition::done(SequenceOutcome::DeviceFailed { state })
-                    }
-                    S::StatusPending | S::DeviceError | S::RecoveryPending(_) => {
-                        Transition::wait(phase, SequenceWait::ReadDeviceStatus(state))
-                    }
-                },
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::ReadProtCapForPush => match observation {
-                Observation::ProtCap(cap) => self.check_prot_cap(
-                    cap,
-                    Self::CAPABILITIES_FOR_PUSH,
-                    Phase::WriteRecoveryCtrl(RecoveryImageActivation::DoNotActivateRecoveryImage),
-                ),
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::WriteRecoveryCtrl(activation) => match observation {
-                Observation::RecoveryCtrlWritten => {
-                    Transition::advance(Phase::ConfirmRecoveryCtrl(activation))
-                }
-                Observation::AccessFailed(error) => match activation {
-                    RecoveryImageActivation::DoNotActivateRecoveryImage => {
-                        Transition::stay(phase, Err(error.into()))
-                    }
-                    RecoveryImageActivation::ActivateRecoveryImage => {
-                        Transition::end(SequenceError::RegisterAtActivation(error))
-                    }
-                },
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::ConfirmRecoveryCtrl(activation) => match observation {
-                Observation::DeviceStatus {
+        use Observation as O;
+        use RecoveryImageActivation::{ActivateRecoveryImage, DoNotActivateRecoveryImage};
+        let transition = match (phase, observation) {
+            // The answer to the action of the phase.
+            (Phase::ReadProtCap, O::ProtCap(cap)) => {
+                self.check_prot_cap(cap, Self::CAPABILITIES_FOR_STATUS, Phase::ReadDeviceStatus)
+            }
+            (Phase::ReadDeviceStatus, O::DeviceStatus { state, .. }) => {
+                Self::read_device_status(state)
+            }
+            (Phase::ReadProtCapForPush, O::ProtCap(cap)) => self.check_prot_cap(
+                cap,
+                Self::CAPABILITIES_FOR_PUSH,
+                Phase::WriteRecoveryCtrl(DoNotActivateRecoveryImage),
+            ),
+            (Phase::WriteRecoveryCtrl(activation), O::RecoveryCtrlWritten) => {
+                Transition::advance(Phase::ConfirmRecoveryCtrl(activation))
+            }
+            (
+                Phase::ConfirmRecoveryCtrl(activation),
+                O::DeviceStatus {
                     state,
                     protocol_error,
-                } => self.confirm_recovery_ctrl(activation, state, protocol_error),
-                Observation::AccessFailed(error) => Transition::end(match activation {
-                    RecoveryImageActivation::DoNotActivateRecoveryImage => error.into(),
-                    RecoveryImageActivation::ActivateRecoveryImage => {
-                        SequenceError::RegisterAtActivation(error)
-                    }
-                }),
-                Observation::ProtCap(_)
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::WaitForRecoveryStatus => match observation {
-                Observation::RecoveryStatus { state, image } => {
-                    self.wait_for_recovery_status(state, image)
-                }
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::SelectImage(index) => match observation {
-                Observation::Image(ImageLookup::Ready(image)) => {
-                    match FifoImagePush::new(image, self.cms, self.alignment, self.cap) {
-                        Ok(push) => {
-                            self.push = Some(push);
-                            Transition::advance(Phase::PushImage)
-                        }
-                        Err(error) => Transition::end(SequenceError::ImageSize { index, error }),
-                    }
-                }
-                Observation::Image(ImageLookup::NotReady) => Transition::wait(
-                    Phase::WaitForRecoveryStatus,
-                    SequenceWait::ImageNotReady(index),
-                ),
-                Observation::Image(ImageLookup::UnknownIndex) => {
-                    Transition::end(SequenceError::NoImageForIndex(index))
-                }
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::AccessFailed(_)
-                | Observation::Push(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::PushImage => match observation {
-                Observation::Push(Ok(FifoPushProgress::Pushed)) => {
-                    Transition::advance(Phase::WaitForRecoveryPending)
-                }
-                Observation::Push(Ok(FifoPushProgress::Waiting(wait))) => {
-                    Transition::wait(phase, SequenceWait::PushImage(wait))
-                }
-                Observation::Push(Ok(FifoPushProgress::Continue)) => {
-                    Transition::stay(phase, Ok(SequenceProgress::Continue))
-                }
-                Observation::Push(Ok(FifoPushProgress::ChunkWritten(entry_count))) => {
-                    Transition::stay(phase, Ok(SequenceProgress::ChunkWritten(entry_count)))
-                }
-                // An earlier step returned the error that ended the push, so
-                // the sequence ends and returns `SequenceEnded` from now on.
-                Observation::Push(Err(FifoPushError::PushFailed)) => {
-                    Transition::end(SequenceError::SequenceEnded)
-                }
-                Observation::Push(Err(error)) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::AccessFailed(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::WaitForRecoveryPending => match observation {
-                Observation::DeviceStatus { state, .. } => match state {
-                    S::RecoveryPending(_) => Transition::advance(Phase::WriteRecoveryCtrl(
-                        RecoveryImageActivation::ActivateRecoveryImage,
-                    )),
-                    S::BootFailure(_) | S::FatalError => {
-                        Transition::done(SequenceOutcome::DeviceFailed { state })
-                    }
-                    S::StatusPending
-                    | S::DeviceHealthy
-                    | S::DeviceError
-                    | S::RecoveryMode(_)
-                    | S::RunningRecoveryImage => {
-                        Transition::wait(phase, SequenceWait::WaitForRecoveryPending(state))
-                    }
                 },
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::ActivateReadRecoveryStatus => match observation {
-                Observation::RecoveryStatus {
-                    state: DeviceRecoveryStatus::RecoverySuccessful,
-                    ..
-                } => Transition::done(SequenceOutcome::Recovered),
-                Observation::RecoveryStatus { state, image } if is_failure(state) => {
-                    Transition::done(SequenceOutcome::Failed { state, image })
-                }
-                Observation::RecoveryStatus { .. } => {
-                    Transition::advance(Phase::ActivateReadDeviceStatus)
-                }
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::ActivateReadDeviceStatus => match observation {
-                Observation::DeviceStatus { state, .. } => match state {
-                    S::DeviceHealthy | S::RunningRecoveryImage => {
-                        Transition::done(SequenceOutcome::Recovered)
-                    }
-                    S::BootFailure(_) | S::FatalError => {
-                        Transition::done(SequenceOutcome::DeviceFailed { state })
-                    }
-                    S::RecoveryMode(_) => Transition::advance(Phase::WaitForRecoveryStatus),
-                    S::StatusPending | S::DeviceError | S::RecoveryPending(_) => Transition::wait(
-                        Phase::ActivateReadRecoveryStatus,
-                        SequenceWait::Activate(state),
-                    ),
-                },
-                Observation::AccessFailed(error) => Transition::stay(phase, Err(error.into())),
-                Observation::ProtCap(_)
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::Push(_)
-                | Observation::Image(_)
-                | Observation::NoAccess => Transition::unexpected(),
-            },
-            Phase::Done(outcome) => match observation {
-                Observation::NoAccess => Transition::done(outcome),
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::AccessFailed(_)
-                | Observation::Push(_)
-                | Observation::Image(_) => Transition::unexpected(),
-            },
-            Phase::EndedWithError => match observation {
-                Observation::NoAccess => Transition::end(SequenceError::SequenceEnded),
-                Observation::ProtCap(_)
-                | Observation::DeviceStatus { .. }
-                | Observation::RecoveryStatus { .. }
-                | Observation::RecoveryCtrlWritten
-                | Observation::AccessFailed(_)
-                | Observation::Push(_)
-                | Observation::Image(_) => Transition::unexpected(),
-            },
+            ) => self.confirm_recovery_ctrl(activation, state, protocol_error),
+            (Phase::WaitForRecoveryStatus, O::RecoveryStatus { state, image }) => {
+                self.wait_for_recovery_status(state, image)
+            }
+            (Phase::SelectImage(index), O::Image(lookup)) => self.select_image(index, lookup),
+            (Phase::PushImage, O::Push(result)) => Self::push_image(result),
+            (Phase::WaitForRecoveryPending, O::DeviceStatus { state, .. }) => {
+                Self::wait_for_recovery_pending(state)
+            }
+            (Phase::ActivateReadRecoveryStatus, O::RecoveryStatus { state, image }) => {
+                Self::activate_read_recovery_status(state, image)
+            }
+            (Phase::ActivateReadDeviceStatus, O::DeviceStatus { state, .. }) => {
+                Self::activate_read_device_status(state)
+            }
+            (Phase::Done(outcome), O::NoAccess) => Transition::done(outcome),
+            (Phase::EndedWithError, O::NoAccess) => Transition::end(SequenceError::SequenceEnded),
+
+            // A failed register access.
+            (
+                Phase::WriteRecoveryCtrl(ActivateRecoveryImage)
+                | Phase::ConfirmRecoveryCtrl(ActivateRecoveryImage),
+                O::AccessFailed(error),
+            ) => Transition::end(SequenceError::RegisterAtActivation(error)),
+            (Phase::ConfirmRecoveryCtrl(DoNotActivateRecoveryImage), O::AccessFailed(error)) => {
+                Transition::end(error.into())
+            }
+            (
+                Phase::ReadProtCap
+                | Phase::ReadDeviceStatus
+                | Phase::ReadProtCapForPush
+                | Phase::WriteRecoveryCtrl(DoNotActivateRecoveryImage)
+                | Phase::WaitForRecoveryStatus
+                | Phase::WaitForRecoveryPending
+                | Phase::ActivateReadRecoveryStatus
+                | Phase::ActivateReadDeviceStatus,
+                O::AccessFailed(error),
+            ) => Transition::stay(phase, Err(error.into())),
+
+            // An observation that the phase does not accept.
+            _ => Transition::unexpected(),
+        };
+        // Only `PushImage` steps the push.
+        if transition.next != Phase::PushImage {
+            self.push = None;
         }
+        transition
     }
 
     // ========================================================================
-    // Decisions that take more than a match arm
+    // The decision of a phase that takes more than a match arm. Each function
+    // has the name of its phase, and `check_prot_cap` serves `ReadProtCap`
+    // and `ReadProtCapForPush`.
     // ========================================================================
 
     fn check_prot_cap<E>(
@@ -435,6 +324,23 @@ impl<'a> RecoverySequence<'a> {
             return Transition::end(SequenceError::MissingCapabilities(missing));
         }
         Transition::advance(next)
+    }
+
+    fn read_device_status<E>(state: ReportedState) -> Transition<E> {
+        use ReportedState as S;
+        match state {
+            S::DeviceHealthy | S::RunningRecoveryImage => {
+                Transition::done(SequenceOutcome::DeviceHealthy)
+            }
+            S::RecoveryMode(_) => Transition::advance(Phase::ReadProtCapForPush),
+            S::BootFailure(_) | S::FatalError => {
+                Transition::done(SequenceOutcome::DeviceFailed { state })
+            }
+            S::StatusPending | S::DeviceError | S::RecoveryPending(_) => Transition::wait(
+                Phase::ReadDeviceStatus,
+                SequenceWait::ReadDeviceStatus(state),
+            ),
+        }
     }
 
     fn confirm_recovery_ctrl<E>(
@@ -501,6 +407,107 @@ impl<'a> RecoverySequence<'a> {
             state => Transition::wait(
                 Phase::WaitForRecoveryStatus,
                 SequenceWait::WaitForRecoveryStatus { state, image },
+            ),
+        }
+    }
+
+    fn select_image<E>(
+        &mut self,
+        index: RecoveryImageIndex,
+        lookup: ImageLookup<'a>,
+    ) -> Transition<E> {
+        let image = match lookup {
+            ImageLookup::Ready(image) => image,
+            ImageLookup::NotReady => {
+                return Transition::wait(
+                    Phase::WaitForRecoveryStatus,
+                    SequenceWait::ImageNotReady(index),
+                );
+            }
+            ImageLookup::UnknownIndex => {
+                return Transition::end(SequenceError::NoImageForIndex(index));
+            }
+        };
+        match FifoImagePush::new(image, self.cms, self.alignment, self.cap) {
+            Ok(push) => {
+                self.push = Some(push);
+                Transition::advance(Phase::PushImage)
+            }
+            Err(error) => Transition::end(SequenceError::ImageSize { index, error }),
+        }
+    }
+
+    fn push_image<E>(result: Result<FifoPushProgress, FifoPushError<E>>) -> Transition<E> {
+        let phase = Phase::PushImage;
+        let progress = match result {
+            Ok(progress) => progress,
+            // An earlier step returned the error that ended the push, so
+            // the sequence ends and returns `SequenceEnded` from now on.
+            Err(FifoPushError::PushFailed) => {
+                return Transition::end(SequenceError::SequenceEnded);
+            }
+            Err(error) => return Transition::stay(phase, Err(error.into())),
+        };
+        match progress {
+            FifoPushProgress::Pushed => Transition::advance(Phase::WaitForRecoveryPending),
+            FifoPushProgress::Waiting(wait) => {
+                Transition::wait(phase, SequenceWait::PushImage(wait))
+            }
+            FifoPushProgress::Continue => Transition::stay(phase, Ok(SequenceProgress::Continue)),
+            FifoPushProgress::ChunkWritten(entry_count) => {
+                Transition::stay(phase, Ok(SequenceProgress::ChunkWritten(entry_count)))
+            }
+        }
+    }
+
+    fn wait_for_recovery_pending<E>(state: ReportedState) -> Transition<E> {
+        use ReportedState as S;
+        match state {
+            S::RecoveryPending(_) => Transition::advance(Phase::WriteRecoveryCtrl(
+                RecoveryImageActivation::ActivateRecoveryImage,
+            )),
+            S::BootFailure(_) | S::FatalError => {
+                Transition::done(SequenceOutcome::DeviceFailed { state })
+            }
+            S::StatusPending
+            | S::DeviceHealthy
+            | S::DeviceError
+            | S::RecoveryMode(_)
+            | S::RunningRecoveryImage => Transition::wait(
+                Phase::WaitForRecoveryPending,
+                SequenceWait::WaitForRecoveryPending(state),
+            ),
+        }
+    }
+
+    fn activate_read_recovery_status<E>(
+        state: DeviceRecoveryStatus,
+        image: RecoveryImageIndex,
+    ) -> Transition<E> {
+        match state {
+            DeviceRecoveryStatus::RecoverySuccessful => {
+                Transition::done(SequenceOutcome::Recovered)
+            }
+            state if is_failure(state) => {
+                Transition::done(SequenceOutcome::Failed { state, image })
+            }
+            _ => Transition::advance(Phase::ActivateReadDeviceStatus),
+        }
+    }
+
+    fn activate_read_device_status<E>(state: ReportedState) -> Transition<E> {
+        use ReportedState as S;
+        match state {
+            S::DeviceHealthy | S::RunningRecoveryImage => {
+                Transition::done(SequenceOutcome::Recovered)
+            }
+            S::BootFailure(_) | S::FatalError => {
+                Transition::done(SequenceOutcome::DeviceFailed { state })
+            }
+            S::RecoveryMode(_) => Transition::advance(Phase::WaitForRecoveryStatus),
+            S::StatusPending | S::DeviceError | S::RecoveryPending(_) => Transition::wait(
+                Phase::ActivateReadRecoveryStatus,
+                SequenceWait::Activate(state),
             ),
         }
     }
