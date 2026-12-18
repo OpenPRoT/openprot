@@ -698,6 +698,27 @@ fn a_state_other_than_recovery_pending_or_a_failure_after_the_push_returns_wait_
 }
 
 #[test]
+fn a_push_step_without_a_stored_push_returns_inconsistent_then_sequence_ended() {
+    // `decide` stores the push on the transition to `PushImage`, so a
+    // sequence is in `PushImage` without a stored push only after a bug.
+    let mut sequence = default_sequence();
+    sequence.phase = Phase::PushImage;
+    let mut device = ScriptedDevice::new([]);
+    let mut scratch = [0u8; SCRATCH_BYTES];
+    assert_eq!(
+        sequence.step(&mut device, &mut scratch),
+        Err(SequenceError::Inconsistent),
+        "the push step without a stored push"
+    );
+    assert_eq!(
+        sequence.step(&mut device, &mut scratch),
+        ended(),
+        "the step after Inconsistent"
+    );
+    device.assert_done();
+}
+
+#[test]
 fn display_names_the_cause() {
     let protocol: SequenceError<BusFault> = SequenceError::Protocol {
         activation: RecoveryImageActivation::ActivateRecoveryImage,
@@ -733,6 +754,10 @@ fn display_names_the_cause() {
     assert_eq!(
         limit.to_string(),
         "activation limit reached at the request for index 2"
+    );
+    assert_eq!(
+        SequenceError::<BusFault>::Inconsistent.to_string(),
+        "a bug in RecoverySequence: a step got a result that the phase does not accept"
     );
     assert_eq!(
         SequenceError::<BusFault>::SequenceEnded.to_string(),
