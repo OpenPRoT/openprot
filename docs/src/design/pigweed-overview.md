@@ -36,7 +36,7 @@ described declaratively in `system.json5` files and assembled by Pigweed's
 ### `pw_log` - structured logging
 
 `@pigweed//pw_log/rust:pw_log` is the logging surface used throughout
-userspace and target code.
+userspace and Pigweed target code.
 
 ### `pw_status` - shared result type
 
@@ -53,7 +53,7 @@ Pigweed owns both the Rust and C/C++ toolchains used by the build:
   `pw_rust_toolchains//:all` is registered as a Bazel toolchain.
 - Host C/C++: `@pigweed//pw_toolchain/host_clang:host_cc_toolchain_linux` and
   `@pigweed//pw_toolchain/host_clang:host_cc_toolchain_macos`.
-- RISC-V C/C++ for the OpenPRoT target:
+- RISC-V C/C++ for the Earl Grey and VeeR chips:
   `@pigweed//pw_toolchain/riscv_clang:riscv_clang_cc_toolchain_rv32imc`.
 
 ### Crate universe override

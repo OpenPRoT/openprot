@@ -157,7 +157,7 @@ fn entry() -> ! {
 
 ## Build wiring on the openprot side
 
-On a target like veer, the `system_image` macro consumes both the
+On a chip like VeeR, the `system_image` macro consumes both the
 `system.json5` and the upstream `multi_process_app` target that bundles the
 two process binaries. See
 [`product/caliptra_mcu/ipc/user/BUILD.bazel`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/ipc/user/BUILD.bazel):

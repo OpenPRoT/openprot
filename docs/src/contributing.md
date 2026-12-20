@@ -25,8 +25,9 @@ The code of conduct can be found [here](https://github.com/OpenPRoT/.github/blob
    - `./pw default` - Build everything buildable on a dev host without running tests.
    - `bazel build //docs` - Build documentation.
 
-Firmware builds are driven per target platform. See the target's `defs.bzl`
-for the Bazel flags and constraints used when building firmware for it.
+Firmware is built for a product. See the `defs.bzl` in the directory of the
+product's class for the Bazel flags and constraints used when building firmware
+for it.
 
 ## Code Style
 
