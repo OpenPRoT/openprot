@@ -10,15 +10,15 @@ project, including user guides, developer documentation, and API references.
 OpenPRoT is an open-source, Rust-based project designed to provide a secure and
 reliable foundation for platform security. It offers a flexible and extensible
 framework for developing firmware and security-related applications for a
-variety of platforms.
+variety of products.
 
 At its core, OpenPRoT provides a Hardware Abstraction Layer (HAL) that enables
-platform-agnostic application development. On top of this HAL, it offers a suite
+chip-agnostic application development. On top of this HAL, it offers a suite
 of services and protocols for platform security, including device attestation,
 secure firmware updates, and more.
 
 OpenPRoT is built on [Pigweed](https://pigweed.dev): `pw_kernel` is the
-microkernel running OpenPRoT targets, `pw_log` and `pw_status` are shared
+microkernel of every OpenPRoT product, `pw_log` and `pw_status` are shared
 across userspace and firmware code, and the Bazel build plus the `./pw`
 workflow launcher are Pigweed-managed. See
 [Pigweed Integration Overview](./design/pigweed-overview.md) for the full
@@ -43,7 +43,7 @@ The primary goals of the OpenPRoT project are to:
 -   **Ensure Reliability:** Offer a high-quality, well-tested, and reliable
     codebase for critical platform services.
 -   **Enable Extensibility:** Design a modular and extensible architecture that
-    can be easily adapted to different hardware platforms and use cases.
+    can be easily adapted to different chips, products and use cases.
 -   **Foster Collaboration:** Build an open and collaborative community around
     platform security.
 
@@ -69,7 +69,7 @@ effectively. Here’s a guide to the different sections:
 
 -   https://github.com/OpenPRoT/openprot: Main OpenPRoT repository.
 -   https://github.com/OpenPRoT/mctp-rs: MCTP protocol support for Linux and
-    embedded platforms.
+    embedded firmware.
 
 ## Contact Us
 
