@@ -12,6 +12,8 @@
 use arch_arm_cortex_m::Arch;
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -24,18 +26,13 @@ impl TargetInterface for Target {
     const NAME: &'static str = "AST10x0 I3C userspace target";
 
     fn main() -> ! {
-        // SAFETY: kernel main() runs once with exclusive hardware ownership.
-        if unsafe {
-            Ast10x0Board::new(Ast10x0BoardDescriptor {
-                pinctrl_groups: &PINCTRL_GROUPS,
-                i2c_buses: &[],
-            })
-            .init()
-        }
-        .is_err()
-        {
-            loop {}
-        }
+        let p = Peripherals::take().unwrap_or_else(|| Self::shutdown(1));
+        let scu = Scu::new(p.scu);
+        Ast10x0Board::new(Ast10x0BoardDescriptor {
+            pinctrl_groups: &PINCTRL_GROUPS,
+            i2c_buses: &[],
+        })
+        .init(&scu);
 
         codegen::start();
         loop {

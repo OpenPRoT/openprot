@@ -25,10 +25,12 @@
 
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cError, IbiConsumer, IbiWork,
-    Ready,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cError, I3cGlobal, IbiConsumer,
+    IbiWork, Ready,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -39,11 +41,9 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-type I3c2Controller<'c> = I3cController<'c, I3cHw, Ready>;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
+type I3c2Controller<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
 
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
 /// PID of the peer target (matches the `:slave_<scenario>` image).
 const KNOWN_PID: u64 = 0x07ec_a003_2000;
 /// Dynamic address the controller assigns to the target.
@@ -160,7 +160,7 @@ fn set_sir_reject(reject: bool) {
 }
 
 /// Handle a Hot-Join: assign the target its dynamic address.
-fn join_target(ctrl: &mut I3c2Controller<'_>) -> Result<(), &'static str> {
+fn join_target(ctrl: &mut I3c2Controller<'_, '_>) -> Result<(), &'static str> {
     pw_log::info!("[IBI] hotjoin");
     ctrl.handle_hot_join()
         .map_err(|_| "handle_hot_join failed")?;
@@ -182,7 +182,7 @@ fn join_target(ctrl: &mut I3c2Controller<'_>) -> Result<(), &'static str> {
 /// Wait for the target's Hot-Join and assign its dynamic address.
 #[inline(never)]
 fn wait_for_dynamic_address(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     let mut spins = 0u32;
@@ -206,7 +206,7 @@ fn wait_for_dynamic_address(
 /// Send a command to the target as a 4-byte private write.
 #[cfg(scenario_sir)]
 #[inline(never)]
-fn send_command(ctrl: &mut I3c2Controller<'_>, command: u8) -> Result<(), &'static str> {
+fn send_command(ctrl: &mut I3c2Controller<'_, '_>, command: u8) -> Result<(), &'static str> {
     let mut frame = [CMD_PREFIX, command, 0, 0];
     ctrl.priv_write(KNOWN_PID, &mut frame).map_err(|error| {
         pw_log::error!("command write failed: code={}", error_code(&error) as u32);
@@ -218,7 +218,7 @@ fn send_command(ctrl: &mut I3c2Controller<'_>, command: u8) -> Result<(), &'stat
 #[cfg(scenario_sir)]
 #[inline(never)]
 fn service_bus(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
     spins: u32,
 ) -> Result<(), &'static str> {
@@ -248,7 +248,7 @@ fn service_bus(
 /// Wait for the SIR of a staged response and acknowledge it.
 #[inline(never)]
 fn wait_for_sirq(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     let mut spins = 0u32;
@@ -277,7 +277,7 @@ fn wait_for_sirq(
 
 /// Read the staged response and check its bytes.
 #[inline(never)]
-fn read_response(ctrl: &mut I3c2Controller<'_>) -> Result<(), &'static str> {
+fn read_response(ctrl: &mut I3c2Controller<'_, '_>) -> Result<(), &'static str> {
     let mut rx = [0u8; READ_LEN];
     let len = ctrl.priv_read(KNOWN_PID, &mut rx).map_err(|error| {
         pw_log::error!("read failed: code={}", error_code(&error) as u32);
@@ -301,7 +301,7 @@ fn read_response(ctrl: &mut I3c2Controller<'_>) -> Result<(), &'static str> {
 #[cfg(scenario_sir)]
 #[inline(never)]
 fn run_scenario(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     pw_log::info!("step 1: reject the SIRs of the target, then have it stage a response");
@@ -333,7 +333,7 @@ fn run_scenario(
 #[cfg(scenario_drop)]
 #[inline(never)]
 fn run_scenario(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     pw_log::info!("step 1: have the target stage a response and hold its interrupt");
@@ -358,16 +358,20 @@ fn run_scenario(
 fn run_controller() -> Result<(), &'static str> {
     pw_log::info!("####### I3C cancel test, controller #######");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+
+    let scu = Scu::new(p.scu);
+
+    let global = I3cGlobal::new(p.i3cglobal);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
 
     let mut config = build_config()?;
-    // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

@@ -17,10 +17,12 @@
 
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, IbiConsumer,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cGlobal, I3cTargetConfig, IbiConsumer,
     IbiWork,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -31,10 +33,7 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
 
 /// Private-write opcode that starts a command from the controller.
 const CMD_PREFIX: u8 = 0xa5;
@@ -123,7 +122,7 @@ fn parse_command(data: &[u8]) -> Command {
 /// until it does.
 #[inline(never)]
 fn join_bus(
-    ctrl: &mut I3cController<'_, I3cHw, ast1060_peripherals::i3c::Ready>,
+    ctrl: &mut I3cController<'_, I3cHw<'_>, ast1060_peripherals::i3c::Ready>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     pw_log::info!("waiting before hot-join...");
@@ -175,16 +174,20 @@ fn join_bus(
 fn run_target() -> Result<(), &'static str> {
     pw_log::info!("####### I3C empty-read test, target #######");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+
+    let scu = Scu::new(p.scu);
+
+    let global = I3cGlobal::new(p.i3cglobal);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
 
     let mut config = build_config()?;
-    // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

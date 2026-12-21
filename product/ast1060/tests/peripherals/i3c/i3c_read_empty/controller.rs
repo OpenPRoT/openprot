@@ -29,10 +29,12 @@
 
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cError, IbiConsumer, IbiWork,
-    Ready,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cError, I3cGlobal, IbiConsumer,
+    IbiWork, Ready,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -43,11 +45,9 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-type I3c2Controller<'c> = I3cController<'c, I3cHw, Ready>;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
+type I3c2Controller<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
 
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
 /// PID of the peer target (matches the `:target` image).
 const KNOWN_PID: u64 = 0x07ec_a003_2000;
 /// Dynamic address the controller assigns to the target.
@@ -166,7 +166,7 @@ fn dump_i3c2(label: u32) {
 /// One private read with nothing staged. Returns whether the driver reported
 /// an address NACK, which is the expected outcome.
 #[inline(never)]
-fn observe_empty_read(ctrl: &mut I3c2Controller<'_>, step: u32, attempt: u32) -> bool {
+fn observe_empty_read(ctrl: &mut I3c2Controller<'_, '_>, step: u32, attempt: u32) -> bool {
     let mut rx = [0u8; READ_LEN];
     match ctrl.priv_read(KNOWN_PID, &mut rx) {
         Ok(len) => {
@@ -196,7 +196,7 @@ fn observe_empty_read(ctrl: &mut I3c2Controller<'_>, step: u32, attempt: u32) ->
 /// Wait for the target's Hot-Join and assign its dynamic address.
 #[inline(never)]
 fn wait_for_dynamic_address(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     let mut spins = 0u32;
@@ -243,7 +243,7 @@ fn wait_for_dynamic_address(
 
 /// Send a command to the target as a 4-byte private write.
 #[inline(never)]
-fn send_command(ctrl: &mut I3c2Controller<'_>, command: u8) -> Result<(), &'static str> {
+fn send_command(ctrl: &mut I3c2Controller<'_, '_>, command: u8) -> Result<(), &'static str> {
     let mut frame = [CMD_PREFIX, command, 0, 0];
     ctrl.priv_write(KNOWN_PID, &mut frame).map_err(|error| {
         pw_log::error!("command write failed: code={}", error_code(&error) as u32);
@@ -254,7 +254,7 @@ fn send_command(ctrl: &mut I3c2Controller<'_>, command: u8) -> Result<(), &'stat
 /// Take the IBI the target raises for a staged response, then read it.
 #[inline(never)]
 fn read_staged_response(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     let mut spins = 0u32;
@@ -308,16 +308,20 @@ fn run_controller() -> Result<(), &'static str> {
         "error codes: 9 Invalid 10 RespError 11 DaaNack 12 AddressNack 13 AddrInUse 20 Busy 21 Other 255 unlisted"
     );
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+
+    let scu = Scu::new(p.scu);
+
+    let global = I3cGlobal::new(p.i3cglobal);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
 
     let mut config = build_config()?;
-    // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

@@ -61,6 +61,7 @@ rust_app(
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//product/ast1060/chip/peripherals",
+        "@ast1060_pac",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
