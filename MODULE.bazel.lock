@@ -372,7 +372,7 @@
   "moduleExtensions": {
     "//third_party/caliptra:extensions.bzl%caliptra_repos": {
       "general": {
-        "bzlTransitiveDigest": "i37RDNIQvVABNvdE1xLxnMvJMmMCS86YOytNyPBoLJI=",
+        "bzlTransitiveDigest": "IotULKYba6AkpPSYlwQDO/74lEmdFyEXiB4XItm0emw=",
         "usagesDigest": "ODX7jX2XQ5ywJ6htOZNVOezD0lY5SqvrMRMaa38fSMQ=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -411,7 +411,7 @@
     },
     "//third_party/hsm:extensions.bzl%hsm": {
       "general": {
-        "bzlTransitiveDigest": "r8LFSDiAIg11bmY4yW4J8Qz9GGJ4CeFMzG3zRgikApU=",
+        "bzlTransitiveDigest": "+WNSSIxxMY8uY3A8h3s4Led6ySnejlHzCnqOqUmcP4E=",
         "usagesDigest": "gbze9F5NvSkv3y6dQhVG6h7LR50p7DQQUEx+Uoy8E/s=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -431,7 +431,7 @@
     },
     "//third_party/qemu:extensions.bzl%qemu": {
       "general": {
-        "bzlTransitiveDigest": "owxIhJUsoeNKggDPSZCnfm11En5cLUd9akQd1gGXRiM=",
+        "bzlTransitiveDigest": "1fO3TrsHZiuJ6u3zDjlKDDUVjXkL0PDyApgKVTF1Ai4=",
         "usagesDigest": "sd4NrZaNp1CVFJ9pAaTO/LvX7gn0a5KpGnmBklHnLK4=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
