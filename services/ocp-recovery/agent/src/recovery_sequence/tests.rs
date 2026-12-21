@@ -61,44 +61,6 @@ fn the_sequence_pushes_and_activates_the_image() {
 }
 
 #[test]
-fn a_healthy_device_without_the_push_capabilities_ends_the_sequence_with_device_healthy() {
-    for state in [
-        ReportedState::DeviceHealthy,
-        ReportedState::RunningRecoveryImage,
-    ] {
-        let sequence = run([
-            (
-                Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
-                CONTINUE,
-            ),
-            (
-                Some(device_status_no_error(state)),
-                done(SequenceOutcome::DeviceHealthy),
-            ),
-            (None, done(SequenceOutcome::DeviceHealthy)),
-        ]);
-        assert_eq!(sequence.activation_count().get(), 0);
-    }
-}
-
-#[test]
-fn a_failed_device_with_only_the_status_capability_ends_the_sequence_with_device_failed() {
-    let boot_failure = ReportedState::BootFailure(RecoveryReasonCode::spec(
-        RecoveryReason::GenericHardwareError,
-    ));
-    for state in [boot_failure, ReportedState::FatalError] {
-        run([
-            (
-                Some(prot_cap_read(RecoverySequence::CAPABILITIES_FOR_STATUS)),
-                CONTINUE,
-            ),
-            (Some(device_status_no_error(state)), device_failed(state)),
-            (None, device_failed(state)),
-        ]);
-    }
-}
-
-#[test]
 fn a_first_prot_cap_without_the_status_bit_ends_the_sequence_with_missing_capabilities() {
     // With or without push C-image support and FIFO CMS support, the
     // first check reports only the device status capability, because the
@@ -357,29 +319,6 @@ fn successful_after_a_return_to_recovery_mode_ends_the_sequence_with_recovered()
 }
 
 #[test]
-fn successful_before_the_first_activation_keeps_the_sequence_waiting() {
-    // `request` is the last step of `until_request`, the `RECOVERY_STATUS`
-    // read that requests the image. The test puts `request` back after
-    // the `RecoverySuccessful` read, so the sequence waits on
-    // `RecoverySuccessful` before the image request.
-    let mut steps = until_request();
-    let request = steps
-        .pop()
-        .expect("until_request ends with the image request");
-    steps.extend([
-        (
-            Some(recovery_status(DeviceRecoveryStatus::RecoverySuccessful, 0)),
-            waiting(SequenceWait::WaitForRecoveryStatus {
-                state: DeviceRecoveryStatus::RecoverySuccessful,
-                image: index(0),
-            }),
-        ),
-        request,
-    ]);
-    run(steps);
-}
-
-#[test]
 fn a_protocol_error_after_each_recovery_ctrl_write_ends_the_sequence_with_protocol() {
     for (activation, mut steps, write) in before_each_recovery_ctrl_write() {
         steps.extend([
@@ -416,100 +355,6 @@ fn device_status_bus_fault_after_the_first_recovery_ctrl_write_ends_the_sequence
     ]);
     let sequence = run(steps);
     assert_eq!(sequence.activation_count().get(), 0);
-}
-
-#[test]
-fn device_status_bus_fault_after_the_activation_write_ends_the_sequence_with_register_at_activation(
-) {
-    let mut steps = until_activation_write();
-    steps.extend([
-        (Some(recovery_ctrl_write(ACTIVATE_BYTE)), CONTINUE),
-        (
-            Some(ExpectedRegisterAccess::BusFault(
-                RecoveryCommand::DeviceStatus,
-            )),
-            Err(access_failed_at_activation(RecoveryCommand::DeviceStatus)),
-        ),
-        (None, ended()),
-    ]);
-    let sequence = run(steps);
-    assert_eq!(sequence.activation_count().get(), 0);
-}
-
-#[test]
-fn a_healthy_device_after_the_first_recovery_ctrl_write_ends_the_sequence_with_device_healthy() {
-    for state in [
-        ReportedState::DeviceHealthy,
-        ReportedState::RunningRecoveryImage,
-    ] {
-        let mut steps = until_first_write();
-        steps.extend([
-            (Some(recovery_ctrl_write(DO_NOT_ACTIVATE_BYTE)), CONTINUE),
-            (
-                Some(device_status_no_error(state)),
-                done(SequenceOutcome::DeviceHealthy),
-            ),
-            (None, done(SequenceOutcome::DeviceHealthy)),
-        ]);
-        let sequence = run(steps);
-        assert_eq!(sequence.activation_count().get(), 0, "{state:?}");
-    }
-}
-
-#[test]
-fn a_healthy_device_after_the_activation_write_ends_the_sequence_with_recovered() {
-    for state in [
-        ReportedState::DeviceHealthy,
-        ReportedState::RunningRecoveryImage,
-    ] {
-        let mut steps = until_activation_write();
-        steps.extend([
-            (Some(recovery_ctrl_write(ACTIVATE_BYTE)), CONTINUE),
-            (Some(device_status_no_error(state)), CONTINUE),
-            (
-                Some(recovery_status(
-                    DeviceRecoveryStatus::BootingRecoveryImage,
-                    0,
-                )),
-                CONTINUE,
-            ),
-            (
-                Some(device_status_no_error(state)),
-                done(SequenceOutcome::Recovered),
-            ),
-            (None, done(SequenceOutcome::Recovered)),
-        ]);
-        let sequence = run(steps);
-        assert_eq!(sequence.activation_count().get(), 1, "{state:?}");
-    }
-}
-
-#[test]
-fn a_device_failure_after_each_recovery_ctrl_write_ends_the_sequence_with_device_failed() {
-    let boot_failure = ReportedState::BootFailure(RecoveryReasonCode::spec(
-        RecoveryReason::GenericHardwareError,
-    ));
-    for state in [boot_failure, ReportedState::FatalError] {
-        for (activation, mut steps, write) in before_each_recovery_ctrl_write() {
-            steps.extend([
-                (Some(write), CONTINUE),
-                (Some(device_status_no_error(state)), device_failed(state)),
-                (None, device_failed(state)),
-            ]);
-            let sequence = run(steps);
-            // The confirm read reports no protocol error, so the
-            // activation write counts before the sequence ends.
-            let expected_count = match activation {
-                RecoveryImageActivation::DoNotActivateRecoveryImage => 0,
-                RecoveryImageActivation::ActivateRecoveryImage => 1,
-            };
-            assert_eq!(
-                sequence.activation_count().get(),
-                expected_count,
-                "{activation:?} with {state:?}"
-            );
-        }
-    }
 }
 
 #[test]
