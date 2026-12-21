@@ -924,9 +924,10 @@ fn spdm_measurements_host_test() {
         MAX_SESSION_SPDM_MESSAGE,
         "DataTransferSize"
     );
+    // The responder accepts no request in chunks.
     assert_eq!(
-        u32_at(&response, 16) as usize,
-        MAX_MCTP_MESSAGE,
+        u32_at(&response, 16),
+        MAX_SESSION_SPDM_MESSAGE,
         "MaxSPDMmsgSize"
     );
 
