@@ -1,6 +1,6 @@
 # openprot-mctp-api
 
-Platform-independent MCTP types, traits, and stack facade.
+Transport-independent MCTP types, traits, and stack facade.
 
 ## Overview
 
@@ -9,7 +9,7 @@ It provides two layers:
 
 1. **`MctpClient` trait** — low-level service-transport interface for
    `req`, `listener`, `recv`, `send`, `drop_handle`, plus local EID control
-   (`get_eid` / `set_eid`). Platform-specific clients implement this trait
+   (`get_eid` / `set_eid`). Transport-specific clients implement this trait
    over a chosen transport (for example Pigweed IPC, sockets, or test doubles).
 
 2. **`Stack` facade** (`stack` module) — high-level entry point that wraps any `MctpClient`

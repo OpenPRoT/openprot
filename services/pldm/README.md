@@ -1,6 +1,6 @@
 # openprot-pldm-service
 
-Platform-independent PLDM Firmware Device (FD) service, talking PLDM-over-MCTP
+Product-independent PLDM Firmware Device (FD) service, talking PLDM-over-MCTP
 directly to a remote Update Agent (UA).
 
 ## Overview
@@ -13,7 +13,7 @@ implementation or OS.
 
 `FirmwareDevice` owns two [`MctpPldmTransport`] instances and drives both
 directions of traffic itself — there is no separate responder/requester
-process or platform-specific IPC bridge:
+process or product-specific IPC bridge:
 
 ```text
 ┌──────────────────────────┐
@@ -56,7 +56,7 @@ use openprot_pldm_service::firmware_device::FirmwareDevice;
 use openprot_pldm_service::MctpPldmTransport;
 use pldm_interface::config::PLDM_PROTOCOL_CAPABILITIES;
 
-// `fd_ops` implements `FdOps` (platform-specific flash / component logic).
+// `fd_ops` implements `FdOps` (product-specific flash / component logic).
 // `responder_client` / `requester_client` are `MctpClient` implementations
 // (they may share the same underlying MCTP endpoint).
 let responder_transport = MctpPldmTransport::new(responder_client);
@@ -93,7 +93,7 @@ buf[1..] : PLDM request / response bytes
 ```
 
 Size the buffer to accommodate the largest PLDM message your application
-expects (typically ≤ 1024 bytes; smaller for embedded targets). See
+expects (typically ≤ 1024 bytes; smaller in embedded firmware). See
 `FD_MAX_MSG` in [`src/firmware_device.rs`](src/firmware_device.rs) for the
 scratch-buffer size used internally for FD-initiated requests.
 

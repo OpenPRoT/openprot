@@ -56,7 +56,7 @@ The `erasable_bitmap` is a `u32` where each set bit `i` indicates that an erase 
 
 Flash memory is addressed using the `FlashAddress` type, which wraps a single 32-bit `offset`.
 
-The server treats the offset as a byte position in a flat range from 0 to the size reported by `geometry()`, and rejects any read, program, or erase that does not fit in it. A target whose offsets carry more than a position, such as a partition selector, needs its own address handling in front of the server.
+The server treats the offset as a byte position in a flat range from 0 to the size reported by `geometry()`, and rejects any read, program, or erase that does not fit in it. A chip whose offsets carry more than a position, such as a partition selector, needs its own address handling in front of the server.
 
 ## Implementation Details
 

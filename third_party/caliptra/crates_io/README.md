@@ -35,9 +35,9 @@ budget is raised. None of these are close.
 - `../MODULE.bazel` declares the two `crate.from_cargo` extensions
   (`rust_caliptra_crates`, `rust_caliptra_crates_host`) that consume
   `embedded/Cargo.toml` and `host/Cargo.toml` respectively.
-- `../BUILD.bazel` defines the platform-switching `crate_*` alias
-  layer that routes shared crate names to the correct per-platform
-  rlib via a `select()` on `:is_riscv32imc`.
+- `../BUILD.bazel` defines the `crate_*` alias layer that routes
+  shared crate names to the rlib for the Bazel platform via a
+  `select()` on `:is_riscv32imc`.
 - `../caliptra-sw/BUILD.bazel` holds the hand-written `rust_library`
   wrappers for ROM-budget-blocked crates (`caliptra_drivers`,
   `caliptra_cfi_lib_git`, `caliptra_common`, `caliptra_kat`,
@@ -54,7 +54,7 @@ budget is raised. None of these are close.
 Crates referenced from BOTH workspaces (currently `bitfield`,
 `bitflags`, `cfg-if`, `log`, `memoffset`, `registers-generated`,
 `serde`, `serde_derive`, `smlang`, `tock-registers`, `zerocopy`,
-`zeroize`) must be routed through the platform-switching `crate_*`
+`zeroize`) must be routed through the `crate_*`
 alias layer in `third_party/caliptra/BUILD.bazel` — not the raw
 `@rust_caliptra_crates*//:<name>` label — or they will trigger
 cross-workspace TypeId mismatches.
