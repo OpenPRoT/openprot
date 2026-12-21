@@ -6,27 +6,11 @@
 //! [`Scu`] holds the PAC peripheral it got from its ownership token and reaches the register
 //! block through the PAC's safe `Deref`. No raw pointer to the register block is created here.
 
-use super::pins::ScuMmio;
-use crate::hal::field_mux::RegisterAccess;
 use crate::tokens::ScuToken;
 use ast1060_pac as device;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const SCU_UNLOCK_KEY: u32 = 0x1688_A8A8;
-
-/// Write-enable the SCU's protected registers, through the confined `ScuMmio` accessor. The key
-/// stays private here; the pin-mux route path calls this before applying a pin's coalesced mux writes.
-pub(crate) fn unlock_scu_writes(mmio: &ScuMmio) {
-    mmio.write_at::<0x000>(SCU_UNLOCK_KEY);
-}
-
-/// Write-protect the SCU's protected registers again: any value other than [`SCU_UNLOCK_KEY`]
-/// re-asserts protection, per the standard Aspeed SCU protection-key convention (same key across
-/// their SCU family). The pin-mux route path calls this once it's done applying a boot-time mux —
-/// nothing after boot has a legitimate reason to need the SCU open for writes.
-pub(crate) fn lock_scu_writes(mmio: &ScuMmio) {
-    mmio.write_at::<0x000>(0);
-}
 
 /// Nesting depth of [`Scu::unlock_and_lock_after`]; the SCU is
 /// unlocked while this is non-zero.

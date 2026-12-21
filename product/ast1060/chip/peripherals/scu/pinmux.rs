@@ -10,15 +10,16 @@
 //! is as visible as two processes racing to drive the same GPIO pin — is tracked as follow-up
 //! work, not done here.
 
-use super::device::{lock_scu_writes, unlock_scu_writes};
+use super::device::Scu;
 use super::pins::{ScuBlock, ScuMmio};
 use crate::hal::field_mux::MuxRoutes;
 
 /// Route the whole board in one call: hand *every* pin handle as a single tuple so all routes fold to one RMW per register at compile time — call this exactly once per board.
-pub fn route<H: MuxRoutes<ScuBlock>>(handle: H) {
-    let scu = ScuMmio;
-    unlock_scu_writes(&scu);
-    // HACK: full MAX_REGS-wide COALESCED lands in rodata; exact-N trim dropped to shed generic_const_exprs.
-    crate::hal::field_mux::apply(&scu, &handle);
-    lock_scu_writes(&scu);
+///
+/// The write-protect unlock goes through `scu`, so it nests with any other [`Scu::unlock_and_lock_after`] caller instead of re-locking the SCU under it.
+pub fn route<H: MuxRoutes<ScuBlock>>(scu: &Scu, handle: H) {
+    scu.unlock_and_lock_after(|_| {
+        // HACK: full MAX_REGS-wide COALESCED lands in rodata; exact-N trim dropped to shed generic_const_exprs.
+        crate::hal::field_mux::apply(&ScuMmio, &handle);
+    });
 }
