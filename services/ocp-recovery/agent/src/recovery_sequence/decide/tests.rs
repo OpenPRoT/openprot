@@ -332,6 +332,7 @@ fn decide_in_write_and_confirm_recovery_ctrl_returns_the_transition_and_counts_t
         (status(S::DeviceHealthy),            Phase::Done(HEALTHY),       done(HEALTHY)),
         (status(S::RunningRecoveryImage),     Phase::Done(HEALTHY),       done(HEALTHY)),
         (status(S::RecoveryMode(REASON)),     wait_status,                CONTINUE),
+        (status(S::DeviceError),              wait_status,                CONTINUE),
         (status(S::StatusPending),            wait_status,                CONTINUE),
         (status(S::RecoveryPending(REASON)),  wait_status,                CONTINUE),
         (status(S::BootFailure(REASON)),      Phase::Done(BOOT_FAILURE),  done(BOOT_FAILURE)),
@@ -354,6 +355,8 @@ fn decide_in_write_and_confirm_recovery_ctrl_returns_the_transition_and_counts_t
         // observation                        next phase                  step result
         (status(S::DeviceHealthy),            read_recovery,              CONTINUE),
         (status(S::RunningRecoveryImage),     read_recovery,              CONTINUE),
+        (status(S::RecoveryMode(REASON)),     read_recovery,              CONTINUE),
+        (status(S::DeviceError),              read_recovery,              CONTINUE),
         (status(S::StatusPending),            read_recovery,              CONTINUE),
         (status(S::RecoveryPending(REASON)),  read_recovery,              CONTINUE),
         (status(S::BootFailure(REASON)),      Phase::Done(BOOT_FAILURE),  done(BOOT_FAILURE)),
@@ -411,6 +414,7 @@ fn decide_in_select_image_and_push_image_returns_the_transition() {
         (push(Err(status_fault())),                            Phase::PushImage,               Err(SequenceError::Push(status_fault()))),
         (failed_push(Err(chunk_fault())),                      ENDED,                          Err(SequenceError::Push(chunk_fault()))),
         (failed_push(Err(FifoPushError::PushFailed)),          ENDED,                          Err(SequenceError::Inconsistent)),
+        (push(Err(FifoPushError::PushFailed)),                 ENDED,                          Err(SequenceError::Inconsistent)),
     ];
     assert_transitions(Phase::PushImage, push_image);
 }
@@ -507,18 +511,29 @@ fn decide_in_wait_for_recovery_status_returns_the_transition() {
         state,
         image: index,
     };
+    let ends_failed = |state| {
+        (
+            status(state),
+            Phase::Done(failed(state)),
+            done(failed(state)),
+        )
+    };
     let access = || AgentError::Access {
         command: RecoveryCommand::RecoveryStatus,
         error: BusFault,
     };
     #[rustfmt::skip]
     let wait_for_recovery_status = [
-        // observation                         next phase                  step result
-        (status(R::AwaitingRecoveryImage),     Phase::SelectImage(index),  CONTINUE),
-        (status(R::RecoverySuccessful),        wait,                       waiting(R::RecoverySuccessful)),
-        (status(R::RecoveryFailed),            wait,                       waiting(R::RecoveryFailed)),
-        (status(R::NotInRecoveryMode),         wait,                       waiting(R::NotInRecoveryMode)),
-        (Observation::AccessFailed(access()),  wait,                       Err(SequenceError::Register(access()))),
+        // observation                                 next phase                  step result
+        (status(R::AwaitingRecoveryImage),             Phase::SelectImage(index),  CONTINUE),
+        (status(R::RecoverySuccessful),                wait,                       waiting(R::RecoverySuccessful)),
+        (status(R::RecoveryFailed),                    wait,                       waiting(R::RecoveryFailed)),
+        (status(R::RecoveryImageAuthenticationError),  wait,                       waiting(R::RecoveryImageAuthenticationError)),
+        (status(R::ErrorEnteringRecoveryMode),         wait,                       waiting(R::ErrorEnteringRecoveryMode)),
+        (status(R::InvalidComponentAddressSpace),      wait,                       waiting(R::InvalidComponentAddressSpace)),
+        (status(R::BootingRecoveryImage),              wait,                       waiting(R::BootingRecoveryImage)),
+        (status(R::NotInRecoveryMode),                 wait,                       waiting(R::NotInRecoveryMode)),
+        (Observation::AccessFailed(access()),          wait,                       Err(SequenceError::Register(access()))),
     ];
     assert_transitions(wait, wait_for_recovery_status);
     // The rows below run on a sequence at the activation limit, so
@@ -526,14 +541,15 @@ fn decide_in_wait_for_recovery_status_returns_the_transition() {
     const _: () = assert!(ONE_ACTIVATION.activation_count.get() == MAX_ACTIVATIONS.get());
     #[rustfmt::skip]
     let wait_after_activation = [
-        // observation                                 next phase                                                 step result
-        (status(R::AwaitingRecoveryImage),             ENDED,                                                     Err(SequenceError::ActivationLimit(index))),
-        (status(R::RecoverySuccessful),                Phase::Done(RECOVERED),                                    done(RECOVERED)),
-        (status(R::RecoveryFailed),                    Phase::Done(failed(R::RecoveryFailed)),                    done(failed(R::RecoveryFailed))),
-        (status(R::RecoveryImageAuthenticationError),  Phase::Done(failed(R::RecoveryImageAuthenticationError)),  done(failed(R::RecoveryImageAuthenticationError))),
-        (status(R::ErrorEnteringRecoveryMode),         Phase::Done(failed(R::ErrorEnteringRecoveryMode)),         done(failed(R::ErrorEnteringRecoveryMode))),
-        (status(R::InvalidComponentAddressSpace),      Phase::Done(failed(R::InvalidComponentAddressSpace)),      done(failed(R::InvalidComponentAddressSpace))),
-        (status(R::BootingRecoveryImage),              wait,                                                      waiting(R::BootingRecoveryImage)),
+        // observation                      next phase               step result
+        (status(R::AwaitingRecoveryImage),  ENDED,                   Err(SequenceError::ActivationLimit(index))),
+        (status(R::RecoverySuccessful),     Phase::Done(RECOVERED),  done(RECOVERED)),
+        ends_failed(R::RecoveryFailed),
+        ends_failed(R::RecoveryImageAuthenticationError),
+        ends_failed(R::ErrorEnteringRecoveryMode),
+        ends_failed(R::InvalidComponentAddressSpace),
+        (status(R::BootingRecoveryImage),   wait,                    waiting(R::BootingRecoveryImage)),
+        (status(R::NotInRecoveryMode),      wait,                    waiting(R::NotInRecoveryMode)),
     ];
     assert_rows(wait, ONE_ACTIVATION, ONE_ACTIVATION, wait_after_activation);
 }
@@ -554,9 +570,16 @@ fn decide_in_wait_for_recovery_pending_and_both_activate_reads_returns_the_trans
         state,
         image: index,
     };
-    let failed = SequenceOutcome::Failed {
-        state: R::RecoveryFailed,
+    let failed = |state| SequenceOutcome::Failed {
+        state,
         image: index,
+    };
+    let ends_failed = |state| {
+        (
+            recovery(state),
+            Phase::Done(failed(state)),
+            done(failed(state)),
+        )
     };
     let waiting = |wait| Ok(SequenceProgress::Waiting(wait));
     let access_failed = |command| {
@@ -581,6 +604,9 @@ fn decide_in_wait_for_recovery_pending_and_both_activate_reads_returns_the_trans
         (device(S::FatalError),               Phase::Done(FATAL_ERROR),            done(FATAL_ERROR)),
         (device(S::StatusPending),            pending,                             waiting(SequenceWait::WaitForRecoveryPending(S::StatusPending))),
         (device(S::RecoveryMode(REASON)),     pending,                             waiting(SequenceWait::WaitForRecoveryPending(S::RecoveryMode(REASON)))),
+        (device(S::DeviceHealthy),            pending,                             waiting(SequenceWait::WaitForRecoveryPending(S::DeviceHealthy))),
+        (device(S::DeviceError),              pending,                             waiting(SequenceWait::WaitForRecoveryPending(S::DeviceError))),
+        (device(S::RunningRecoveryImage),     pending,                             waiting(SequenceWait::WaitForRecoveryPending(S::RunningRecoveryImage))),
         (access_failed(device_command),       pending,                             register(device_command)),
     ];
     assert_transitions(pending, wait_for_recovery_pending);
@@ -588,21 +614,28 @@ fn decide_in_wait_for_recovery_pending_and_both_activate_reads_returns_the_trans
     let activate_read_recovery_status = [
         // observation                        next phase               step result
         (recovery(R::RecoverySuccessful),     Phase::Done(RECOVERED),  done(RECOVERED)),
-        (recovery(R::RecoveryFailed),         Phase::Done(failed),     done(failed)),
+        ends_failed(R::RecoveryFailed),
+        ends_failed(R::RecoveryImageAuthenticationError),
+        ends_failed(R::ErrorEnteringRecoveryMode),
+        ends_failed(R::InvalidComponentAddressSpace),
         (recovery(R::BootingRecoveryImage),   read_device,             CONTINUE),
         (recovery(R::AwaitingRecoveryImage),  read_device,             CONTINUE),
+        (recovery(R::NotInRecoveryMode),      read_device,             CONTINUE),
         (access_failed(recovery_command),     read_recovery,           register(recovery_command)),
     ];
     assert_transitions(read_recovery, activate_read_recovery_status);
     #[rustfmt::skip]
     let activate_read_device_status = [
-        // observation                     next phase                     step result
-        (device(S::DeviceHealthy),         Phase::Done(RECOVERED),        done(RECOVERED)),
-        (device(S::RunningRecoveryImage),  Phase::Done(RECOVERED),        done(RECOVERED)),
-        (device(S::FatalError),            Phase::Done(FATAL_ERROR),      done(FATAL_ERROR)),
-        (device(S::RecoveryMode(REASON)),  Phase::WaitForRecoveryStatus,  CONTINUE),
-        (device(S::StatusPending),         read_recovery,                 waiting(SequenceWait::Activate(S::StatusPending))),
-        (access_failed(device_command),    read_device,                   register(device_command)),
+        // observation                        next phase                     step result
+        (device(S::DeviceHealthy),            Phase::Done(RECOVERED),        done(RECOVERED)),
+        (device(S::RunningRecoveryImage),     Phase::Done(RECOVERED),        done(RECOVERED)),
+        (device(S::BootFailure(REASON)),      Phase::Done(BOOT_FAILURE),     done(BOOT_FAILURE)),
+        (device(S::FatalError),               Phase::Done(FATAL_ERROR),      done(FATAL_ERROR)),
+        (device(S::RecoveryMode(REASON)),     Phase::WaitForRecoveryStatus,  CONTINUE),
+        (device(S::StatusPending),            read_recovery,                 waiting(SequenceWait::Activate(S::StatusPending))),
+        (device(S::DeviceError),              read_recovery,                 waiting(SequenceWait::Activate(S::DeviceError))),
+        (device(S::RecoveryPending(REASON)),  read_recovery,                 waiting(SequenceWait::Activate(S::RecoveryPending(REASON)))),
+        (access_failed(device_command),       read_device,                   register(device_command)),
     ];
     assert_transitions(read_device, activate_read_device_status);
 }
