@@ -391,3 +391,8 @@ spec:
 - The Recovery Agent code has no chunk cap yet. The length of a chunk is
   the smallest of the max transfer size, the size of the scratch buffer
   and the rest of the image.
+- This page does not say how long the Recovery Agent process waits
+  between 2 steps. `RecoverySequence::max_response_time` returns the
+  maximum response time from the last `PROT_CAP` that parsed, and no
+  code of the Recovery Agent process reads the value. Open: whether the
+  wait between 2 steps follows the maximum response time.
