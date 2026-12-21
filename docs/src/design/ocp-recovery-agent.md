@@ -386,8 +386,8 @@ spec:
 ## Gaps
 
 - The orchestrator runs as an app and talks to other apps over IPC only
-  on the `ocp-global-demo-wip` branch. `main` holds neither the Recovery
-  Agent app nor the IPC channel to the orchestrator.
+  on the `ocp-global-demo-wip` branch. On `main`, no app runs
+  `AgentServer` or `RecoveryAgentClient`.
 - This page describes a `Released` post, and a report that carries a
   boot cycle number and that the Recovery Agent sends after each change
   of the status. The IPC frames of the Recovery Agent process carry a
@@ -395,7 +395,16 @@ spec:
   number. In place of the report, the server runtime raises the user
   signal of the IPC channel after a change of the status, and the
   orchestrator reads the status from the response to the `QueryStatus`
-  request that follows.
+  request that follows. `RecoveryAgentClient` sends the `Start`, `Stop`
+  and `QueryStatus` requests, and `RecoveryAgentLink` drops a `Start`
+  response while `RecoveryAgentClient` has a newer control request to
+  send.
+- Where OCP Recovery loads only the first firmware stage and the
+  downstream device loads the later stages over PLDM firmware update, this
+  page gives the downstream device a second checkpoint after the push.
+  The checkpoint walk passes the second checkpoint on the same `Booted`
+  status from `RecoveryAgentStatusReader` that passed the first, so the
+  second checkpoint reads no evidence of the PLDM stage.
 - The eRoT does not write `DEVICE_RESET` to the downstream device yet,
   so the orchestrator resets the downstream device only through the
   reset line.
@@ -407,3 +416,24 @@ spec:
   maximum response time from the last `PROT_CAP` that parsed, and no
   code of the Recovery Agent process reads the value. Open: whether the
   wait between 2 steps follows the maximum response time.
+- `RecoveryAgentClient` sets no deadline on a response and does not call
+  `cancel` of the transport. When the Recovery Agent process stops
+  answering, the round-trip in flight stays open, so the client sends
+  neither the `Stop` request after the checkpoint timeout nor the
+  `Start` request of the next `release`. This page covers the boot
+  during which the process stopped: the orchestrator reads `Booting`
+  until the checkpoint timeout. For each later boot of the downstream
+  device, the orchestrator also reads `Booting` until the checkpoint
+  timeout, and the Recovery Agent process runs no sequence for the boot.
+  Open: which side gives `RecoveryAgentClient` a deadline for a
+  response.
+- After a `Start` round-trip that ends with `ClientError::Transport` or
+  `ClientError::Response`, `RecoveryAgentClient` sends the `Start`
+  request again, and this page does not say what a second `Start`
+  request does while a sequence runs. `AgentServer` calls
+  `RecoveryAgent::start` on each `Start` request. `RecoveryAgent::start`
+  drops the running sequence. The new sequence pushes each image from
+  the first byte and counts activations from 0, so each `Start` request
+  allows `MaxActivationCount` activations again. Open: whether the
+  Recovery Agent process restarts the sequence on a second `Start`
+  request.
