@@ -20,7 +20,9 @@ The SBOM is built from the lockfiles in the repository, not from a build:
   * The dependencies pinned outside the lockfiles: the git and archive
     overrides and `http_file` repos in MODULE.bazel, the repos declared in
     third_party/*.bzl, the Python requirements and the vendored OpenTitan
-    constants. The script fails if a Bazel file (.bzl, MODULE.bazel, BUILD,
+    constants. A BCR module that `single_version_override` patches keeps its
+    registry entry and gets the names and hashes of its patches in the package
+    comment. The script fails if a Bazel file (.bzl, MODULE.bazel, BUILD,
     WORKSPACE or .bazelrc) declares a fetch rule, a repository download or a
     registry flag that it does not know, so a new pin cannot be left out of
     the SBOM unnoticed. Rule names are found as words in the code, outside
@@ -230,7 +232,8 @@ _BAZELRC_FLAG = re.compile(
 # MODULE.bazel: git_override and archive_override are read by module_pins, the
 # http_file repos too (two calls, and the name that use_repo_rule binds).
 # single_version_override only patches a BCR module that is already in
-# MODULE.bazel.lock, and local_path_override is a directory of this repository.
+# MODULE.bazel.lock; module_patches records its patches on that module's
+# package. local_path_override is a directory of this repository.
 # The two use_repo_rule calls load http_file and the nonhermetic repo, which
 # reads the environment and fetches nothing.
 # The module_extension and repository_rule definitions live next to the repos
@@ -575,6 +578,29 @@ def module_pins(module_text: str, repo_root: Path | None) -> list[Package]:
     return packages
 
 
+def module_patches(
+    module_text: str, repo_root: Path | None
+) -> dict[str, tuple[str | None, str]]:
+    """The local patches of modules that `single_version_override` patches.
+
+    The result maps a module name to its version (None if the override does not
+    name one) and the comment that names and hashes the patch files. An
+    override without patches records nothing.
+    """
+    patches: dict[str, tuple[str | None, str]] = {}
+    for body in _call_bodies(module_text, "single_version_override"):
+        fields = _fields(body)
+        _require(fields, "module_name", where="single_version_override")
+        comment = _patch_comment(_strings(body, "patches"), repo_root)
+        if comment is None:
+            continue
+        name = fields["module_name"]
+        if name in patches:
+            raise ValueError(f"two single_version_override calls for module {name}")
+        patches[name] = (fields.get("version"), comment)
+    return patches
+
+
 def ast1060_pac_pins(bzl_text: str) -> list[Package]:
     """The AST1060 PAC and the vcell crate it needs."""
     packages = []
@@ -731,14 +757,49 @@ def pin_packages(repo_root: Path) -> list[Package]:
     )
 
 
+def patched_modules(repo_root: Path) -> dict[str, tuple[str | None, str]]:
+    """The patched BCR modules of MODULE.bazel in `repo_root`."""
+    text = (repo_root / "MODULE.bazel").read_text(encoding="utf-8")
+    return module_patches(text, repo_root)
+
+
+def _apply_module_patches(
+    modules: list[Package], patches: dict[str, tuple[str | None, str]]
+) -> list[Package]:
+    """Adds the local patches to the module packages that they apply to.
+
+    A patch for a module that the lockfile does not select, or for another
+    version than the selected one, fails: the override is stale or the SBOM
+    would claim an unpatched module.
+    """
+    applied = set()
+    result = []
+    for module in modules:
+        patch = patches.get(module.name)
+        if patch and patch[0] in (None, module.version):
+            applied.add(module.name)
+            module = dataclasses.replace(module, comment=f"{module.comment} {patch[1]}")
+        result.append(module)
+    missing = sorted(set(patches) - applied)
+    if missing:
+        raise ValueError(
+            "single_version_override patches modules that MODULE.bazel.lock "
+            f"does not select at that version: {missing}"
+        )
+    return result
+
+
 def collect_packages(
     cargo_lock_texts: list[str],
     module_lock_text: str,
     pins: list[Package] | None = None,
+    patches: dict[str, tuple[str | None, str]] | None = None,
 ) -> list[Package]:
     """All packages once each, sorted by name, version and source."""
     packages = crates_from_cargo_locks(cargo_lock_texts)
-    packages += bazel_modules_from_lock(module_lock_text)
+    packages += _apply_module_patches(
+        bazel_modules_from_lock(module_lock_text), patches or {}
+    )
     packages += pins or []
     unique: dict[tuple[str, str, str, str], Package] = {}
     for package in packages:
@@ -989,6 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
             [path.read_text(encoding="utf-8") for path in args.cargo_lock],
             args.module_lock.read_text(encoding="utf-8"),
             pin_packages(args.repo_root),
+            patched_modules(args.repo_root),
         )
         if args.check:
             print(f"SBOM check passed: {len(packages)} packages")

@@ -714,6 +714,152 @@ class ModulePinsTest(unittest.TestCase):
             gen_sbom.module_pins(text, None)
 
 
+_MDBOOK_PATCH = "third_party/rules_rust_mdbook/psm_no_undef.patch"
+_SECOND_PATCH = "third_party/rules_rust_mdbook/second.patch"
+_PATCH_OVERRIDE = """\
+single_version_override(
+    module_name = "rules_rust",
+    patch_strip = 1,
+    patches = [
+        "//third_party/rules_rust_mdbook:psm_no_undef.patch",
+    ],
+)
+"""
+
+
+class ModulePatchesTest(unittest.TestCase):
+    def _patches(self, text, files=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_repo(Path(tmp), files or {_MDBOOK_PATCH: "patch text"})
+            return gen_sbom.module_patches(text, Path(tmp))
+
+    def test_the_patch_files_are_named_and_hashed(self):
+        version, comment = self._patches(_PATCH_OVERRIDE)["rules_rust"]
+        self.assertIsNone(version)
+        self.assertEqual(
+            comment,
+            f"Local patches applied: {_MDBOOK_PATCH} (sha256 {_sha256('patch text')})",
+        )
+
+    def test_several_patches_are_listed_in_order(self):
+        text = _PATCH_OVERRIDE.replace(
+            '        "//third_party/rules_rust_mdbook:psm_no_undef.patch",\n',
+            '        "//third_party/rules_rust_mdbook:psm_no_undef.patch",\n'
+            '        "//third_party/rules_rust_mdbook:second.patch",\n',
+        )
+        files = {_MDBOOK_PATCH: "one", _SECOND_PATCH: "two"}
+        _, comment = self._patches(text, files)["rules_rust"]
+        self.assertLess(comment.index(_MDBOOK_PATCH), comment.index(_SECOND_PATCH))
+        self.assertIn(_sha256("two"), comment)
+
+    def test_the_version_of_the_override_is_kept(self):
+        text = _PATCH_OVERRIDE.replace(
+            'module_name = "rules_rust",',
+            'module_name = "rules_rust", version = "0.70.0",',
+        )
+        self.assertEqual(self._patches(text)["rules_rust"][0], "0.70.0")
+
+    def test_the_hash_is_unknown_without_a_repo_root(self):
+        _, comment = gen_sbom.module_patches(_PATCH_OVERRIDE, None)["rules_rust"]
+        self.assertIn("sha256 unknown", comment)
+
+    def test_an_override_without_patches_records_nothing(self):
+        text = (
+            'single_version_override(module_name = "rules_rust", version = "0.70.0")\n'
+        )
+        self.assertEqual(self._patches(text), {})
+
+    def test_other_overrides_and_comments_are_not_read(self):
+        text = (
+            "# "
+            + _PATCH_OVERRIDE.replace("\n", "\n# ")
+            + 'git_override(module_name = "x", commit = "c", remote = "r",\n'
+            + '    patches = ["//a:b.patch"])\n'
+        )
+        self.assertEqual(self._patches(text), {})
+
+    def test_an_override_without_a_module_name_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "module_name"):
+            self._patches('single_version_override(patches = ["//a:b.patch"])\n')
+
+    def test_two_overrides_of_one_module_are_an_error(self):
+        with self.assertRaisesRegex(ValueError, "two single_version_override"):
+            self._patches(_PATCH_OVERRIDE + _PATCH_OVERRIDE)
+
+    def test_a_missing_patch_file_is_an_error(self):
+        with self.assertRaises(OSError):
+            self._patches(_PATCH_OVERRIDE, {"unrelated.txt": "x"})
+
+    def test_patched_modules_reads_module_bazel_of_the_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_repo(
+                Path(tmp),
+                {"MODULE.bazel": _PATCH_OVERRIDE, _MDBOOK_PATCH: "patch text"},
+            )
+            self.assertIn("rules_rust", gen_sbom.patched_modules(Path(tmp)))
+
+
+class PatchedModulePackagesTest(unittest.TestCase):
+    def _packages(self, patches):
+        return _by_name(
+            gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK, None, patches)
+        )
+
+    def test_the_patch_is_added_to_the_module_that_it_applies_to(self):
+        packages = self._packages(
+            {"rules_rust": (None, "Local patches applied: a.patch")}
+        )
+        comment = packages["rules_rust"].comment
+        self.assertTrue(
+            comment.startswith("Bazel module selected in MODULE.bazel.lock.")
+        )
+        self.assertTrue(comment.endswith("Local patches applied: a.patch"))
+
+    def test_other_modules_are_unchanged(self):
+        patched = self._packages(
+            {"rules_rust": (None, "Local patches applied: a.patch")}
+        )
+        plain = self._packages({})
+        self.assertEqual(patched["bazel_skylib"], plain["bazel_skylib"])
+        self.assertNotIn("Local patches", plain["rules_rust"].comment)
+
+    def test_the_package_keeps_its_registry_identity(self):
+        patched = self._packages(
+            {"rules_rust": (None, "Local patches applied: a.patch")}
+        )
+        plain = self._packages({})
+        for field in ("name", "version", "purl", "download_location", "sha256"):
+            self.assertEqual(
+                getattr(patched["rules_rust"], field),
+                getattr(plain["rules_rust"], field),
+            )
+
+    def test_a_version_that_matches_the_selected_one_applies(self):
+        packages = self._packages(
+            {"rules_rust": ("0.70.0", "Local patches applied: a")}
+        )
+        self.assertIn("Local patches applied", packages["rules_rust"].comment)
+
+    def test_a_version_that_is_not_selected_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "rules_rust"):
+            self._packages({"rules_rust": ("0.69.0", "Local patches applied: a")})
+
+    def test_a_module_that_the_lockfile_does_not_select_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "not_selected"):
+            self._packages({"not_selected": (None, "Local patches applied: a")})
+
+    def test_the_document_is_the_same_whatever_the_patch_order_of_modules(self):
+        patches = {
+            "rules_rust": (None, "Local patches applied: a"),
+            "bazel_skylib": (None, "Local patches applied: b"),
+        }
+        first = gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK, None, patches)
+        second = gen_sbom.collect_packages(
+            [_LOCK_A], _MODULE_LOCK, None, dict(reversed(list(patches.items())))
+        )
+        self.assertEqual(first, second)
+
+
 class OtherPinsTest(unittest.TestCase):
     def test_pac_and_vcell(self):
         pins = _by_name(gen_sbom.ast1060_pac_pins(_PAC_BZL))
@@ -1324,6 +1470,57 @@ class MainTest(unittest.TestCase):
         self.assertEqual(
             root["checksums"][0]["checksumValue"], hashlib.sha256(b"bytes").hexdigest()
         )
+
+    def _run_with_repo_files(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root, _REPO_FILES | files)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text(_MODULE_LOCK, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                code = gen_sbom.main(
+                    [
+                        *_SKIP_CHECKS,
+                        "--repo-root",
+                        tmp,
+                        "--cargo-lock",
+                        str(root / "Cargo.lock"),
+                        "--module-lock",
+                        str(root / "MODULE.bazel.lock"),
+                        "--commit",
+                        _COMMIT,
+                        "--created",
+                        "2026-12-11T15:00:00Z",
+                        "--output",
+                        str(root / "sbom.json"),
+                    ]
+                )
+            out = root / "sbom.json"
+            return code, (
+                json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+            )
+
+    def test_a_patched_module_shows_its_patch_in_the_document(self):
+        files = {
+            "MODULE.bazel": _MODULE_BAZEL + _PATCH_OVERRIDE,
+            _MDBOOK_PATCH: "patch text",
+        }
+        code, doc = self._run_with_repo_files(files)
+        self.assertEqual(code, 0)
+        modules = {p["name"]: p for p in doc["packages"]}
+        self.assertIn(_MDBOOK_PATCH, modules["rules_rust"]["comment"])
+        self.assertIn(_sha256("patch text"), modules["rules_rust"]["comment"])
+        self.assertNotIn("Local patches", modules["bazel_skylib"]["comment"])
+
+    def test_an_override_of_a_module_that_is_not_selected_returns_an_error(self):
+        files = {
+            "MODULE.bazel": _MODULE_BAZEL
+            + _PATCH_OVERRIDE.replace('"rules_rust"', '"rules_unknown"'),
+            _MDBOOK_PATCH: "patch text",
+        }
+        code, doc = self._run_with_repo_files(files)
+        self.assertEqual(code, 1)
+        self.assertIsNone(doc)
 
     def test_missing_source_archive_returns_an_error(self):
         code, doc = self._run(
