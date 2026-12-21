@@ -2630,6 +2630,11 @@ impl IsrRegs {
         self.i3c().i3cd004().read().dev_dynamic_addr().bits()
     }
 
+    /// I3CD004: is the dynamic address valid?
+    pub(crate) fn dynamic_addr_valid(&self) -> bool {
+        self.i3c().i3cd004().read().dynamic_addr_valid().bit()
+    }
+
     /// I3CD010: pop one word from the response queue.
     pub(crate) fn pop_response(&self) -> u32 {
         self.i3c().i3cd010().read().bits()

@@ -1252,7 +1252,7 @@ impl<'c, H: HardwareInterface> I3cController<'c, H, Ready> {
     /// call.
     #[must_use]
     pub fn target_take_read_done(&self) -> bool {
-        super::hardware::take_target_read_done(self.hw.bus_num() as usize)
+        super::device::take_target_read_done(self.hw.bus_num() as usize)
     }
 
     /// Take this target off the bus: the engine stops answering and receiving.
