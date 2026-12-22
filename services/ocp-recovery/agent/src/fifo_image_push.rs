@@ -513,8 +513,8 @@ impl<'a> FifoImagePush<'a> {
     /// The max transfer size of the Device can exceed the write limit of the
     /// transport, such as
     /// [`SMBUS_MAX_DATA_PAYLOAD`](openprot_ocp_recovery_api::SMBUS_MAX_DATA_PAYLOAD)
-    /// on SMBus, so the caller passes a `scratch` no longer than the write
-    /// limit.
+    /// on SMBus, so the caller passes a `scratch` no longer than
+    /// [`RegisterAccess::MAX_WRITE_PAYLOAD_BYTES`].
     ///
     /// # Errors
     ///

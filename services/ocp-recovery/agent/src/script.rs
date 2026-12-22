@@ -85,6 +85,10 @@ impl ScriptedDevice {
 impl RegisterAccess for ScriptedDevice {
     type Error = BusFault;
 
+    // `ScriptedDevice` models no transport, and `write` compares `bytes`
+    // with the script at any length.
+    const MAX_WRITE_PAYLOAD_BYTES: usize = usize::MAX;
+
     fn write(&mut self, command: RecoveryCommand, bytes: &[u8]) -> Result<(), BusFault> {
         match self.next(command) {
             ExpectedRegisterAccess::Write(_, expected) => {
