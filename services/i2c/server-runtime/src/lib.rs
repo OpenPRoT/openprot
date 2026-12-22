@@ -244,7 +244,7 @@ where
             }
             Some((I2cOp::SlaveReceive, max_len)) => {
                 let _ = syscall::object_set_peer_user_signal(bus.channel, false);
-                if bus.rx_len == 0 {
+                if bus.rx_len == 0 && bus.rx_event_kind != SlaveEvent::Stop {
                     encode_error(&mut response_buf, I2cError::NoData)
                 } else {
                     // Response payload: [kind (1), data (0..max_len)]
@@ -253,6 +253,7 @@ where
                     if cap < metadata_size {
                         encode_error(&mut response_buf, I2cError::BufferTooSmall)
                     } else {
+                        let had_data = bus.rx_len > 0;
                         let data_cap = cap - metadata_size;
                         let n = bus.rx_len.min(max_len).min(data_cap);
                         let payload_offset = I2cResponseHeader::SIZE;
@@ -260,13 +261,15 @@ where
                         response_buf[payload_offset + 1..payload_offset + 1 + n]
                             .copy_from_slice(&bus.rx[..n]);
                         bus.rx_len = 0;
-                        // Only now that the client has actually taken the data:
+                        bus.rx_event_kind = SlaveEvent::DataReceived;
+                        // Only now that the client has actually taken a frame:
                         // re-arm the receive path so the hardware that was
                         // holding the bus (clock-stretching) lets the next
-                        // master write through. This is what makes backpressure
-                        // reach the client instead of a fixed buffer silently
-                        // overwriting data it hasn't read yet.
-                        bus.driver.rearm_slave_receive();
+                        // master write through. Skip for a zero-byte Stop event
+                        // so we do not grant an extra receive credit.
+                        if had_data {
+                            bus.driver.rearm_slave_receive();
+                        }
                         encode_ok(&mut response_buf, metadata_size + n)
                     }
                 }
