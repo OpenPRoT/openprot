@@ -29,7 +29,7 @@ Generated artifact compiled into this crate:
 
 - `sgpiom_config_generated.rs`
 
-See `//tools/sgpiom/README.md` for CLI details and manifest format.
+See `//product/ast1060/tools/sgpiom/README.md` for CLI details and manifest format.
 
 ## Build
 
