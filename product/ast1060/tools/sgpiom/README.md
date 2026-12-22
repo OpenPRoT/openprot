@@ -22,7 +22,7 @@ Generated Rust symbols include:
 
 Tool entrypoint:
 
-- `tools/sgpiom/sgpio_json_tool.py`
+- `product/ast1060/tools/sgpiom/sgpio_json_tool.py`
 
 Subcommands:
 
@@ -34,60 +34,60 @@ Subcommands:
 
 ## Example Inputs
 
-- `tools/sgpiom/examples/common.json`
-- `tools/sgpiom/examples/ast1060_dcscm.json`
-- `tools/sgpiom/examples/ast1060_prot_dice.json`
+- `product/ast1060/tools/sgpiom/examples/common.json`
+- `product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json`
+- `product/ast1060/tools/sgpiom/examples/ast1060_prot_dice.json`
 
 ## Local Usage
 
 Validate:
 
 ```bash
-python3 tools/sgpiom/sgpio_json_tool.py validate \
-  --input tools/sgpiom/examples/common.json \
-  --input tools/sgpiom/examples/ast1060_dcscm.json
+python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py validate \
+  --input product/ast1060/tools/sgpiom/examples/common.json \
+  --input product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json
 ```
 
 Merge:
 
 ```bash
-python3 tools/sgpiom/sgpio_json_tool.py merge \
-  --input tools/sgpiom/examples/common.json \
-  --input tools/sgpiom/examples/ast1060_dcscm.json \
+python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py merge \
+  --input product/ast1060/tools/sgpiom/examples/common.json \
+  --input product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json \
   --output /tmp/sgpiom_merged.json
 ```
 
 Generate:
 
 ```bash
-python3 tools/sgpiom/sgpio_json_tool.py generate \
-  --input tools/sgpiom/examples/common.json \
-  --input tools/sgpiom/examples/ast1060_dcscm.json \
+python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py generate \
+  --input product/ast1060/tools/sgpiom/examples/common.json \
+  --input product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json \
   --output /tmp/sgpiom_config_generated.rs
 ```
 
 Check:
 
 ```bash
-python3 tools/sgpiom/sgpio_json_tool.py check \
-  --input tools/sgpiom/examples/common.json \
-  --input tools/sgpiom/examples/ast1060_dcscm.json \
+python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py check \
+  --input product/ast1060/tools/sgpiom/examples/common.json \
+  --input product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json \
   --output /tmp/sgpiom_config_generated.rs
 ```
 
 Report:
 
 ```bash
-python3 tools/sgpiom/sgpio_json_tool.py report \
-  --input tools/sgpiom/examples/common.json \
-  --input tools/sgpiom/examples/ast1060_dcscm.json
+python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py report \
+  --input product/ast1060/tools/sgpiom/examples/common.json \
+  --input product/ast1060/tools/sgpiom/examples/ast1060_dcscm.json
 ```
 
 ## Bazel Integration
 
 Bazel tool package:
 
-- `//tools/sgpiom`
+- `//product/ast1060/tools/sgpiom`
 
 Board-level SGPIOM pipeline targets:
 
