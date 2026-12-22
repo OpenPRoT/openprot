@@ -1,6 +1,6 @@
 # SGPIOM JSON Tooling
 
-This directory contains AST10x0 SGPIOM configuration tooling that replaces DTS-style wiring with a declarative JSON pipeline.
+This directory contains AST1060 SGPIOM configuration tooling that replaces DTS-style wiring with a declarative JSON pipeline.
 
 ## What This Builds
 
@@ -9,7 +9,6 @@ The tool consumes board manifests and produces deterministic build artifacts:
 - `sgpiom_merged.json`: canonical merged manifest
 - `sgpiom_config_generated.rs`: generated Rust config module
 - `sgpiom_report.txt`: summary report (optional)
-- check/validate stamp outputs for CI gates
 
 Generated Rust symbols include:
 
@@ -85,35 +84,9 @@ python3 product/ast1060/tools/sgpiom/sgpio_json_tool.py report \
 
 ## Bazel Integration
 
-Bazel tool package:
-
-- `//product/ast1060/tools/sgpiom`
-
-Board-level SGPIOM pipeline targets:
-
-- `//product/ast1060/board:sgpiom_validate`
-- `//product/ast1060/board:sgpiom_merged`
-- `//product/ast1060/board:sgpiom_generate`
-- `//product/ast1060/board:sgpiom_check`
-- `//product/ast1060/board:sgpiom_report`
-
-Board crate consumption target:
-
-- `//product/ast1060/board:ast1060_board`
-
-Build all SGPIOM pipeline targets:
-
-```bash
-bazelisk build --config=ast1060_test_harness \
-  //product/ast1060/board:ast1060_board \
-  //product/ast1060/board:sgpiom_validate \
-  //product/ast1060/board:sgpiom_merged \
-  //product/ast1060/board:sgpiom_generate \
-  //product/ast1060/board:sgpiom_check \
-  //product/ast1060/board:sgpiom_report
-```
+`//product/ast1060/tools/sgpiom` exports the script, the schemas and the example
+manifests as files. No Bazel target runs the tool.
 
 ## Notes
 
-- Board crate selects configuration; peripherals crate consumes typed config.
 - Keep manifests declarative and deterministic to avoid runtime parser complexity.

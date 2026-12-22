@@ -21,7 +21,7 @@ their UARTs yourself, with no Bazel invocation on the Pi at all.
 - The AST1060 Test Harness, with its two devices wired I2C bus-to-bus (Bus 2 on
   each device)
 - A Raspberry Pi connected to both devices via:
-  - Two USB-to-UART adapters (`/dev/ttyUSB0` for device A, `/dev/ttyUSB1` for device B)
+  - Two USB-to-UART adapters, one per device
   - GPIO lines for SRST and FWSPICK on each device, per
     [`pi_config.toml`](../../../../test_harness/pi_config.toml)
 
@@ -38,8 +38,9 @@ This produces, under `bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_
 - `master_test_harness.bin` / `master_test_harness.elf` — device A (the burst master)
 - `i2c_slave_rx_burst_test_harness.bin` / `i2c_slave_rx_burst_test_harness.elf` — device B (the i2c_server + slave client)
 
-The `.bin` is what gets uploaded to a device. The `.elf` is only read for its
-`pw_tokenizer` tokens, so logs print as words instead of `$<base64>`.
+The `.bin` is what gets uploaded to a device. The `.elf` holds the
+`pw_tokenizer` tokens, which `test_runner.py` uses on your workstation to print
+logs as words. A run by hand does not use it and prints logs as `$<base64>`.
 
 ## 2. Copy the images and the uploader onto the Pi
 
@@ -49,48 +50,39 @@ present), plus the files that actually talk to the hardware:
 ```
 scp \
     bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master_test_harness.bin \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master_test_harness.elf \
     bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst_test_harness.bin \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst_test_harness.elf \
     product/ast1060/test_harness/pi_test_runner.py \
     <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
-scp -r product/ast1060/test_harness/pw_tokenizer <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
 ```
-
-`pw_tokenizer` is vendored alongside `pi_test_runner.py` so the Pi needs
-nothing installed beyond `pyserial`.
 
 ## 3. Run it from the Pi
 
 ```
 ssh <pi-user>@<pi-hostname>
 cd ~/i2c_slave_rx_burst
-python3 pi_test_runner.py /dev/ttyUSB0 master_test_harness.bin \
-    --srst-pin 23 --fwspick-pin 18 \
+python3 pi_test_runner.py master_test_harness.bin \
+    --srst-pin 27 --fwspick-pin 18 \
     --slave-firmware i2c_slave_rx_burst_test_harness.bin \
-    --slave-uart-device /dev/ttyUSB1 \
-    --slave-srst-pin 25 --slave-fwspick-pin 24 \
-    --baudrate 115200 \
-    --elf master_test_harness.elf --elf i2c_slave_rx_burst_test_harness.elf
+    --slave-srst-pin 17 --slave-fwspick-pin 24 \
+    --baudrate 115200
 ```
 
-The pin numbers and serial ports above are the defaults in
+The pin numbers and baud rate above are the ones in
 [`pi_config.toml`](../../../../test_harness/pi_config.toml); use your Pi's actual
-values if its wiring differs.
+values if its wiring differs. The script finds the serial port of each device by
+resetting the device and listening for its bootloader. To name the ports
+yourself, pass `--uart-device` and `--slave-uart-device`.
 
 Passing `--slave-firmware` puts `pi_test_runner.py` into paired two-device
 mode (the same mode `system_image_test`'s `slave_image` attribute drives). It:
 
-1. Flashes device A first (SRST low, drain stale UART bytes, FWSPICK high,
-   SRST high; wait for the bootloader's ready byte; upload `master_test_harness.bin`) and
-   starts streaming its UART. Device A is flashed first so it is already
-   running — and already past its `ARM_DELAY_SPINS` wait for device B to
-   boot — rather than joining late and missing the start of the burst.
-2. Flashes device B the same way with `i2c_slave_rx_burst_test_harness.bin`, and starts
-   streaming its UART.
-3. Streams both devices' UART output, interleaved, detokenized against the
-   `.elf`s passed to `--elf`, until each device emits `TEST_RESULT:PASS` or
-   `TEST_RESULT:FAIL` (or either panics).
+1. Flashes device B first (SRST low, drain stale UART bytes, FWSPICK high,
+   SRST high; wait for the bootloader's ready byte; upload
+   `i2c_slave_rx_burst_test_harness.bin`), so that it is booted and listening
+   before device A starts the burst.
+2. Flashes device A the same way with `master_test_harness.bin`.
+3. Streams both devices' UART output, interleaved, until each device emits
+   `TEST_RESULT:PASS` or `TEST_RESULT:FAIL` (or either panics).
 
 The process exits 0 only if both devices reported PASS.
 

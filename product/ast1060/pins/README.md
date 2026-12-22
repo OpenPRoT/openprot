@@ -6,7 +6,7 @@ actually are that the decision holds. It covers the AST1060 SCU pin mux,
 GPIO driving, and the memory-region tokens that gate both. The generated
 code in this directory (`pin_claims.rs.jinja`, `kernel_pin_routes.rs.jinja`)
 is the part that actually grants authority; the mechanism it plugs into lives
-in `../../../hal/src/` (`resource.rs`, `field_mux.rs`, `gpio.rs`),
+in `../chip/peripherals/hal/` (`resource.rs`, `field_mux.rs`, `gpio.rs`),
 `../chip/peripherals/scu/`, and `../../../util/region/`.
 
 Read this if you're adding a new pin, a new peripheral capability, or
@@ -95,7 +95,7 @@ pub const unsafe fn take<A: AuthorizesPin<Self>>(_auth: &A) -> Self
 
 `take` requires a reference to *some* type `A` that implements
 `AuthorizesPin<scu410_0>`.
-[`AuthorizesPin<P>`](../../../hal/src/resource.rs) is an empty marker trait —
+[`AuthorizesPin<P>`](../chip/peripherals/hal/resource.rs) is an empty marker trait —
 it carries no data, it's purely a yes/no fact the compiler can check: does
 *some* type, anywhere this code can see, claim to authorize minting pin `P`?
 
@@ -161,7 +161,7 @@ ast1060_peripherals::scu::route((
 Two pins can share a register (two bits of the same `0x410` word, say).
 Routing them independently would mean two separate read-modify-write cycles
 racing each other. Instead, every pin's `ROUTE` is folded — *at compile
-time* — into one [`RegBatch`](../../../hal/src/field_mux.rs): one op per
+time* — into one [`RegBatch`](../chip/peripherals/hal/field_mux.rs): one op per
 distinct register offset, with per-bit writes merged in. If two pins'
 `ROUTE`s ever disagreed about the same bit (one sets it, one clears it), that
 merge step (`FieldWrite::coalesce`) const-panics — a genuine compile error,
@@ -181,7 +181,7 @@ Here's a question worth asking about any of this: register offsets are just
 `u32`s. What stops a `ROUTE` (or a bug in one) from naming an offset that's
 actually outside the real SCU register block?
 
-The answer is [`ProvenInBounds`](../../../hal/src/field_mux.rs), and the
+The answer is [`ProvenInBounds`](../chip/peripherals/hal/field_mux.rs), and the
 *reason* it's shaped the way it is matters more than the mechanism itself.
 
 A first attempt put the bounds check inside `RegBatch`'s own `push` method,
@@ -240,7 +240,7 @@ exactly.
 
 Binding a pin to a `GpioBlock` additionally checks, at compile time, that the
 granted region actually *covers* that pin's register group
-(`AssertGpioGrant::COVERS` in `../../../hal/src/gpio.rs`, over `map_extent`,
+(`AssertGpioGrant::COVERS` in `../chip/peripherals/hal/gpio.rs`, over `map_extent`,
 which computes the real highest offset any of that pin's register group can
 name). A process holding the wrong region for a pin it's trying to drive is
 a compile error, not a wrong MMIO read on real hardware.

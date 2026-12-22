@@ -13,7 +13,7 @@ no success or failure case other than inspecting the logging behaviour.
 - The AST1060 Test Harness, with its two devices wired I2C bus-to-bus (Bus 2 on
   each device)
 - A Raspberry Pi acting as the test fixture, connected to both devices via:
-  - Two USB-to-UART adapters (`/dev/ttyUSB0` for device A, `/dev/ttyUSB1` for device B)
+  - Two USB-to-UART adapters, one per device
   - GPIO lines for SRST and FWSPICK on each device (see `pi_config.toml`)
 
 ### Pi software
@@ -146,23 +146,23 @@ ssh <pi-hostname> rm -f /tmp/ast1060_evb.lock
 
 ## Hardware configuration
 
-GPIO pin assignments and serial port paths are defined in
+GPIO pin assignments and the baud rate are defined in
 [`product/ast1060/test_harness/pi_config.toml`](../../../test_harness/pi_config.toml):
 
 ```toml
-[gpio]
-srst_pin = 27       # BCM pin connected to device A SRST
-fwspick_pin = 18    # BCM pin connected to device A FWSPICK
-
-[uart]
-serial_port = "/dev/ttyUSB0"   # Device A serial port
 baudrate = 115200
 
-[device_b]
-srst_pin = 17       # BCM pin connected to device B SRST
+[device_a]  # master
+srst_pin    = 27    # BCM pin connected to device A SRST
+fwspick_pin = 18    # BCM pin connected to device A FWSPICK
+
+[device_b]  # slave
+srst_pin    = 17    # BCM pin connected to device B SRST
 fwspick_pin = 24    # BCM pin connected to device B FWSPICK
-serial_port = "/dev/ttyUSB1"   # Device B serial port
 ```
+
+The serial ports are not in the file. `pi_test_runner.py` finds the port of each
+device by resetting the device and listening for its bootloader.
 
 If your Pi wiring differs, edit `pi_config.toml` before running the test.
 
