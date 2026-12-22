@@ -2,7 +2,7 @@
 
 ## Overview
 
-This directory contains a full system integration test for the USART (Universal Synchronous/Asynchronous Receiver-Transmitter) driver on the AST10x0 platform. The test validates that the USART server and client communicate correctly over IPC channels in a multi-process QEMU-based simulation.
+This directory contains a full system integration test for the USART (Universal Synchronous/Asynchronous Receiver-Transmitter) service on the AST10x0 platform. The test validates that the USART server and client communicate correctly over IPC channels in a multi-process QEMU-based simulation.
 
 ## Test Structure
 
@@ -33,13 +33,13 @@ The test instantiates two processes:
    - Waits on IPC channel for client requests
    - Services read/write operations via USART backend
    - Manages UART5 IRQ and data flow
-   - Depends on `//drivers/usart/server:usart_server`
+   - Depends on `//services/internal/usart/server:usart_server`
 
 2. **USART Client** (`usart_client_app`):
    - Configures USART to 1,500,000 baud
    - Writes test message: `"usart client online\r\n"`
    - Validates communication path
-   - Depends on `//drivers/usart/client:usart_client`
+   - Depends on `//services/internal/usart/client:usart_client`
 
 ## Running the Test
 
@@ -112,14 +112,14 @@ The test uses the concrete AST10x0 USART backend:
 
 ### Wire Protocol
 
-Defined in `//drivers/usart/api`:
+Defined in `//services/internal/usart/api`:
 - `UsartOp` enum: Configure, Write, Read, GetLineStatus, (Enable/Disable)Interrupts
 - `UsartError` variants: Success, InvalidOperation, BufferTooSmall, Busy, Timeout, etc.
 - Max payload per IPC request/response: 256 bytes
 
 ### Server Runtime
 
-Dispatch loop in `//drivers/usart/server:runtime`:
+Dispatch loop in `//services/internal/usart/server:usart_server`:
 1. Wait for IRQ or client channel readable
 2. Route wake-ups by `user_data`:
    - If IRQ: acknowledge and clear pending signals
@@ -161,15 +161,9 @@ This test is a foundation for:
 - [ ] Error injection and recovery testing
 - [ ] Performance benchmarking
 
-See [ASYNC_NONBLOCKING_IMPLEMENTATION_PLAN.md](../../drivers/usart/api/ASYNC_NONBLOCKING_IMPLEMENTATION_PLAN.md) for planned enhancements.
-
 ## Related Documentation
 
-- [USART Driver API](../../drivers/usart/api/README.md) - Protocol and backend trait
-- [USART Client](../../drivers/usart/client/README.md) - IPC wrapper usage
-- [USART Server](../../drivers/usart/server/README.md) - Dispatch and runtime
-- [AST10x0 Backend](../../product/ast1060/chip/backend/usart/README.md) - Hardware driver
-- [Async Non-Blocking Plan](../../drivers/usart/api/ASYNC_NONBLOCKING_IMPLEMENTATION_PLAN.md) - Future work
+- [USART Service](../../../../services/internal/usart/README.md) - Protocol, client, server and backend trait
 
 ## Build Artifacts
 

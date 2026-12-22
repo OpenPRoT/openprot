@@ -5,16 +5,18 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 load("//product:defs.bzl", "KERNEL_COMPATIBLE_WITH")
 
 rust_library(
-    name = "usart_client",
-    srcs = ["src/lib.rs"],
+    name = "usart_server",
+    srcs = [
+        "src/lib.rs",
+        "src/runtime.rs",
+    ],
     edition = "2024",
     tags = ["kernel"],
     target_compatible_with = KERNEL_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
-        "//drivers/usart/api:usart_api",
+        "//services/internal/usart/api:usart_api",
         "@pigweed//pw_kernel/userspace",
-        "@pigweed//pw_status/rust:pw_status",
         "@rust_crates//:zerocopy",
     ],
 )

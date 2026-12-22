@@ -91,7 +91,7 @@ generating for only the targets you are working on:
 
 ```bash
 bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
-  //services/orchestrator/... //drivers/usart/...
+  //services/orchestrator/... //services/internal/usart/...
 ```
 
 Crates that only build for a chip (those with

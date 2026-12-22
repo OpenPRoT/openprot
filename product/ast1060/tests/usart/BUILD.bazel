@@ -57,8 +57,8 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//drivers/usart/server:usart_server",
         "//product/ast1060/chip/backend/usart:usart_backend_ast1060",
+        "//services/internal/usart/server:usart_server",
         "@pigweed//pw_kernel/userspace",
     ],
 )
@@ -71,7 +71,7 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//drivers/usart/client:usart_client",
+        "//services/internal/usart/client:usart_client",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
@@ -85,7 +85,7 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//drivers/usart/client:usart_client",
+        "//services/internal/usart/client:usart_client",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
