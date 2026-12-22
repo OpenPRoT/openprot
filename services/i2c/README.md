@@ -1,7 +1,7 @@
 <!-- Licensed under the Apache-2.0 license -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# i2c userspace driver
+# i2c service
 
 Layered like `services/mctp`, but adapted — patterns that solve a
 usart-specific problem (e.g. parked/deferred reads) are intentionally **not**
@@ -28,13 +28,13 @@ carried over. i2c is strict request → response, run-to-completion.
             any embedded_hal::i2c::I2c
                  │
                  ▼
- product/ast1060/chip/backend/i2c/   ← platform-specific, lives under product/
+ product/ast1060/chip/backend/i2c/   ← chip-specific, lives under product/
         thin adapter over ast1060_peripherals::i2c::Ast1060I2c
 ```
 
-`api`/`client`/`server` are platform-agnostic and never name silicon. The
-SoC-specific backend is the **only** crate that does, so it lives under
-`product/<class>/backend/`, mirroring `product/ast1060/chip/backend/usart`.
+`api`/`client`/`server` are chip-agnostic and never name silicon. The
+chip-specific backend is the **only** crate that does, so it lives under
+`product/<class>/chip/backend/`, mirroring `product/ast1060/chip/backend/usart`.
 
 ## Crates
 
@@ -61,7 +61,7 @@ SoC-specific backend is the **only** crate that does, so it lives under
   `i2c_server_runtime::run` takes `&[Bus { channel, driver }]`; adding a bus
   is one slice entry, no code change.
 - **Server is backend-agnostic.** `dispatch`/`run` are generic over
-  `embedded_hal::i2c::I2c`; never depend on the SoC backend. Errors map via
+  `embedded_hal::i2c::I2c`; never depend on the chip backend. Errors map via
   the embedded-hal `ErrorKind` taxonomy.
 - **Dual-role responder support.** Interrupt-driven slave RX with event
   metadata (kind). Client waits on `Signals::USER`, fetches
@@ -112,15 +112,15 @@ use it purely as `embedded_hal::i2c::I2c`.
 
 Server binary:
 
-1. once at boot: `ast1060_board::Ast10x0Board::init()` — the **board crate**
-   owns *all* I2C bring-up: subsystem (pin-mux / SCU clock+reset /
+1. once at boot: `ast1060_board::Ast10x0Board::init()` — the `ast1060_board`
+   crate owns *all* I2C bring-up: subsystem (pin-mux / SCU clock+reset /
    `init_i2c_global`) **and** eager per-controller `init_bus` for every wired
    bus in its `&'static [I2cBusCfg]` descriptor (DMA buses included).
 2. per owned bus, re-wrap the already-initialized controller (no re-init):
    `i2c_backend::open_bus(n, &cfg)` for BufferMode, or `open_bus_dma(n, &cfg,
    ram_nc_buf)` for DMA (buffer owned by the binary,
    `#[link_section=".ram_nc"]`). `&cfg` must be the **same** descriptor entry
-   the board used.
+   that `init` used.
 3. build `&mut [i2c_server_runtime::Bus::new(handle::I2C_n, driver_n), …]`;
 4. `i2c_server_runtime::run(handle::WG, handle::I2C_IRQ, signals::I2C, buses)`
    — the runtime also registers the i2c IRQ; on it, drains every
@@ -128,8 +128,8 @@ Server binary:
    `Signals::USER` on that bus's channel.
 
 The matching `system.json5` declares one `channel_handler` per bus, the i2c
-interrupt object, and one `wait_group`. Deferred until a concrete board
-target needs it — not fabricated speculatively.
+interrupt object, and one `wait_group`. Deferred until a concrete
+product needs it — not fabricated speculatively.
 
 ## SPDM responder implementation
 
@@ -152,7 +152,8 @@ target needs it — not fabricated speculatively.
 **Post-demo (not blocking):**
 - ReadRequest event delivery — needed for responder state machines; baseline SPDM
   works via pre-staged TX buffer
-- Hardware EVB testing (`--config=ast1060_test_harness`) — currently QEMU-only
+- Testing on the AST1060 Test Harness (`--config=ast1060_test_harness`) —
+  currently QEMU-only
 
 ## Test matrix
 

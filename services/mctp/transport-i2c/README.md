@@ -4,7 +4,7 @@ I2C transport binding for the MCTP server.
 
 ## Overview
 
-This crate implements MCTP-over-I2C transport. It provides the `Sender` implementation for outbound packets and a receiver/decoder for inbound target-mode frames. It uses the drivers/i2c userspace stack for transport.
+This crate implements MCTP-over-I2C transport. It provides the `Sender` implementation for outbound packets and a receiver/decoder for inbound target-mode frames. It uses the `services/i2c` userspace service for transport.
 
 ## Key Types
 

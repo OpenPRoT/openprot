@@ -3,13 +3,13 @@
 
 # mctp server
 
-Platform-independent MCTP server core (`openprot_mctp_server`). Ported from
+Kernel-independent MCTP server core (`openprot_mctp_server`). Ported from
 the Hubris `mctp-server`, with OS-specific IPC (`sys_reply`, `Leased`,
 `RecvMessage`) stripped out so the router/handle/timeout logic can be
 host-tested without a kernel.
 
 ```
- product/<class>/tests/.../main.rs       ← platform loop (Pigweed IPC, I2C, timers)
+ product/<class>/tests/.../main.rs       ← server process (Pigweed IPC, I2C, timers)
         │  wraps this crate via services/mctp/server-runtime
         ▼
  server/        Server<S: Sender, OUTSTANDING> — no_std, no OS deps
@@ -22,7 +22,7 @@ host-tested without a kernel.
 ```
 
 `server`/`dispatch` never touch IPC, syscalls, or a clock source directly —
-the platform layer drives everything through `now_millis` and callback
+the server process drives everything through `now_millis` and callback
 closures. See [`services/mctp/server-runtime`](../server-runtime) for the
 Pigweed kernel loop that wraps this crate.
 
