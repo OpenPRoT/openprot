@@ -95,7 +95,7 @@ bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
 ```
 
 Crates that only build for a chip (those with
-`target_compatible_with = TARGET_COMPATIBLE_WITH`, e.g. everything under
+`target_compatible_with = CHIP_COMPATIBLE_WITH`, e.g. everything under
 `product/ast1060/`) are skipped when generating for the host, so their files get no
 highlighting or hover. Pass the product's Bazel config to the generator's inner build
 with `--config`:

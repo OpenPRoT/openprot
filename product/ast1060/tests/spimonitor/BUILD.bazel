@@ -3,7 +3,7 @@
 
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH")
 load(":spimonitor_test.bzl", "spimonitor_setup_all", "spimonitor_test")
 
 filegroup(
@@ -15,26 +15,26 @@ target_codegen(
     name = "codegen",
     arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
     system_config = ":system_config",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
-spimonitor_test(1, TARGET_COMPATIBLE_WITH)
+spimonitor_test(1, CHIP_COMPATIBLE_WITH)
 
-spimonitor_test(2, TARGET_COMPATIBLE_WITH)
+spimonitor_test(2, CHIP_COMPATIBLE_WITH)
 
-spimonitor_test(3, TARGET_COMPATIBLE_WITH)
+spimonitor_test(3, CHIP_COMPATIBLE_WITH)
 
-spimonitor_test(4, TARGET_COMPATIBLE_WITH)
+spimonitor_test(4, CHIP_COMPATIBLE_WITH)
 
-spimonitor_setup_all(TARGET_COMPATIBLE_WITH)
+spimonitor_setup_all(CHIP_COMPATIBLE_WITH)
 
 alias(
     name = "target",

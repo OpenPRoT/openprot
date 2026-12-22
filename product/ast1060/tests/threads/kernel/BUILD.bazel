@@ -5,20 +5,20 @@ load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH", "ast1060_system_image")
 
 ast1060_system_image(
     name = "threads",
     kernel = ":target",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 system_image_test(
     name = "threads_test",
     image = ":threads",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 rust_binary_no_panics_test(
@@ -36,7 +36,7 @@ target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
@@ -45,7 +45,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":linker_script",
         "//product/ast1060/chip:entry",

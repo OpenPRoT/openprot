@@ -7,7 +7,7 @@ load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH", "ast1060_system_image")
 
 # ── System configuration ───────────────────────────────────────────────────────
 
@@ -22,14 +22,14 @@ target_codegen(
     name = "codegen",
     arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
     system_config = ":system_config",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
@@ -38,7 +38,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":codegen",
         ":linker_script",
@@ -61,7 +61,7 @@ rust_app(
     codegen_crate_name = "app_fake_server",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//services/mctp/api:mctp_api",
         "@pigweed//pw_kernel/userspace",
@@ -79,7 +79,7 @@ rust_app(
     codegen_crate_name = "app_client_test",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
@@ -100,7 +100,7 @@ ast1060_system_image(
     kernel = ":target",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
 )
 
@@ -111,7 +111,7 @@ system_image_test(
     name = "ipc_client_qemu_test",
     image = ":ipc_client_image",
     tags = ["qemu_only"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 rust_binary_no_panics_test(

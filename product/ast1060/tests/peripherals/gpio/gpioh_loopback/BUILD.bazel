@@ -6,7 +6,7 @@ load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 load("//product/ast1060/pins:defs.bzl", "app_pin_claims", "kernel_pin_routes")
 load("//util/hw_claim:defs.bzl", "manifest_hw_claim_test")
 load("//util/region:defs.bzl", "app_regions")
@@ -22,14 +22,14 @@ target_codegen(
     name = "codegen",
     arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
     system_config = ":system_config",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
@@ -38,7 +38,7 @@ kernel_pin_routes(
     edition = "2024",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 rust_binary(
@@ -46,7 +46,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":codegen",
         ":kernel_pin_routes",
@@ -67,7 +67,7 @@ app_regions(
     process_name = "gpioh_loopback_process",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 app_pin_claims(
@@ -76,7 +76,7 @@ app_pin_claims(
     process_name = "gpioh_loopback_process",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 rust_app(
@@ -85,7 +85,7 @@ rust_app(
     codegen_crate_name = "app_gpioh_loopback_app",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":app_gpioh_loopback_app_pin_claims",
         ":app_gpioh_loopback_app_regions",
@@ -105,7 +105,7 @@ ast1060_system_image(
     kernel = ":target",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
 )
 
