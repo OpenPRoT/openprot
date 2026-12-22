@@ -50,7 +50,7 @@ Run the AST10x0 tests on a physical AST1060 EVB attached to a Raspberry Pi
 test fixture with:
 
 ```console
-AST1060_EVB_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
 ```
 
 Key-based SSH auth to the Pi is required. See `product/ast1060/tests/README.md`
@@ -64,13 +64,13 @@ result caching disabled:
 Using Pigweed workflow
 
 ```console
-AST1060_EVB_PI_HOST=<user>@<pi-host> ./pw flaky
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> ./pw flaky
 ```
 
 Or directly with Bazel
 
 ```console
-AST1060_EVB_PI_HOST=<user>@<pi-host> bazel test \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test \
   --runs_per_test=2 \
   --runs_per_test_detects_flakes \
   --cache_test_results=no \

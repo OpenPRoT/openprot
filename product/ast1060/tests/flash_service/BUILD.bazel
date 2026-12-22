@@ -101,9 +101,9 @@ system_image(
     visibility = ["//visibility:public"],
 )
 
-# Runs on the AST1060 EVB through the Pi fixture, so AST1060_EVB_PI_HOST must
+# Runs on the AST1060 EVB through the Pi fixture, so AST1060_TEST_HARNESS_PI_HOST must
 # name the Pi host:
-#   AST1060_EVB_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash_service:flash_evb_test
+#   AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash_service:flash_evb_test
 system_image_test(
     name = "flash_evb_test",
     image = ":flash",

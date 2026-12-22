@@ -22,7 +22,7 @@ their UARTs yourself, with no Bazel invocation on the Pi at all.
 - A Raspberry Pi connected to both boards via:
   - Two USB-to-UART adapters (`/dev/ttyUSB0` for device A, `/dev/ttyUSB1` for device B)
   - GPIO lines for SRST and FWSPICK on each board, per
-    [`evb_config.toml`](../../../../harness/evb_config.toml)
+    [`pi_config.toml`](../../../../test_harness/pi_config.toml)
 
 ## 1. Build the images
 
@@ -51,9 +51,9 @@ scp \
     bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master.elf \
     bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst.bin \
     bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst.elf \
-    product/ast1060/harness/pi_test_runner.py \
+    product/ast1060/test_harness/pi_test_runner.py \
     <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
-scp -r product/ast1060/harness/pw_tokenizer <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
+scp -r product/ast1060/test_harness/pw_tokenizer <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
 ```
 
 `pw_tokenizer` is vendored alongside `pi_test_runner.py` so the Pi needs
@@ -74,7 +74,7 @@ python3 pi_test_runner.py /dev/ttyUSB0 master.bin \
 ```
 
 The pin numbers and serial ports above are the defaults in
-[`evb_config.toml`](../../../../harness/evb_config.toml); use your Pi's actual
+[`pi_config.toml`](../../../../test_harness/pi_config.toml); use your Pi's actual
 values if its wiring differs.
 
 Passing `--slave-firmware` puts `pi_test_runner.py` into paired two-device
@@ -97,7 +97,7 @@ The process exits 0 only if both boards reported PASS.
 
 ```
 bazelisk test --config=k_ast1060_evb \
-    --test_env=AST1060_EVB_PI_HOST=<pi-hostname> \
+    --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> \
     //product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst:i2c_slave_rx_burst_test
 ```
 
@@ -109,7 +109,7 @@ runs the same steps above automatically:
    (`/tmp/ast1060_evb.lock`) so concurrent runs don't collide, then SCPs the
    firmware and `pi_test_runner.py` over.
 3. It invokes `pi_test_runner.py` on the Pi over SSH with the flags shown
-   above (derived from `evb_config.toml`) and streams its output back,
+   above (derived from `pi_config.toml`) and streams its output back,
    detokenizing on the host side.
 
 Everything in section 3 above is what step 3 here is doing on your behalf.

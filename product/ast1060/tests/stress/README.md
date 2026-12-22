@@ -29,7 +29,7 @@ for open-ended soak testing — this runs QEMU directly with no wrappers.
 ## Running on hardware (EVB via Pi fixture)
 
 ```
-AST1060_EVB_PI_HOST=<pi-hostname> bazel test --config=stress_k_ast1060_evb //product/ast1060/tests/stress/<test>
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=stress_k_ast1060_evb //product/ast1060/tests/stress/<test>
 ```
 
 `bazel run` is not supported for EVB — the Pi fixture is only wired into

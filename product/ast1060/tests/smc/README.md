@@ -34,7 +34,7 @@ Legacy compatibility aliases in this package resolve to the same targets.
 Read flow:
 
 ```bash
-AST1060_EVB_PI_HOST=<pi-hostname-or-ip> \
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
   bazel test --config=k_ast1060_evb \
   //product/ast1060/tests/smc/read:smc_read_evb_test
 ```
@@ -42,7 +42,7 @@ AST1060_EVB_PI_HOST=<pi-hostname-or-ip> \
 DMA IRQ flow:
 
 ```bash
-AST1060_EVB_PI_HOST=<pi-hostname-or-ip> \
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
   bazel test --config=k_ast1060_evb \
   //product/ast1060/tests/smc/dma_irq:smc_irq_evb_test
 ```

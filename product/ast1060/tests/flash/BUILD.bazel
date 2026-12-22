@@ -62,7 +62,7 @@ system_image(
     visibility = ["//visibility:public"],
 )
 
-# Run with: AST1060_EVB_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash:flash_evb_test
+# Run with: AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash:flash_evb_test
 system_image_test(
     name = "flash_evb_test",
     image = ":flash",

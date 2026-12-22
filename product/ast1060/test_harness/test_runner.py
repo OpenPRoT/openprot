@@ -4,7 +4,7 @@
 """
 AST1060 EVB test orchestration layer.
 
-Loads evb_config.toml, resolves the ELF for detokenization, then either
+Loads pi_config.toml, resolves the ELF for detokenization, then either
 spawns pi_test_runner.py locally (USB-attached board) or SCP+SSHes it to a
 Raspberry Pi fixture. Raw UART bytes come back over a pipe or SSH stdout;
 this script detokenizes them and pattern-matches for PASS/FAIL sentinels.
@@ -24,7 +24,7 @@ import time
 import tomllib
 from pathlib import Path
 
-AST1060_EVB_PI_HOST = "AST1060_EVB_PI_HOST"
+AST1060_TEST_HARNESS_PI_HOST = "AST1060_TEST_HARNESS_PI_HOST"
 
 # ── pw_tokenizer discovery ────────────────────────────────────────────────────
 # When run as a Bazel py_binary, pw_tokenizer is already on sys.path via deps.
@@ -281,7 +281,7 @@ def _run_local(
     """Wired (non-SSH) connection to the Pi fixture — not yet implemented."""
     print(
         "Error: wired Pi mode is not yet implemented. "
-        f"Set ${AST1060_EVB_PI_HOST} or pass --pi-host to use SSH.",
+        f"Set ${AST1060_TEST_HARNESS_PI_HOST} or pass --pi-host to use SSH.",
         file=sys.stderr,
     )
     return False
@@ -399,7 +399,7 @@ def _run_remote(
 
 
 def main() -> int:
-    with (Path(__file__).parent / "evb_config.toml").open("rb") as f:
+    with (Path(__file__).parent / "pi_config.toml").open("rb") as f:
         config = tomllib.load(f)
 
     parser = argparse.ArgumentParser(
@@ -416,13 +416,13 @@ def main() -> int:
     parser.add_argument(
         "--pi-host",
         default=None,
-        help=f"Raspberry Pi hostname/IP. Falls back to ${AST1060_EVB_PI_HOST} env var. Omit both to use a locally attached board",
+        help=f"Raspberry Pi hostname/IP. Falls back to ${AST1060_TEST_HARNESS_PI_HOST} env var. Omit both to use a locally attached board",
     )
     parser.add_argument(
         "--baudrate",
         type=int,
         default=None,
-        help=f"Override baud rate from evb_config.toml (default: {config['baudrate']})",
+        help=f"Override baud rate from pi_config.toml (default: {config['baudrate']})",
     )
     parser.add_argument(
         "--log-file",
@@ -496,7 +496,7 @@ def main() -> int:
         print(f"Error: ELF not found at {elf_path}", file=sys.stderr)
         return 1
 
-    args.pi_host = os.environ.get(AST1060_EVB_PI_HOST) or args.pi_host
+    args.pi_host = os.environ.get(AST1060_TEST_HARNESS_PI_HOST) or args.pi_host
 
     runner = Path(__file__).parent / "pi_test_runner.py"
     monitor = UartMonitor(args, elf_path, slave_elf_path)
