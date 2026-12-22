@@ -15,8 +15,6 @@ use util_error::{self as error, ErrorCode};
 use util_types::PowerOf2Usize;
 use zerocopy::{FromZeros, IntoBytes};
 
-const STATUS_LEN: usize = core::mem::size_of::<u32>();
-
 /// Carries one request to the flash server and brings back its response.
 pub trait FlashTransport {
     /// Sends the pieces of `send`, in order, as one request, and receives the
@@ -31,11 +29,11 @@ pub trait FlashTransport {
 /// A response is a status word, then `payload_len` bytes if the status is
 /// zero. A short or long response is an error, not stale buffer contents.
 fn check_response(status: u32, received: usize, payload_len: usize) -> Result<(), ErrorCode> {
-    if received < STATUS_LEN {
+    if received < error::IPC_STATUS_LEN {
         return Err(error::IPC_ERROR_RSP_BAD_LEN);
     }
     ErrorCode::check_status(status)?;
-    if received != STATUS_LEN + payload_len {
+    if received != error::IPC_STATUS_LEN + payload_len {
         return Err(error::IPC_ERROR_RSP_BAD_LEN);
     }
     Ok(())

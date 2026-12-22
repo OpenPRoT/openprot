@@ -14,11 +14,10 @@ use util_types::{Opcode, PowerOf2Usize};
 use zerocopy::{FromBytes, IntoBytes};
 
 const OPCODE_LEN: usize = core::mem::size_of::<Opcode>();
-const STATUS_LEN: usize = core::mem::size_of::<u32>();
 
 // A reply is built right after the request's opcode, so the status word that
 // precedes it in the response has to fit exactly where the opcode was.
-const _: () = assert!(OPCODE_LEN == STATUS_LEN);
+const _: () = assert!(OPCODE_LEN == error::IPC_STATUS_LEN);
 
 /// Serves flash requests against a [`Flash`].
 ///
@@ -152,11 +151,11 @@ impl<TFlash: Flash<Error = ErrorCode>> Server<TFlash> {
             Ok(reply_len) => (0, reply_len),
             Err(e) => (e.0.get(), 0),
         };
-        let Some(head) = buf.get_mut(..STATUS_LEN) else {
+        let Some(head) = buf.get_mut(..error::IPC_STATUS_LEN) else {
             return 0;
         };
         head.copy_from_slice(status.as_bytes());
-        STATUS_LEN.saturating_add(reply_len)
+        error::IPC_STATUS_LEN.saturating_add(reply_len)
     }
 }
 
