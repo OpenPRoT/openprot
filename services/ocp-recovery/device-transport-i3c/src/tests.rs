@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::frame::WRITE_FRAMING_LEN;
+use core::cell::RefCell;
 use openprot_hal_blocking::i3c_hardware::DynamicAddress;
 use openprot_ocp_recovery_api::command::{RecoveryCommand, MAX_REGISTER_RESPONSE};
 use openprot_ocp_recovery_api::regs::{
@@ -11,7 +12,9 @@ use openprot_ocp_recovery_api::regs::{
     MaxTransferSize, ProtocolError, RecoveryCtrl, RecoveryImageActivation, RecoveryImageIndex,
     RecoveryReason, RecoveryReasonCode, RecoveryRegister, ReportedState, FIFO_ENTRY_BYTES,
 };
-use openprot_ocp_recovery_server::{RamStaging, RecoveryDeviceConfig, RecoveryDeviceServer};
+use openprot_ocp_recovery_server::{
+    FlowLoopback, RamStaging, RecoveryDeviceConfig, RecoveryDeviceServer, RecoveryFlow,
+};
 use util_io::ByteSource;
 use util_pec::SoftwarePec;
 use zerocopy::little_endian::U16;
@@ -219,10 +222,13 @@ fn device_with_device_id<const N: usize>(
         device_id,
         indirect_fifo_status,
     };
-    let mut device = RecoveryDeviceServer::new(config, Staging::new());
-    device.set_device_state(ReportedState::RecoveryMode(REASON));
-    device.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, FIRST_IMAGE);
-    device
+    let device = RefCell::new(RecoveryDeviceServer::new(config, Staging::new()));
+    let mut flow = RecoveryFlow::new(FlowLoopback::new(&device));
+    flow.set_device_state(ReportedState::RecoveryMode(REASON))
+        .expect("the loopback serves the device state");
+    flow.set_recovery_status(DeviceRecoveryStatus::AwaitingRecoveryImage, FIRST_IMAGE)
+        .expect("the loopback serves the recovery status");
+    device.into_inner()
 }
 
 fn fifo_device() -> Device {
@@ -387,10 +393,9 @@ fn serve_private_write_passes_a_recovery_ctrl_write_frame_to_dispatch_write_whic
         Ok(FrameOutcome::WritePassedToDispatchWrite)
     );
 
-    assert!(harness.device.take_activation().is_some());
     assert_eq!(
         read_recovery_ctrl(&mut harness.device).activation(),
-        RecoveryImageActivation::DoNotActivateRecoveryImage
+        RecoveryImageActivation::ActivateRecoveryImage
     );
     assert_eq!(harness.protocol_error(), ProtocolError::NoProtocolError);
 }
@@ -406,7 +411,10 @@ fn a_recovery_ctrl_write_frame_with_the_pec_that_leaves_out_the_address_byte_set
         Ok(FrameOutcome::Discarded(DiscardCause::PecMismatch))
     );
 
-    assert!(harness.device.take_activation().is_none());
+    assert_eq!(
+        read_recovery_ctrl(&mut harness.device).activation(),
+        RecoveryImageActivation::DoNotActivateRecoveryImage
+    );
     assert_eq!(harness.protocol_error(), ProtocolError::CrcError);
 }
 

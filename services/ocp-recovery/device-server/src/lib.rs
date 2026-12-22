@@ -14,8 +14,11 @@
 //! server calls [`RecoveryDeviceServer::dispatch_read`] or
 //! [`RecoveryDeviceServer::dispatch_write`], which pass the interface and the
 //! sink to the free functions. A caller that holds the interface and the sink
-//! as separate values calls the free functions directly. The crate does no
-//! bus I/O, so the host tests run the crate without hardware.
+//! as separate values calls the free functions directly. [`RecoveryFlow`]
+//! sends the flow requests of the recovery flow, which runs in a second
+//! context, to [`RecoveryDeviceServer::serve_flow`]. The crate does no bus
+//! I/O, so the host tests run the crate without hardware, with
+//! [`FlowLoopback`] as the transport of the flow requests.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -32,13 +35,15 @@
 #![cfg_attr(test, allow(clippy::expect_used))]
 
 mod dispatch;
+mod flow;
 mod ram_staging;
 mod recovery_device_server;
 mod registers;
 mod staging;
 
 pub use dispatch::{dispatch_read, dispatch_write};
+pub use flow::{FlowError, FlowLoopback, RecoveryFlow, MAX_FLOW_RESPONSE_LEN};
 pub use ram_staging::RamStaging;
 pub use recovery_device_server::RecoveryDeviceServer;
-pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
+pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface, ResetRequest};
 pub use staging::{FifoSink, StagingError};
