@@ -23,7 +23,7 @@ QEMU seeds erased 64 MiB images on both chip selects and models a
 `w25q512jv`:
 
 ```
-bazel test --config=virt_ast10x0 //product/ast1060/tests/flash:flash_qemu_test
+bazel test --config=ast1060_qemu //product/ast1060/tests/flash:flash_qemu_test
 ```
 
 EVB hardware, with the boot flash on CS0 and the W25Q512 on CS1. This runs on the AST1060 EVB through
@@ -31,7 +31,7 @@ the Pi fixture, so `AST1060_TEST_HARNESS_PI_HOST` must name the Pi host. Without
 test fails:
 
 ```
-AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash:flash_evb_test
+AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=ast1060_test_harness //product/ast1060/tests/flash:flash_evb_test
 ```
 
 See [`../README.md`](../README.md) for the fixture setup.

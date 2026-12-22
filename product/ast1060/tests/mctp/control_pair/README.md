@@ -57,7 +57,7 @@ key-based SSH setup. The pins come from the unchanged
 ## Running
 
 ```sh
-AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_harness \
   //product/ast1060/tests/mctp/control_pair:mctp_control_pair_test
 ```
 

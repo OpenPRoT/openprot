@@ -11,7 +11,7 @@ behind it: it answers the responder's IPC calls, hands it one control request
 per receive, and checks the IPC header and every byte of each reply.
 
 ```sh
-bazel test --config=virt_ast10x0 \
+bazel test --config=ast1060_qemu \
   //product/ast1060/tests/mctp/control:mctp_control_qemu_test
 ```
 
@@ -36,12 +36,12 @@ server apps `tests/mctp/server` uses. The copies change only the bus number
 and the I2C addresses.
 
 ```sh
-bazel test --config=k_ast1060_evb \
+bazel test --config=ast1060_test_harness \
   //product/ast1060/tests/mctp/control:mctp_control_test
 ```
 
-It is tagged `hardware` and `manual`, and it declares itself incompatible when
-`qemu_enabled`, because without an I2C peer the responder receives nothing.
+It is tagged `hardware` and `manual`, and it declares itself incompatible with
+the QEMU product, because without an I2C peer the responder receives nothing.
 
 No app in this image calls `debug_shutdown`, because that call stops the
 whole system and the endpoint would drop off the bus. The run therefore

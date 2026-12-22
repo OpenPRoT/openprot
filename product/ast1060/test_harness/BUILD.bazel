@@ -3,6 +3,20 @@
 
 load("@rules_platform//platform_data:defs.bzl", "platform_data")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//product/ast1060:product.bzl", "ast1060_product")
+
+# The AST1060 Test Harness board. See BOARDS.md.
+ast1060_product(name = "test_harness")
+
+# The product's crate.
+rust_library(
+    name = "product_crate",
+    srcs = ["product.rs"],
+    crate_name = "ast1060_product",
+    edition = "2024",
+    visibility = ["//product/ast1060:__subpackages__"],
+)
 
 py_binary(
     name = "test_runner_bin",

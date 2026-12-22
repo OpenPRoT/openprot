@@ -27,7 +27,7 @@ The controller logs an `OBSERVE` line for each read. The target logs the event e
 ends with a `CHECK` line.
 
 ```bash
-AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb --nocache_test_results \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_harness --nocache_test_results \
   --test_output=all --test_timeout=200 \
   //product/ast1060/tests/peripherals/i3c/i3c_cancel_pending:sir_test \
   //product/ast1060/tests/peripherals/i3c/i3c_cancel_pending:drop_test

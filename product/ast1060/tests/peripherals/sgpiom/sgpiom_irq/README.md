@@ -9,7 +9,7 @@ model the EarlGrey GPIO driver documents, where interrupts are delivered to
 userspace via syscalls rather than in-driver ISR callbacks.
 
 This is **not** a QEMU test: `sgpiom_irq_test` is tagged `hardware` and is marked
-incompatible when `qemu_enabled`. It must run on a real AST1060 board.
+incompatible with the QEMU product. It must run on a real AST1060 board.
 
 ## What it does
 
@@ -50,7 +50,7 @@ reset is performed.
 
 ```
 bazel build //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:sgpiom_irq
-AST1060_TEST_HARNESS_PI_HOST=<pi-host> bazelisk test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<pi-host> bazelisk test --config=ast1060_test_harness \
   //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:sgpiom_irq_test
 bazel test  //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:no_panics_test
 ```

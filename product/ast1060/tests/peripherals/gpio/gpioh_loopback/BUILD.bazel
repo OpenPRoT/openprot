@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 load("//product/ast1060/pins:defs.bzl", "app_pin_claims", "kernel_pin_routes")
 load("//util/hw_claim:defs.bzl", "manifest_hw_claim_test")
 load("//util/region:defs.bzl", "app_regions")
@@ -98,13 +97,12 @@ rust_app(
     ],
 )
 
-system_image(
+ast1060_system_image(
     name = "gpioh_loopback",
     apps = [
         ":gpioh_loopback_app",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -116,7 +114,7 @@ system_image_test(
     image = ":gpioh_loopback",
     tags = ["manual"],  # This test requires jumper wires to be connected between GPIOH pin 4 and 5.
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],

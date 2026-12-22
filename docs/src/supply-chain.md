@@ -45,8 +45,9 @@ Each release publishes, together with its provenance:
 - `SHA256SUMS.txt` listing the digest of each image.
 
 The default release target is the AST10x0 eRoT image,
-`//product/ast1060/erot:erot`, built for the `//product/ast1060/chip:ast10x0` platform. The
-workflow accepts other targets and platforms through `workflow_dispatch`
+`//product/ast1060/erot:erot`, built for the `//product/ast1060/test_harness`
+platform. Its files are `erot_test_harness.bin` and `erot_test_harness.elf`.
+The workflow accepts other targets and platforms through `workflow_dispatch`
 inputs. Earlgrey and VeeR have no production images yet, only test images.
 
 ## The SBOM
@@ -134,7 +135,7 @@ All workflows follow these rules:
     (pinned only by `Cargo.lock`).
   - Bazel itself is downloaded by Bazelisk without a hash check.
 - **Reproducibility.** In testing, the AST10x0 eRoT build reproduced
-  bit-for-bit (`erot.bin` and `erot.elf`) across two checkouts at different
+  bit-for-bit (the `.bin` and the `.elf`) across two checkouts at different
   paths and against the published release artifacts. That is one commit, one
   platform and one runner image, so it is not a guarantee.
   `.github/workflows/reproducibility.yml` re-checks it weekly and on release

@@ -152,10 +152,11 @@ Each silicon/SoC target lives under `product/<name>/` and provides its own
 linker script, entry point, `defs.bzl` helpers, register definitions, and
 test/runner tooling.
 
-- `product/ast1060/` — ASPEED AST10x0. It contains board configuration,
-  peripheral drivers, I2C and USART backends, PFR building blocks, and QEMU or
-  hardware test harnesses. Run its executable QEMU tests with
-  `bazel test --config=virt_ast10x0 //product/ast1060/...`.
+- `product/ast1060/` — ASPEED AST10x0. It contains the chip code (`chip/`),
+  board configuration, PFR building blocks, and a directory for each product:
+  QEMU (`qemu/`) and the test harness board (`test_harness/`). Run its
+  executable QEMU tests with
+  `bazel test --config=ast1060_qemu //product/ast1060/...`.
 - `product/earlgrey/` — OpenTitan Earl Grey. QEMU tests run on every PR;
   Verilator-driven tests are gated behind the `verilator` tag and the
   corresponding workflow group (see `workflows.json`).

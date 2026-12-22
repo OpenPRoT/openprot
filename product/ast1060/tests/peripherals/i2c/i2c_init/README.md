@@ -33,7 +33,7 @@ Success is signalled over UART with `TEST_RESULT:PASS`.
 
 ```bash
 AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
-  bazel test --config=k_ast1060_evb \
+  bazel test --config=ast1060_test_harness \
     --nocache_test_results \
     --test_output=streamed \
     --test_timeout=300 \

@@ -104,7 +104,7 @@ Board crate consumption target:
 Build all SGPIOM pipeline targets:
 
 ```bash
-bazelisk build --config=k_ast1060_evb \
+bazelisk build --config=ast1060_test_harness \
   //product/ast1060/board:ast10x0_board \
   //product/ast1060/board:sgpiom_validate \
   //product/ast1060/board:sgpiom_merged \

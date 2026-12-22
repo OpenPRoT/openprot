@@ -3,8 +3,8 @@
 
 //! Static kernel configuration for ASPEED AST10x0 target.
 //!
-//! Cortex-M4 BMC SoC @ 200 MHz, 768 KB SRAM.
-//! With the `qemu` feature: 12 MHz (QEMU ast1030-evb SysTick).
+//! Cortex-M4 BMC SoC, 768 KB SRAM. The clock rate comes from the
+//! `ast1060_product` crate of the product a build is for.
 //!
 //! TODO(ast10x0): Verify SYSTEM_CLOCK_HZ and NUM_MPU_REGIONS against
 //! the production AST10x0 hardware datasheet.
@@ -15,10 +15,7 @@ pub use kernel_config::{CortexMKernelConfigInterface, KernelConfigInterface, Nvi
 pub struct KernelConfig;
 
 impl CortexMKernelConfigInterface for KernelConfig {
-    #[cfg(not(feature = "qemu"))]
-    const SYS_TICK_HZ: u32 = 200_000_000;
-    #[cfg(feature = "qemu")]
-    const SYS_TICK_HZ: u32 = 12_000_000;
+    const SYS_TICK_HZ: u32 = ast1060_product::SYS_TICK_HZ;
     const NUM_MPU_REGIONS: usize = 8;
 }
 

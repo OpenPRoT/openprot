@@ -35,7 +35,7 @@ Read flow:
 
 ```bash
 AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
-  bazel test --config=k_ast1060_evb \
+  bazel test --config=ast1060_test_harness \
   //product/ast1060/tests/smc/read:smc_read_evb_test
 ```
 
@@ -43,7 +43,7 @@ DMA IRQ flow:
 
 ```bash
 AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
-  bazel test --config=k_ast1060_evb \
+  bazel test --config=ast1060_test_harness \
   //product/ast1060/tests/smc/dma_irq:smc_irq_evb_test
 ```
 

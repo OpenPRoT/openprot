@@ -158,7 +158,7 @@ The smoke-test image bundles server + client + kernel:
 Companion test rules:
 
 - `:usart_test` — boots the image under QEMU and reports the semihosting
-  exit code (run with `bazel test --config=virt_ast10x0`).
+  exit code (run with `bazel test --config=ast1060_qemu`).
 - `:no_panics_test` — host-side panic-path detector over the linked binary.
 
 `system.json5` defines each app's memory layout, the `usart` IPC channel

@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image", "system_image_test")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
 
 # ── System configuration ───────────────────────────────────────────────────────
 
@@ -91,14 +91,13 @@ rust_app(
 
 # ── System image ───────────────────────────────────────────────────────────────
 
-system_image(
+ast1060_system_image(
     name = "ipc_client_image",
     apps = [
         ":fake_server",
         ":client_test",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -106,7 +105,7 @@ system_image(
 )
 
 # ── Test target ────────────────────────────────────────────────────────────────
-# Run with: bazel test --config=virt_ast10x0 //product/ast1060/tests/mctp/ipc_client:ipc_client_qemu_test
+# Run with: bazel test --config=ast1060_qemu //product/ast1060/tests/mctp/ipc_client:ipc_client_qemu_test
 
 system_image_test(
     name = "ipc_client_qemu_test",

@@ -1,12 +1,11 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 
 COMMON_DEPS = [
     "//product/ast1060/chip:config",
@@ -73,10 +72,9 @@ target_linker_script(
 ]
 
 [
-    system_image(
+    ast1060_system_image(
         name = "controller_" + scenario,
         kernel = ":target_" + scenario,
-        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":system_config",
         tags = ["kernel"],
         userspace = False,
@@ -126,10 +124,9 @@ target_linker_script(
 ]
 
 [
-    system_image(
+    ast1060_system_image(
         name = "slave_" + scenario,
         kernel = ":slave_target_" + scenario,
-        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":slave_system_config",
         tags = ["kernel"],
         userspace = False,
@@ -148,7 +145,7 @@ target_linker_script(
         slave_image = ":slave_" + scenario,
         tags = ["hardware"],
         target_compatible_with = select({
-            "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+            "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
             "//conditions:default": [],
         }),
     )

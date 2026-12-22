@@ -17,7 +17,7 @@
 //! read). Panic-hygiene-only differences from the reference (Delta D9).
 //!
 //! Under QEMU this image is build- + `no_panics`-checked; the real exchange runs
-//! under the `hardware`-tagged `irq_test` (`--config=k_ast1060_evb`).
+//! under the `hardware`-tagged `irq_test` (`--config=ast1060_test_harness`).
 
 #![no_std]
 #![no_main]

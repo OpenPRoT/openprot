@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 
 # ── System configurations ─────────────────────────────────────────────────────
 
@@ -123,7 +122,7 @@ rust_app(
     ],
 )
 
-system_image(
+ast1060_system_image(
     name = "mctp_control_image",
     apps = [
         ":i2c_server",
@@ -131,7 +130,6 @@ system_image(
         ":mctp_control",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -141,7 +139,7 @@ system_image(
 # Exchanges real traffic with a BMC on the hardware fixture. No app calls
 # debug_shutdown, so the run prints no TEST_RESULT and ends at the timeout;
 # the UART log and the BMC side give the result.
-# Run with: bazel test --config=k_ast1060_evb //product/ast1060/tests/mctp/control:mctp_control_test
+# Run with: bazel test --config=ast1060_test_harness //product/ast1060/tests/mctp/control:mctp_control_test
 
 system_image_test(
     name = "mctp_control_test",
@@ -152,7 +150,7 @@ system_image_test(
         "manual",
     ],
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
 )
@@ -233,21 +231,20 @@ rust_app(
     ],
 )
 
-system_image(
+ast1060_system_image(
     name = "mctp_control_qemu_image",
     apps = [
         ":fake_server",
         ":mctp_control_qemu",
     ],
     kernel = ":qemu_target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":qemu_system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
 )
 
-# Run with: bazel test --config=virt_ast10x0 //product/ast1060/tests/mctp/control:mctp_control_qemu_test
+# Run with: bazel test --config=ast1060_qemu //product/ast1060/tests/mctp/control:mctp_control_qemu_test
 
 system_image_test(
     name = "mctp_control_qemu_test",

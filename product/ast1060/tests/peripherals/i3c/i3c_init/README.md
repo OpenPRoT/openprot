@@ -7,11 +7,11 @@ hardware state.
 
 What runs where:
 
-- **Build + `no_panics_test`** (`--config=virt_ast10x0`, kernel tag): the binary
+- **Build + `no_panics_test`** (`--config=ast1060_qemu`, kernel tag): the binary
   must compile and be panic-free. This is the CI gate under QEMU.
 - **`i3c_init_test`** (`hardware` tag): executes the init/register-verify on real
-  hardware only — `target_compatible_with` marks it incompatible when
-  `qemu_enabled`, because QEMU `ast1030-evb` does not model the I3C pads/PHY.
+  hardware only — `target_compatible_with` marks it incompatible with
+  the QEMU product, because QEMU `ast1030-evb` does not model the I3C pads/PHY.
 
 Pass/fail is signalled by writing `TEST_RESULT:PASS` / `TEST_RESULT:FAIL` to the
 console, the same sentinel protocol the I2C tests use.
