@@ -52,12 +52,12 @@ then carries a different source EID, matches the request.
 Two AST1060 devices wired I2C bus-to-bus (bus 2) on the Test Harness, and the
 Pi fixture of [`tests/mctp/server`](../server/README.md), including its
 key-based SSH setup. The pins come from the unchanged
-[`evb_config.toml`](../../../harness/evb_config.toml).
+[`pi_config.toml`](../../../test_harness/pi_config.toml).
 
 ## Running
 
 ```sh
-AST1060_EVB_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
   //product/ast1060/tests/mctp/control_pair:mctp_control_pair_test
 ```
 

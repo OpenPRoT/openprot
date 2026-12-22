@@ -13,7 +13,7 @@ no success or failure case other than inspecting the logging behaviour.
 - Two AST1060 EVBs wired I2C bus-to-bus (Bus 2 on each board)
 - A Raspberry Pi acting as the test fixture, connected to both boards via:
   - Two USB-to-UART adapters (`/dev/ttyUSB0` for board A, `/dev/ttyUSB1` for board B)
-  - GPIO lines for SRST and FWSPICK on each board (see `evb_config.toml`)
+  - GPIO lines for SRST and FWSPICK on each board (see `pi_config.toml`)
 
 ### Pi software
 
@@ -81,7 +81,7 @@ The test runner connects to the Pi over SSH using **key-based authentication**
 ```
 bazel test \
     --config=k_ast1060_evb \
-    --test_env=AST1060_EVB_PI_HOST=<pi-hostname> \
+    --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> \
     --test_output=streamed \
     -- //product/ast1060/tests/mctp/server:mctp_server_test
 ```
@@ -146,7 +146,7 @@ ssh <pi-hostname> rm -f /tmp/ast1060_evb.lock
 ## Hardware configuration
 
 GPIO pin assignments and serial port paths are defined in
-[`product/ast1060/harness/evb_config.toml`](../../../harness/evb_config.toml):
+[`product/ast1060/test_harness/pi_config.toml`](../../../test_harness/pi_config.toml):
 
 ```toml
 [gpio]
@@ -163,7 +163,7 @@ fwspick_pin = 24    # BCM pin connected to board B FWSPICK
 serial_port = "/dev/ttyUSB1"   # Board B serial port
 ```
 
-If your Pi wiring differs, edit `evb_config.toml` before running the test.
+If your Pi wiring differs, edit `pi_config.toml` before running the test.
 
 >Different Pi hosts might have different configurations. Currently there is no
 >association between a config and its host build into the harness.

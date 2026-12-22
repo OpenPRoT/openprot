@@ -1,0 +1,23 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_platform//platform_data:defs.bzl", "platform_data")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+
+py_binary(
+    name = "test_runner_bin",
+    srcs = [
+        "pi_test_runner.py",
+        "test_runner.py",
+    ],
+    data = ["pi_config.toml"],
+    main = "test_runner.py",
+    deps = ["@pigweed//pw_tokenizer/py:detokenize"],
+)
+
+platform_data(
+    name = "test_runner",
+    platform = "@bazel_tools//tools:host_platform",
+    target = ":test_runner_bin",
+    visibility = ["//visibility:public"],
+)

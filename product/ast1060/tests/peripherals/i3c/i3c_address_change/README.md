@@ -22,7 +22,7 @@ Before its first IBI, and again after the address change, the target waits about
 addressing it and to enable its IBIs. An IBI raised sooner fails.
 
 ```bash
-AST1060_EVB_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb --nocache_test_results \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb --nocache_test_results \
   --test_output=all --test_timeout=300 \
   //product/ast1060/tests/peripherals/i3c/i3c_address_change:address_change_test
 ```

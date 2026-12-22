@@ -25,13 +25,13 @@ bazel test --config=virt_ast10x0 //product/ast1060/tests/...
 ### Physical AST1060 EVB via Raspberry Pi SSH fixture
 
 ```
-AST1060_EVB_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
 ```
 
 or inline without modifying the shell environment:
 
 ```
-bazel test --config=k_ast1060_evb --test_env=AST1060_EVB_PI_HOST=<pi-hostname> //product/ast1060/tests/...
+bazel test --config=k_ast1060_evb --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> //product/ast1060/tests/...
 ```
 
 Key-based SSH auth is required (`ssh-copy-id <user>@<pi-host>`). The Pi runs
@@ -45,7 +45,7 @@ A wired mode — where the host connects to the Pi fixture over a local serial
 port rather than SSH — is not yet implemented. The physical connection type
 between the host and the Pi has not been defined (e.g. Pi serial console over
 UART, USB serial gadget, or USB networking), so the host-side protocol cannot
-be specified. Omitting `AST1060_EVB_PI_HOST` should default to using a wired
+be specified. Omitting `AST1060_TEST_HARNESS_PI_HOST` should default to using a wired
 connection, but currently logs an unimplemented error.
 
 ## Hardware Tests

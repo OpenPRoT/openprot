@@ -51,12 +51,12 @@ run. A successful Set Endpoint ID is not covered, for the reason given there.
 Two AST1060 devices wired I3C bus-to-bus on bus 2, the same wiring
 `tests/peripherals/i3c/i3c_irq` needs, and the Pi fixture of
 [`tests/mctp/server`](../server/README.md). The pins come from the unchanged
-[`evb_config.toml`](../../../harness/evb_config.toml).
+[`pi_config.toml`](../../../test_harness/pi_config.toml).
 
 ## Running
 
 ```sh
-AST1060_EVB_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
   //product/ast1060/tests/mctp/control_pair_i3c:mctp_control_pair_i3c_test
 ```
 

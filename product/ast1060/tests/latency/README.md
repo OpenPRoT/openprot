@@ -19,7 +19,7 @@ configured 200 MHz CPU clock.
 | `timer_probe_user:timer_probe_user_test` | userspace thread woken through an interrupt object, `interrupt_ack` cost, RAM and APB access cost |
 | `timer_probe_ipc:timer_probe_ipc_test` | round trip of one register write sent from a client process to a server process that owns the RAM register file |
 
-Run: `AST1060_EVB_PI_HOST=amd@rot-ast-ctrl bazel test --config=k_ast1060_evb --nocache_test_results --test_output=all <target>`
+Run: `AST1060_TEST_HARNESS_PI_HOST=amd@rot-ast-ctrl bazel test --config=k_ast1060_evb --nocache_test_results --test_output=all <target>`
 
 The kernel probe prints plain text; `pw_log` from the kernel main thread did
 not reach the UART.

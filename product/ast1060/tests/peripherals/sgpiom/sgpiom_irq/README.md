@@ -50,7 +50,7 @@ reset is performed.
 
 ```
 bazel build //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:sgpiom_irq
-AST1060_EVB_PI_HOST=<pi-host> bazelisk test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<pi-host> bazelisk test --config=k_ast1060_evb \
   //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:sgpiom_irq_test
 bazel test  //product/ast1060/tests/peripherals/sgpiom/sgpiom_irq:no_panics_test
 ```

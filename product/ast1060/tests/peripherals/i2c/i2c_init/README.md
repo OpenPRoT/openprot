@@ -26,13 +26,13 @@ Success is signalled over UART with `TEST_RESULT:PASS`.
 
 - AST1060 EVB connected to the lab Raspberry Pi fixture.
 - SSH access to the Pi host.
-- `AST1060_EVB_PI_HOST` environment variable set to the Pi's hostname or IP
+- `AST1060_TEST_HARNESS_PI_HOST` environment variable set to the Pi's hostname or IP
   so the bazel harness can reach the fixture.
 
 ## Run on hardware
 
 ```bash
-AST1060_EVB_PI_HOST=<pi-hostname-or-ip> \
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
   bazel test --config=k_ast1060_evb \
     --nocache_test_results \
     --test_output=streamed \

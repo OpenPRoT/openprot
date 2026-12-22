@@ -7,7 +7,7 @@ load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_scri
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
-load("//product/ast1060/harness:stress_image_test.bzl", "stress_image_test")
+load("//product/ast1060/tests/stress:stress_image_test.bzl", "stress_image_test")
 
 system_image(
     name = "process_termination",

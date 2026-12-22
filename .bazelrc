@@ -59,15 +59,15 @@ test:k_common  --test_tag_filters=-integration,-do_not_build,-do_not_run_test,-k
 
 # AST1060-EVB physical board via Raspberry Pi SSH fixture.
 # Requires key-based SSH auth: ssh-copy-id <user>@<pi-host>
-# Usage: AST1060_EVB_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //...
+# Usage: AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //...
 common:k_ast1060_evb --platforms=//product/ast1060/chip:ast10x0
 common:k_ast1060_evb --@pigweed//pw_kernel:enable_tests=true
 build:k_ast1060_evb --build_tag_filters=-do_not_build,-kernel_doc_test
 # Board tests share one physical board; run them one at a time.
 test:k_ast1060_evb --local_test_jobs=1
-test:k_ast1060_evb --run_under="//product/ast1060/harness:test_runner "
-# Forward AST1060_EVB_PI_HOST from the user's shell into the test sandbox.
-test:k_ast1060_evb --test_env=AST1060_EVB_PI_HOST
+test:k_ast1060_evb --run_under="//product/ast1060/test_harness:test_runner "
+# Forward AST1060_TEST_HARNESS_PI_HOST from the user's shell into the test sandbox.
+test:k_ast1060_evb --test_env=AST1060_TEST_HARNESS_PI_HOST
 # Inside the sandbox root-owned files look owned by nobody, so ssh rejects the
 # systemd drop-in symlink /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
 # ("Bad owner or permissions"). Hide that directory behind an empty tmpfs.
@@ -84,9 +84,9 @@ common:virt_ast10x0 --platforms=//product/ast1060/chip:ast10x0
 common:virt_ast10x0 --@pigweed//pw_kernel:enable_tests=true
 build:virt_ast10x0 --build_tag_filters=-do_not_build,-kernel_doc_test
 common:virt_ast10x0 --//product/ast1060:qemu=true
-run:virt_ast10x0  --run_under="//product/ast1060/harness:qemu_runner \
+run:virt_ast10x0  --run_under="//product/ast1060/qemu:qemu_runner \
   --cpu cortex-m4 --machine ast1030-evb --image "
-test:virt_ast10x0 --run_under="//product/ast1060/harness:qemu_runner \
+test:virt_ast10x0 --run_under="//product/ast1060/qemu:qemu_runner \
   --cpu cortex-m4 --machine ast1030-evb --image "
 # Mirrors k_common's test_tag_filters and adds -hardware (physical-board-only tests).
 # Combined into one flag to avoid the Bazel 'expanded from multiple configs' warning
@@ -99,17 +99,17 @@ common:stress_virt_ast10x0 --platforms=//product/ast1060/chip:ast10x0
 common:stress_virt_ast10x0 --@pigweed//pw_kernel:enable_tests=true
 common:stress_virt_ast10x0 --//product/ast1060:qemu=true
 build:stress_virt_ast10x0  --build_tag_filters=-do_not_build,-kernel_doc_test
-run:stress_virt_ast10x0    --run_under="//product/ast1060/harness:qemu_runner \
+run:stress_virt_ast10x0    --run_under="//product/ast1060/qemu:qemu_runner \
   --timeout 0 --cpu cortex-m4 --machine ast1030-evb --image "
-test:stress_virt_ast10x0   --run_under="//product/ast1060/harness:qemu_runner \
+test:stress_virt_ast10x0   --run_under="//product/ast1060/qemu:qemu_runner \
   --timeout 0 --cpu cortex-m4 --machine ast1030-evb --image "
 common:stress_k_ast1060_evb --platforms=//product/ast1060/chip:ast10x0
 common:stress_k_ast1060_evb --@pigweed//pw_kernel:enable_tests=true
 build:stress_k_ast1060_evb  --build_tag_filters=-do_not_build,-kernel_doc_test
 test:stress_k_ast1060_evb   --local_test_jobs=1
-test:stress_k_ast1060_evb   --run_under="//product/ast1060/harness:test_runner \
+test:stress_k_ast1060_evb   --run_under="//product/ast1060/test_harness:test_runner \
   --timeout 0 "
-test:stress_k_ast1060_evb   --test_env=AST1060_EVB_PI_HOST
+test:stress_k_ast1060_evb   --test_env=AST1060_TEST_HARNESS_PI_HOST
 
 # ── Caliptra MCU products ──
 # caliptra_mcu_emulator and caliptra_mcu_ast1080 build for the Bazel platform

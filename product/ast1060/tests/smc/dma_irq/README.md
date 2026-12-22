@@ -11,7 +11,7 @@ This package contains the SMC DMA IRQ test flow split out from the parent SMC pa
 ## Run on AST1060 EVB
 
 ```bash
-AST1060_EVB_PI_HOST=<pi-hostname-or-ip> \
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname-or-ip> \
   bazel test --config=k_ast1060_evb \
   //product/ast1060/tests/smc/dma_irq:smc_irq_evb_test
 ```
