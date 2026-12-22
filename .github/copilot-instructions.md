@@ -18,6 +18,7 @@
 - [ ] A new or changed image with a server and clients sets thread `priority` in `system.json5` per `docs/src/design/thread-priorities.md`: servers strictly above their clients, an interrupt-driven server highest, no `Level0`
 - [ ] A new, removed or reordered process, or a new or renamed thread, in the Caliptra MCU runtime image follows `docs/src/design/caliptra-mcu/supervision.md`: a new process goes at the end of `system.json5.tmpl`, the supervisor watches it, and the Process IDs and Thread codes tables in `product/caliptra_mcu/runtime/README.md` change with it
 - [ ] New or changed public Rust APIs are reviewed by their contract (preconditions, failure and error semantics, concurrency, invariants), not only their implementation, per `docs/src/api-contract-review.md`
+- [ ] Added or changed Rust lines follow the conventions in `docs/src/coding-style.md`
 
 ## Quick Reference: Forbidden Patterns
 
