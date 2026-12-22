@@ -6,7 +6,7 @@ load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 
 # ---------------------------------------------------------------------------
 # Master image (device A) — standalone kernel binary, initiates the write
@@ -21,14 +21,14 @@ target_codegen(
     name = "master_codegen",
     arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
     system_config = ":master_system_config",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 target_linker_script(
     name = "master_linker_script",
     system_config = ":master_system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
@@ -38,7 +38,7 @@ rust_binary(
     aliases = {":master_codegen": "codegen"},
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":master_codegen",
         ":master_linker_script",
@@ -76,14 +76,14 @@ target_codegen(
     name = "codegen",
     arch = "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
     system_config = ":system_config",
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 target_linker_script(
     name = "linker_script",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     template = "//product/ast1060/chip:linker_script_template",
 )
 
@@ -92,7 +92,7 @@ rust_binary(
     srcs = ["target.rs"],
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         ":codegen",
         ":linker_script",
@@ -114,7 +114,7 @@ rust_app(
     codegen_crate_name = "app_i2c_server",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
         "//product/ast1060/chip/peripherals",
@@ -130,7 +130,7 @@ rust_app(
     codegen_crate_name = "app_i2c_slave_rx",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//services/i2c/client:i2c_client",
         "//services/i2c/client-ipc:i2c_client_ipc",
@@ -149,7 +149,7 @@ ast1060_system_image(
     kernel = ":target",
     system_config = ":system_config",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
 )
 
 system_image_test(

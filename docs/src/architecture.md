@@ -168,8 +168,8 @@ test/runner tooling.
 
 When adding a new target, prefer the `defs.bzl` helpers in its directory over
 hand-rolled `rust_binary` rules, and always set `target_compatible_with` to the
-`CHIP_COMPATIBLE_WITH` or `TARGET_COMPATIBLE_WITH` constant in that `defs.bzl`
-so wildcard host builds skip target-only crates.
+`CHIP_COMPATIBLE_WITH` constant in that `defs.bzl` so wildcard host builds skip
+target-only crates.
 
 ## Firmware images and tests
 

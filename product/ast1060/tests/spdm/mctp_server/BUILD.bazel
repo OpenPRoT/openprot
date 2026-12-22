@@ -12,7 +12,7 @@
 # package to the real implementation.
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 rust_app(
     name = "mctp_server",
@@ -20,7 +20,7 @@ rust_app(
     codegen_crate_name = "app_mctp_server",
     edition = "2024",
     tags = ["kernel"],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//product/ast1060/tests/spdm:__subpackages__"],
     deps = [
         "//services/mctp/api:mctp_api",

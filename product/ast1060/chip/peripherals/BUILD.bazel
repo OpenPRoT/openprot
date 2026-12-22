@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -102,7 +102,7 @@ rust_library(
     proc_macro_deps = [
         "@rust_crates//:paste",
     ],
-    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
         "//hal/blocking",
         "//util/region",

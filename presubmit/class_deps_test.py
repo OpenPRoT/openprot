@@ -32,7 +32,7 @@ class FindViolationsTest(unittest.TestCase):
             )
 
     def test_flags_class_label_in_shared_product_file(self):
-        src = 'x = select({"//product/ast1060/chip:target_ast10x0": []})\n'
+        src = 'x = select({"//product/ast1060/chip:pw_kernel_target": []})\n'
         self.assertEqual(
             _violations("product/defs.bzl", src), [(1, "//product/ast1060/chip")]
         )

@@ -4,8 +4,8 @@
 
 load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo", "system_image")
 
-TARGET_COMPATIBLE_WITH = select({
-    "//product/ast1060/chip:target_ast10x0": [],
+CHIP_COMPATIBLE_WITH = select({
+    "//product/ast1060/chip:pw_kernel_target": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })
 
