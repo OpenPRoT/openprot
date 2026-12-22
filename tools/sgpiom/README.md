@@ -99,13 +99,13 @@ Board-level SGPIOM pipeline targets:
 
 Board crate consumption target:
 
-- `//product/ast1060/board:ast10x0_board`
+- `//product/ast1060/board:ast1060_board`
 
 Build all SGPIOM pipeline targets:
 
 ```bash
 bazelisk build --config=ast1060_test_harness \
-  //product/ast1060/board:ast10x0_board \
+  //product/ast1060/board:ast1060_board \
   //product/ast1060/board:sgpiom_validate \
   //product/ast1060/board:sgpiom_merged \
   //product/ast1060/board:sgpiom_generate \

@@ -10,9 +10,9 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
-use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
+use ast1060_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
+use ast1060_peripherals::scu::pinctrl;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -31,7 +31,7 @@ const I2C0_CFG: I2cConfig = I2cConfig {
 // Bus 0's SCL1/SDA1 need an SCU mux select (SCU414[28:29] -> balls R15/P12).
 // Without it the AST1060 never drives the pads and a bus owner cannot see the
 // slave address.
-static PINCTRL_GROUPS: [&[ast10x0_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_I2C0];
+static PINCTRL_GROUPS: [&[ast1060_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_I2C0];
 static I2C_BUSES: [I2cBusCfg; 1] = [I2cBusCfg {
     bus: 0,
     config: I2C0_CFG,

@@ -1097,7 +1097,7 @@ impl ScuRegisters {
     ///
     /// # Example
     /// ```no_run
-    /// # use ast10x0_peripherals::scu::{ScuRegisters, pinctrl};
+    /// # use ast1060_peripherals::scu::{ScuRegisters, pinctrl};
     /// # unsafe {
     /// let scu = ScuRegisters::new_global();
     /// scu.apply_pinctrl_group(&[pinctrl::CLR_PIN_SCU41C_0]);

@@ -11,7 +11,7 @@
 #![no_std]
 
 use app_i2c_server::{handle, signals};
-use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
+use ast1060_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
 use i2c_server_runtime::{run, Bus};
 use userspace::entry;
 

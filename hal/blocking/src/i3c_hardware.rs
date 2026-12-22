@@ -5,7 +5,7 @@
 //!
 //! A single, narrow trait — [`I3cTarget`] — that each
 //! controller implements **directly on top of its own register interface**
-//! (ast10x0, caliptra-mcu, …). It is a *deep module*: the FIFO mechanics, ISR
+//! (ast1060, caliptra-mcu, …). It is a *deep module*: the FIFO mechanics, ISR
 //! bodies, dynamic-address assignment, and IBI sequencing all live inside each
 //! controller's impl; the surface exposed here is only what the pigweed
 //! server-runtime needs to hook interrupts and service IPC.

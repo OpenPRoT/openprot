@@ -3,7 +3,7 @@
 
 //! MCTP server process, MCTP-over-I3C transport.
 //!
-//! The I3C analog of the ast10x0 `tests/mctp/server/main.rs`: it serves MCTP
+//! The I3C analog of the ast1060 `tests/mctp/server/main.rs`: it serves MCTP
 //! app clients over a Pigweed channel and carries their traffic over I3C via
 //! `//services/mctp/transport-i3c`. The loop itself, including a `Recv` that
 //! has to wait for a message, is `mctp_server_runtime::run`; this file only

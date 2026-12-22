@@ -12,7 +12,7 @@
 use core::cell::{RefCell, RefMut};
 use core::num::NonZero;
 
-use ast10x0_peripherals::smc::{
+use ast1060_peripherals::smc::{
     ChipSelect, Cs, FlashConfig, FlashGeometry, FmcReady, FmcUninit, SmcConfig, SmcController,
     SmcError, SmcInstance, SmcTopology, SpiNorFlash, SpiNorFlashDevice,
 };

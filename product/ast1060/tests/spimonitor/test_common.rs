@@ -7,12 +7,12 @@
 
 use core::cell::UnsafeCell;
 
-use ast10x0_board::{apply_spim_external_mux, apply_spim_pinctrl, spim_external_mux_state};
-use ast10x0_peripherals::scu::{
+use ast1060_board::{apply_spim_external_mux, apply_spim_pinctrl, spim_external_mux_state};
+use ast1060_peripherals::scu::{
     ScuError, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough,
     SpiMonitorSource,
 };
-use ast10x0_peripherals::spimonitor::{
+use ast1060_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, SpiMonitor,
     SpiMonitorController, SpiMonitorError, SpiMonitorPolicy, SpiMonitorState, Uninitialized,
 };
@@ -225,7 +225,7 @@ pub fn validate_one_mib_write_protection(
 #[allow(dead_code)]
 pub fn lock_monitor(
     configured: ConfiguredSpiMonitor,
-) -> Result<ast10x0_peripherals::spimonitor::LockedSpiMonitor, TestError> {
+) -> Result<ast1060_peripherals::spimonitor::LockedSpiMonitor, TestError> {
     Ok(configured.lock()?)
 }
 

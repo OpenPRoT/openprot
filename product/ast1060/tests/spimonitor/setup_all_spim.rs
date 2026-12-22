@@ -11,19 +11,19 @@ use core::cell::UnsafeCell;
 #[path = "test_common.rs"]
 mod test_common;
 
-use ast10x0_board::{
+use ast1060_board::{
     apply_spim_external_mux, bmc_spim_csin_levels, bmc_spim_path_debug, delay_us,
     enable_flash_power, release_spi_flash_resets, set_bmc_resets, spim_external_mux_state,
 };
-use ast10x0_peripherals::scu::{
+use ast1060_peripherals::scu::{
     pinctrl::PINCTRL_SPI1_QUAD, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorSource,
 };
-use ast10x0_peripherals::smc::{
+use ast1060_peripherals::smc::{
     ChipSelect, FlashConfig, FlashGeometry, Pinned, SmcConfig, SmcController, SmcError,
     SmcInstance, SmcTopology, SpiReady, SpiUninit, TransferMode,
 };
-use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
-use ast10x0_peripherals::spimonitor::{
+use ast1060_peripherals::spimonitor::registers::SpiMonitorRegisters;
+use ast1060_peripherals::spimonitor::{
     ConfiguredSpiMonitor, LockedSpiMonitor, PrivilegeDirection, PrivilegeOp, SpiMonitorController,
     SpiMonitorPolicy, ViolationLogEntry,
 };

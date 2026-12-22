@@ -22,9 +22,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
 
 use arch_arm_cortex_m::Arch;
-use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
-use ast10x0_peripherals::smc::{
+use ast1060_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
+use ast1060_peripherals::scu::ScuRegisters;
+use ast1060_peripherals::smc::{
     Cs, FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcInterrupt,
     SmcTopology,
 };

@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::wdt::{
+use ast1060_peripherals::wdt::{
     ResetMode, Watchdog, WdtConfig, WdtError, WdtRegisters, WDT_CLOCK_HZ,
 };
 use console_backend::console_backend_write_all;

@@ -13,12 +13,12 @@
 use core::ptr::{read_volatile, write_volatile};
 
 use arch_arm_cortex_m as _;
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i3c::{
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i3c::{
     field_prep, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, Tid,
     COMMAND_ATTR_SLAVE_DATA_CMD, COMMAND_PORT_ARG_DATA_LEN, COMMAND_PORT_ATTR, COMMAND_PORT_TID,
 };
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;

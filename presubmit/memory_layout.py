@@ -134,7 +134,7 @@ TARGETS = (
     # cached SRAM window, which ends where `RAM_NC` starts (see
     # `product/ast1060/chip/target.ld.tmpl`).
     Target(
-        name="ast10x0",
+        name="ast1060",
         root=Path("product/ast1060"),
         ram_limit=0xA0000,
         flash_before_ram=True,

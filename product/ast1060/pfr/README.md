@@ -1,7 +1,7 @@
 <!-- Licensed under the Apache-2.0 license -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# AST10x0 PFR Crate (`ast10x0_pfr`)
+# AST10x0 PFR Crate (`ast1060_pfr`)
 
 This crate provides the AST10x0 PFR (Platform Firmware Resilience) building
 blocks. Its current public surface is [`SwmbxCtrl`](./swmbx_ctrl.rs), the

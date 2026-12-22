@@ -23,12 +23,12 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i3c::{
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cError, IbiConsumer, IbiWork,
     Ready,
 };
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -389,7 +389,7 @@ fn run_controller() -> Result<(), &'static str> {
 }
 
 pub fn i3c2_irq<K: Kernel>(_k: K) {
-    ast10x0_peripherals::i3c::dispatch_i3c_irq(2);
+    ast1060_peripherals::i3c::dispatch_i3c_irq(2);
 }
 
 codegen::declare_kernel_interrupt_handlers!();

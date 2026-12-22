@@ -4,8 +4,8 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::i2c;
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::i2c;
+use ast1060_peripherals::scu::pinctrl;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -21,15 +21,15 @@ impl TargetInterface for Target {
         // global resource and must not be mapped or touched by userspace.
         // SAFETY: kernel main() runs once with exclusive hardware ownership.
         unsafe {
-            let scu = ast10x0_peripherals::scu::ScuRegisters::new_global();
+            let scu = ast1060_peripherals::scu::ScuRegisters::new_global();
             scu.unlock_and_lock_after(|scu| {
-                scu.ungate_clock_mask(ast10x0_peripherals::scu::ClockRegisterHalf::Lower, 1 << 2);
-                scu.assert_reset_mask(ast10x0_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
+                scu.ungate_clock_mask(ast1060_peripherals::scu::ClockRegisterHalf::Lower, 1 << 2);
+                scu.assert_reset_mask(ast1060_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
                 // brief settle delay (spin)
                 for _ in 0..10_000u32 {
                     core::hint::spin_loop();
                 }
-                scu.deassert_reset_mask(ast10x0_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
+                scu.deassert_reset_mask(ast1060_peripherals::scu::ScuRegisterHalf::Upper, 1 << 2);
                 for _ in 0..10_000u32 {
                     core::hint::spin_loop();
                 }

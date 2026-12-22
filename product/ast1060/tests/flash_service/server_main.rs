@@ -9,7 +9,7 @@
 #![no_std]
 
 use app_flash_server::handle;
-use ast10x0_peripherals::smc::ChipSelect;
+use ast1060_peripherals::smc::ChipSelect;
 use flash_backend::{Backend, FmcController, NoWaitBlocking};
 use flash_server_runtime::Channel;
 use hal_flash::BlockingFlash;

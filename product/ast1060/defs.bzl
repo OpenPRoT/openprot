@@ -1,6 +1,6 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
-"""Common definitions used by all ast10x0 targets."""
+"""Common definitions used by all ast1060 targets."""
 
 load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo", "system_image")
 

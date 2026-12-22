@@ -12,7 +12,7 @@
 //! # Example
 //!
 //! ```rust,ignore
-//! use ast10x0_peripherals::i2c::target_adapter::{TargetAdapter, TargetCallbacks};
+//! use ast1060_peripherals::i2c::target_adapter::{TargetAdapter, TargetCallbacks};
 //!
 //! struct MyTarget { /* ... */ }
 //! impl TargetCallbacks for MyTarget { /* ... */ }

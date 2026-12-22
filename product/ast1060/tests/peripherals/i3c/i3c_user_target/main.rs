@@ -27,7 +27,7 @@
 #![no_main]
 #![no_std]
 
-use ast10x0_peripherals::i3c::{
+use ast1060_peripherals::i3c::{
     dispatch_i3c_irq, i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController,
     I3cTargetConfig, IbiConsumer, IbiWork,
 };

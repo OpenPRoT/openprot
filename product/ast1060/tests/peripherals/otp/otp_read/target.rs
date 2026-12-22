@@ -6,10 +6,10 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::otp::common::{
+use ast1060_peripherals::otp::common::{
     AspeedChipVersion, Logger, NoOpLogger, OtpError, StrapStatus,
 };
-use ast10x0_peripherals::otp::OtpController;
+use ast1060_peripherals::otp::OtpController;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};

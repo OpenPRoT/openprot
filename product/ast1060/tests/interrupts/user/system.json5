@@ -14,7 +14,7 @@
 //   0x00060000 - 0x00080000: Kernel RAM (128KB)
 //   0x00080000 - 0x00090000: App RAM (2 x 32KB)
 //
-// TODO(ast10x0): Verify addresses against production AST10x0 hardware datasheet.
+// TODO(ast1060): Verify addresses against production AST10x0 hardware datasheet.
 {
     arch: {
         type: "armv7m",

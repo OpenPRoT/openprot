@@ -10,15 +10,15 @@
 #![no_main]
 
 use arch_arm_cortex_m::Arch;
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::scu::pinctrl;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
 
 pub struct Target;
 
-static PINCTRL_GROUPS: [&[ast10x0_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_HVI3C2];
+static PINCTRL_GROUPS: [&[ast1060_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_HVI3C2];
 
 impl TargetInterface for Target {
     const NAME: &'static str = "AST10x0 I3C userspace target";

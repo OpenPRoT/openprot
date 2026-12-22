@@ -59,7 +59,7 @@ rust_app(
     deps = [
         "//hal/blocking/flash",
         "//hal/blocking/flash:driver",
-        "//product/ast1060/chip/backend/flash:flash_backend_ast10x0",
+        "//product/ast1060/chip/backend/flash:flash_backend_ast1060",
         "//product/ast1060/chip/peripherals",
         "//services/flash/server:flash_server_lib",
         "//services/flash/server-runtime:flash_server_runtime",

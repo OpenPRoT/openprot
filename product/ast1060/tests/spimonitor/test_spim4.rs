@@ -7,8 +7,8 @@
 #[path = "test_common.rs"]
 mod test_common;
 
-use ast10x0_peripherals::scu::SpiMonitorInstance;
-use ast10x0_peripherals::spimonitor::SpiMonitorController;
+use ast1060_peripherals::scu::SpiMonitorInstance;
+use ast1060_peripherals::spimonitor::SpiMonitorController;
 use console_backend::console_backend_write_all;
 use target_common::{declare_target, TargetInterface};
 use {console_backend as _, entry as _};

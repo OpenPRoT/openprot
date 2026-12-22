@@ -5,9 +5,9 @@
 #![no_main]
 
 use arch_arm_cortex_m::Arch;
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
-use ast10x0_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor, I2cBusCfg};
+use ast1060_peripherals::i2c::{ClockConfig, I2cConfig, I2cSpeed, I2cXferMode};
+use ast1060_peripherals::scu::pinctrl;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};
@@ -23,7 +23,7 @@ const I2C2_CFG: I2cConfig = I2cConfig {
     clock_config: ClockConfig::ast1060_default(),
 };
 
-static PINCTRL_GROUPS: [&[ast10x0_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_I2C2];
+static PINCTRL_GROUPS: [&[ast1060_peripherals::scu::PinctrlPin]; 1] = [pinctrl::PINCTRL_I2C2];
 static I2C_BUSES: [I2cBusCfg; 1] = [I2cBusCfg {
     bus: 2,
     config: I2C2_CFG,

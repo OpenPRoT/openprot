@@ -4,7 +4,7 @@
 // AST10x0 Unittest Runner Configuration
 // ARM Cortex-M4 @ 200 MHz (QEMU simulated at 12 MHz)
 // 768KB SRAM, executes from RAM
-// TODO(ast10x0): Verify addresses against production AST10x0 hardware datasheet.
+// TODO(ast1060): Verify addresses against production AST10x0 hardware datasheet.
 {
     arch: {
         type: "armv7m",

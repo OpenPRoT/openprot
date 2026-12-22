@@ -15,7 +15,7 @@
 #![no_std]
 
 use app_sgpiom_irq_server::{handle, signals};
-use ast10x0_peripherals::sgpiom::{Bank, BankDevice, Sgpiom, SgpiomBankPort, SgpiomMask};
+use ast1060_peripherals::sgpiom::{Bank, BankDevice, Sgpiom, SgpiomBankPort, SgpiomMask};
 use openprot_hal_blocking::gpio_port::{
     ActivePolarity, EdgeSensitivity, GpioInterrupt, GpioPort, InterruptOperation, PinConfig,
     PinDirection,

@@ -494,7 +494,7 @@ pub enum IntTrigger {
 /// slot — handles for different pins never alias, with no shared block value to carry.
 ///
 /// `R` is the grant the pin was bound through; `A` is the accessor that actually performs the
-/// reads/writes (supplied by the target, e.g. `ast10x0_peripherals::gpio::GpioMmio`); `D` is the
+/// reads/writes (supplied by the target, e.g. `ast1060_peripherals::gpio::GpioMmio`); `D` is the
 /// pin's direction: [`Unset`] until [`GpioPin::into_output`] or [`GpioPin::into_input`] switches
 /// it, after which the level and interrupt verbs are the ones that direction allows.
 pub struct GpioPin<P, R: Mmap, A: RegisterAccess, D = Unset> {

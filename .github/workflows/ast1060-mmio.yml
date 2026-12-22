@@ -9,7 +9,7 @@ on:
     branches: [ main, earlgrey-hwe ]
     paths:
       - 'product/ast1060/**'
-      - '.github/workflows/ast10x0-mmio.yml'
+      - '.github/workflows/ast1060-mmio.yml'
 
 permissions:
   contents: read

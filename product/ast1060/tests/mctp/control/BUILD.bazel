@@ -49,7 +49,7 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/ast1060/board:ast10x0_board",
+        "//product/ast1060/board:ast1060_board",
         "//product/ast1060/chip:entry",
         "//product/ast1060/chip/peripherals",
         "@ast1060_pac",
@@ -73,7 +73,7 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
+        "//product/ast1060/chip/backend/i2c:i2c_backend_ast1060",
         "//product/ast1060/chip/peripherals",
         "//services/i2c/server-runtime:i2c_server_runtime",
         "@pigweed//pw_kernel/userspace",

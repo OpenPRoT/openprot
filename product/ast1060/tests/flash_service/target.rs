@@ -9,8 +9,8 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
+use ast1060_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
+use ast1060_peripherals::scu::ScuRegisters;
 use console_backend::console_backend_write_all;
 use entry as _;
 use target_common::{declare_target, TargetInterface};

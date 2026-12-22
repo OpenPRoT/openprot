@@ -1,4 +1,4 @@
-# ast10x0_board
+# ast1060_board
 
 Board-level integration crate for AST10x0 platforms.
 
@@ -34,14 +34,14 @@ See `//tools/sgpiom/README.md` for CLI details and manifest format.
 ## Build
 
 ```
-bazelisk build --config=ast1060_qemu //product/ast1060/board:ast10x0_board
+bazelisk build --config=ast1060_qemu //product/ast1060/board:ast1060_board
 ```
 
 For AST1060 hardware config and SGPIOM pipeline artifacts:
 
 ```bash
 bazelisk build --config=ast1060_test_harness \
-	//product/ast1060/board:ast10x0_board \
+	//product/ast1060/board:ast1060_board \
 	//product/ast1060/board:sgpiom_validate \
 	//product/ast1060/board:sgpiom_merged \
 	//product/ast1060/board:sgpiom_generate \

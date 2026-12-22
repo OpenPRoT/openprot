@@ -11,9 +11,9 @@
     clippy::unimplemented
 )]
 
-use ast10x0_peripherals::hace::HaceDevice;
-use ast10x0_peripherals::scu::{ClockRegisterHalf, ScuRegisterHalf};
-use ast10x0_peripherals::scu::{PinctrlPin, ScuRegisters};
+use ast1060_peripherals::hace::HaceDevice;
+use ast1060_peripherals::scu::{ClockRegisterHalf, ScuRegisterHalf};
+use ast1060_peripherals::scu::{PinctrlPin, ScuRegisters};
 
 pub mod spi_monitor;
 pub mod spim_wiring;
@@ -26,7 +26,7 @@ pub use spim_wiring::{
     SpimWiring, SpimWiringError,
 };
 
-pub use ast10x0_peripherals::i2c::{I2cConfig, I2cError};
+pub use ast1060_peripherals::i2c::{I2cConfig, I2cError};
 
 /// Per-bus I2C bring-up entry: which controller, and the config its
 /// `init_hardware()` (timing/master/interrupts) is run with.
@@ -66,7 +66,7 @@ impl Ast10x0Board {
     ///
     /// This is the primary factory for HACE access on AST10x0. The board
     /// crate is the single point that wires the SCU cache-flush hook into
-    /// the HACE driver, keeping `ast10x0_peripherals::hace` free of any
+    /// the HACE driver, keeping `ast1060_peripherals::hace` free of any
     /// direct SCU dependency at the operation level.
     ///
     /// # Safety
@@ -119,7 +119,7 @@ impl Ast10x0Board {
         });
 
         // Configure I2C global registers (clock dividers, etc.)
-        unsafe { ast10x0_peripherals::i2c::init_i2c_global() };
+        unsafe { ast1060_peripherals::i2c::init_i2c_global() };
 
         // Eagerly bring up every wired controller. The server later re-wraps
         // these with no re-init via `open_bus` / `open_bus_dma`.

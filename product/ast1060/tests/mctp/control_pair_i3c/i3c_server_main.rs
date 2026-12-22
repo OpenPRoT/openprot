@@ -20,7 +20,7 @@
 #![no_std]
 
 use app_i3c_server::{handle, signals};
-use ast10x0_peripherals::i3c::{
+use ast1060_peripherals::i3c::{
     dispatch_i3c_irq, i3c_ibi_workq_consumer, I3cConfig, I3cController, I3cTargetConfig,
     IbiConsumer, IbiWork, Ready,
 };

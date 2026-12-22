@@ -8,10 +8,10 @@
 
 use app_gpioh_loopback_app_pin_claims::take_pin_claims;
 use app_gpioh_loopback_app_regions::take_mmaps;
-use ast10x0_peripherals::gpio::{
+use ast1060_peripherals::gpio::{
     bind_gpio, GpioBlock, GpioPin, Input, InputPin, IntTrigger, Output, OutputPin,
 };
-use ast10x0_peripherals::scu::pins::{scu414_28, scu414_29};
+use ast1060_peripherals::scu::pins::{scu414_28, scu414_29};
 use pw_status::Error;
 use userspace::entry;
 use userspace::syscall;

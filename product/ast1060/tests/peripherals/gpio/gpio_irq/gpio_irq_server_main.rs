@@ -9,7 +9,7 @@
 use app_gpio_irq_server::{handle, signals};
 use app_gpio_irq_server_pin_claims::take_pin_claims;
 use app_gpio_irq_server_regions::take_mmaps;
-use ast10x0_peripherals::gpio::{bind_gpio, GpioBlock, IntTrigger};
+use ast1060_peripherals::gpio::{bind_gpio, GpioBlock, IntTrigger};
 use pw_status::Error;
 use userspace::entry;
 use userspace::syscall;

@@ -24,12 +24,12 @@
 
 mod master_write;
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i3c::{
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, IbiConsumer,
     IbiWork,
 };
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -87,8 +87,8 @@ fn dump_slave_i3c2(label: u32) {
 }
 
 /// Log a compact hot-join error code.
-fn log_hot_join_err(e: ast10x0_peripherals::i3c::I3cError) {
-    use ast10x0_peripherals::i3c::I3cError;
+fn log_hot_join_err(e: ast1060_peripherals::i3c::I3cError) {
+    use ast1060_peripherals::i3c::I3cError;
     let code: u32 = match e {
         I3cError::Access => 1,
         I3cError::Invalid => 2,
@@ -326,7 +326,7 @@ fn run_target() -> Result<(), &'static str> {
 }
 
 pub fn i3c2_irq<K: Kernel>(_k: K) {
-    ast10x0_peripherals::i3c::dispatch_i3c_irq(2);
+    ast1060_peripherals::i3c::dispatch_i3c_irq(2);
 }
 
 codegen::declare_kernel_interrupt_handlers!();

@@ -6,15 +6,15 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_board::{
+use ast1060_board::{
     apply_spim_external_mux, apply_spim_pinctrl, enable_flash_power, release_spi_flash_resets,
     set_bmc_resets,
 };
-use ast10x0_peripherals::scu::{
+use ast1060_peripherals::scu::{
     pinctrl::PINCTRL_SPI1_QUAD, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance,
     SpiMonitorPassthrough, SpiMonitorSource,
 };
-use ast10x0_peripherals::smc::{
+use ast1060_peripherals::smc::{
     FlashConfig, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology, SpiNorFlash,
     SpiNorFlashDevice, SpiTransaction, SpiUninit,
 };

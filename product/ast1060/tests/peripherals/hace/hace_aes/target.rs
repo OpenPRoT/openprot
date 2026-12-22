@@ -10,8 +10,8 @@
 //! vectors, plus InvalidInput enforcement for non-block-size input and a
 //! 4 KB CBC round-trip path.
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::hace::{AesCipher, HaceDevice, HaceError};
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::hace::{AesCipher, HaceDevice, HaceError};
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
