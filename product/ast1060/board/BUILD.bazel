@@ -16,8 +16,8 @@ rust_library(
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
-        "//product/ast1060/backend/i2c:i2c_backend_ast10x0",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
+        "//product/ast1060/chip/peripherals",
         "@ast1060_pac",
     ],
 )

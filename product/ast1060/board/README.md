@@ -13,7 +13,7 @@ configuration for AST10x0 targets.
 - Consume generated SGPIOM configuration selected at board build time
 
 SGPIOM policy is board-owned here, while SGPIOM execution remains in
-`//product/ast1060/peripherals`.
+`//product/ast1060/chip/peripherals`.
 
 ## SGPIOM JSON Pipeline (Bazel)
 

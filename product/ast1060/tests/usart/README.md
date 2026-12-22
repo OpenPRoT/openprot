@@ -106,7 +106,7 @@ Executed 1 out of 1 test: 1 test passes.
 ### USART Backend
 
 The test uses the concrete AST10x0 USART backend:
-- **Location**: `//product/ast1060/backend/usart:usart_backend_ast10x0`
+- **Location**: `//product/ast1060/chip/backend/usart:usart_backend_ast10x0`
 - **Hardware**: UART5 at 0x7e78_4000 (AST10x0 MMIO base)
 - **Features**: Blocking read/write, IRQ masking, line status
 
@@ -168,7 +168,7 @@ See [ASYNC_NONBLOCKING_IMPLEMENTATION_PLAN.md](../../drivers/usart/api/ASYNC_NON
 - [USART Driver API](../../drivers/usart/api/README.md) - Protocol and backend trait
 - [USART Client](../../drivers/usart/client/README.md) - IPC wrapper usage
 - [USART Server](../../drivers/usart/server/README.md) - Dispatch and runtime
-- [AST10x0 Backend](../../product/ast1060/backend/usart/README.md) - Hardware driver
+- [AST10x0 Backend](../../product/ast1060/chip/backend/usart/README.md) - Hardware driver
 - [Async Non-Blocking Plan](../../drivers/usart/api/ASYNC_NONBLOCKING_IMPLEMENTATION_PLAN.md) - Future work
 
 ## Build Artifacts

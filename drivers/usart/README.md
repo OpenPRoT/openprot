@@ -52,8 +52,8 @@ target-agnostic way.
 | `//drivers/usart/client:usart_client` | `usart_client` | Client facade library (platform-binding-agnostic within Pigweed kernel targets) |
 | `//product/ast1060/tests/usart:usart_server_bin` | binary | Reference platform smoke-test server binding |
 | `//product/ast1060/tests/usart:usart_client_app` | binary | Reference platform smoke-test client binding |
-| `//product/ast1060/backend/usart` | `usart_backend` | Reference platform backend implementation |
-| `//product/ast1060/peripherals` | `<plat>_peripherals` | Reference platform raw MMIO UART driver |
+| `//product/ast1060/chip/backend/usart` | `usart_backend` | Reference platform backend implementation |
+| `//product/ast1060/chip/peripherals` | `<plat>_peripherals` | Reference platform raw MMIO UART driver |
 
 ## 3. Wire Protocol  (`usart_api::protocol`)
 
@@ -103,7 +103,7 @@ rust_app(
     system_config = ":system_config",
     deps = [
         "//drivers/usart/server:usart_server",
-        "//product/ast1060/backend/usart:usart_backend_ast10x0",
+        "//product/ast1060/chip/backend/usart:usart_backend_ast10x0",
         "@pigweed//pw_kernel/userspace",
     ],
 )

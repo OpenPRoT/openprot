@@ -10,12 +10,12 @@ legacy code looks like, and how the checks run.
 
 Registers are accessed through `ast1060_pac`, an svd2rust-style PAC pinned in
 `third_party/ast1060-pac/versions.bzl`. The boundary is the per-peripheral
-`registers.rs` under `peripherals/<peripheral>/`. Only those files may call
-`Pac::ptr()`, use `Pac::PTR`, dereference a register-block pointer, or use
+`registers.rs` under `chip/peripherals/<peripheral>/`. Only those files may
+call `Pac::ptr()`, use `Pac::PTR`, dereference a register-block pointer, or use
 volatile accesses. Everything above them uses the safe methods.
 
 ```rust
-// peripherals/gpio/registers.rs  (the boundary)
+// chip/peripherals/gpio/registers.rs  (the boundary)
 pub struct GpioRegisters {
     base: *const device::gpio::RegisterBlock,
     // MMIO handles must not cross threads or be shared by reference.
@@ -38,8 +38,8 @@ impl GpioRegisters {
 
 Specific to this target:
 
-- `Pac::steal()` is allowed only in `entry.rs` (`jtag_init`), before the kernel
-  runs, with a `SAFETY` comment.
+- `Pac::steal()` is allowed only in `chip/entry.rs` (`jtag_init`), before the
+  kernel runs, with a `SAFETY` comment.
 - `regs()` is `pub(crate)` on several wrappers today. New code adds a typed
   method instead of calling `regs().xxx().write(|w| unsafe { w.bits(..) })`
   from a driver. Inside `registers.rs`, `bits()` closures are the normal way to
@@ -88,10 +88,10 @@ comment at each call site. The patterns found, best to worst:
 |---|---------|---------|---------|
 | 1 | Register wrapper: `!Send + !Sync` struct over `*const RegisterBlock`, `unsafe fn new_global()`, safe `regs()` | `scu/registers.rs`, `gpio/registers.rs`, `hace/registers.rs`, `i3c/registers.rs` | Boundary form. Keep. The `unsafe` constructor is legacy. |
 | 2 | Inline `unsafe { &*Pac::ptr() }` in driver code | `gpio/mod.rs` (about 14 times), `i2c/types.rs`, `i2c/global.rs`, `scu/routing.rs`, `board/src/spim_wiring.rs` | Violation. |
-| 3 | `Pac::steal()` | `entry.rs` (`jtag_init`) | Allowed only as the early-boot exception above. |
+| 3 | `Pac::steal()` | `chip/entry.rs` (`jtag_init`) | Allowed only as the early-boot exception above. |
 | 4 | Const pointer such as `&*Secure::PTR` | `otp/mod.rs` | Violation. |
-| 5 | Index-to-`ptr()` table | `backend/i2c/src/lib.rs` | Violation, legacy. |
-| 6 | Raw `read_volatile` / `write_volatile` or hard-coded address casts | `smc/controller.rs`, `pfr/swmbx_ctrl.rs`, `console_backend.rs` (`0x7e78_4000 as *const _`), `backend/usart/src/lib.rs` | Violation, legacy. |
+| 5 | Index-to-`ptr()` table | `chip/backend/i2c/src/lib.rs` | Violation, legacy. |
+| 6 | Raw `read_volatile` / `write_volatile` or hard-coded address casts | `smc/controller.rs`, `pfr/swmbx_ctrl.rs`, `chip/console_backend.rs` (`0x7e78_4000 as *const _`), `chip/backend/usart/src/lib.rs` | Violation, legacy. |
 | 7 | `ptr()` in tests | `tests/**/target.rs` | Violation, legacy. See the enforcement section. |
 
 ### Bad and good
@@ -132,8 +132,9 @@ in a file that already has legacy ones.
 
 What it does not cover, so review checks it:
 
-- `tests/` and `entry.rs` are not scanned. No accessor reachable from a test
-  exists yet (#755). New tests should still use the safe wrappers where they can.
+- `tests/` and `chip/entry.rs` are not scanned. No accessor reachable from a
+  test exists yet (#755). New tests should still use the safe wrappers where
+  they can.
 - Calls to existing unsafe constructors, `regs()` accessors, aliases, and
   missing `SAFETY` comments (Clippy lints are not enabled yet, #754).
 - When a new violation is textually identical to existing ones in the same file,
@@ -149,8 +150,8 @@ semgrep --config product/ast1060/mmio.semgrep.yml --error \
 
 ## Adding or changing a peripheral
 
-1. Put raw access in `peripherals/<peripheral>/registers.rs`, behind safe typed
-   methods.
+1. Put raw access in `chip/peripherals/<peripheral>/registers.rs`, behind safe
+   typed methods.
 2. Keep drivers, services and backends free of PAC types and `unsafe` register
    access.
 3. Prefer taking ownership over an `unsafe` constructor (see Ownership).

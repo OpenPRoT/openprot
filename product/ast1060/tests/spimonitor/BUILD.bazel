@@ -23,7 +23,7 @@ target_linker_script(
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
-    template = "//product/ast1060:linker_script_template",
+    template = "//product/ast1060/chip:linker_script_template",
 )
 
 spimonitor_test(1, TARGET_COMPATIBLE_WITH)

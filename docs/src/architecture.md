@@ -77,7 +77,7 @@ or a driver's public API, and reusable protocol and service logic lives under
 `services/`. Silicon-specific backends, peripherals, linker scripts, system
 images, and test runners belong under `product/`. For example,
 `drivers/usart/` defines a target-agnostic interface while
-`product/ast1060/backend/usart/` implements it for AST10x0.
+`product/ast1060/chip/backend/usart/` implements it for AST10x0.
 
 ## Interfaces, implementations, and protocols
 

@@ -22,9 +22,9 @@ def spimonitor_test(index, target_compatible_with):
         deps = [
             ":codegen",
             ":linker_script",
-            "//product/ast1060:entry",
+            "//product/ast1060/chip:entry",
             "//product/ast1060/board:ast10x0_board",
-            "//product/ast1060/peripherals",
+            "//product/ast1060/chip/peripherals",
             "@pigweed//pw_kernel/subsys/console:console_backend",
             "@pigweed//pw_kernel/target:target_common",
             "@pigweed//pw_log/rust:pw_log",
@@ -34,7 +34,7 @@ def spimonitor_test(index, target_compatible_with):
     system_image(
         name = image_name,
         kernel = ":" + target_name,
-        platform = "//product/ast1060:ast10x0",
+        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":system_config",
         tags = ["kernel"],
         target_compatible_with = target_compatible_with,
@@ -73,9 +73,9 @@ def spimonitor_setup_all(target_compatible_with):
         deps = [
             ":codegen",
             ":linker_script",
-            "//product/ast1060:entry",
+            "//product/ast1060/chip:entry",
             "//product/ast1060/board:ast10x0_board",
-            "//product/ast1060/peripherals",
+            "//product/ast1060/chip/peripherals",
             "@pigweed//pw_kernel/subsys/console:console_backend",
             "@pigweed//pw_kernel/target:target_common",
             "@pigweed//pw_log/rust:pw_log",
@@ -85,7 +85,7 @@ def spimonitor_setup_all(target_compatible_with):
     system_image(
         name = "setup_all_spim_image",
         kernel = ":setup_all_spim",
-        platform = "//product/ast1060:ast10x0",
+        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":system_config",
         tags = ["kernel"],
         target_compatible_with = target_compatible_with,

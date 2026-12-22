@@ -7,7 +7,7 @@ GPIO driving, and the memory-region tokens that gate both. The generated
 code in this directory (`pin_claims.rs.jinja`, `kernel_pin_routes.rs.jinja`)
 is the part that actually grants authority; the mechanism it plugs into lives
 in `../../../hal/src/` (`resource.rs`, `field_mux.rs`, `gpio.rs`),
-`../peripherals/scu/`, and `../../../util/region/`.
+`../chip/peripherals/scu/`, and `../../../util/region/`.
 
 Read this if you're adding a new pin, a new peripheral capability, or
 reviewing a change to any of the above. The second half is written the way a
@@ -38,7 +38,7 @@ The fix this codebase uses is to make "which pin, doing what" a fact the
 ## The golden path: writing a GPIO driver
 
 Every physical pin this chip exposes is declared once, in
-`../peripherals/scu/pins.rs`, using the `pins!` macro:
+`../chip/peripherals/scu/pins.rs`, using the `pins!` macro:
 
 ```rust
 openprot_hal::pins! {
@@ -336,7 +336,7 @@ process's `pin_claims` name only 4 bits in one register group (`ABCD`).
   from whatever `[start, len)` a manifest requests. This is real,
   automatic, already-implemented hardware enforcement; narrowing a
   manifest's requested mapping size is the lever, not new kernel code.
-- But we traced the actual register layout (`../peripherals/gpio/map.rs`)
+- But we traced the actual register layout (`../chip/peripherals/gpio/map.rs`)
   and found the three GPIO groups' "out_read" registers sit at `0x0c0`,
   `0x0c4`, and `0x0c8` — 8 bytes apart. The MPU's minimum sub-region
   granularity here is 32 bytes. Even a maximally narrowed grant for group

@@ -11,7 +11,7 @@ load("//product/ast1060/harness:stress_image_test.bzl", "stress_image_test")
 system_image(
     name = "mutex",
     kernel = ":target",
-    platform = "//product/ast1060:ast10x0",
+    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -45,7 +45,7 @@ target_linker_script(
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
-    template = "//product/ast1060:linker_script_template",
+    template = "//product/ast1060/chip:linker_script_template",
 )
 
 rust_binary(
@@ -56,9 +56,9 @@ rust_binary(
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     deps = [
         ":linker_script",
-        "//product/ast1060:config",
-        "//product/ast1060:console",
-        "//product/ast1060:entry",
+        "//product/ast1060/chip:config",
+        "//product/ast1060/chip:console",
+        "//product/ast1060/chip:entry",
         "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/target:target_common",

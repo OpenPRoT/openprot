@@ -102,7 +102,7 @@ with `--config`:
 
 ```bash
 bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
-  --config=virt_ast10x0 //product/ast1060/peripherals:peripherals
+  --config=virt_ast10x0 //product/ast1060/chip/peripherals:peripherals
 ```
 
 The same applies to Earl Grey:
@@ -203,7 +203,7 @@ suggested starting point:
 - `checkOnSave` and `check.overrideCommand` show compiler errors inline. rust-analyzer
   needs `--@rules_rust//:error_format=json` so rustc emits machine-readable diagnostics.
   This builds the whole target tree on every save, so narrow the label
-  (e.g. `//product/ast1060/peripherals/...`) if it is slow.
+  (e.g. `//product/ast1060/chip/peripherals/...`) if it is slow.
 - `cachePriming.enable`, `numThreads` and `files.exclude` limit rust-analyzer's memory
   use; relax them if your machine has plenty of RAM.
 - Set `bazel.buildifier.executable` to the output of `which buildifier`.

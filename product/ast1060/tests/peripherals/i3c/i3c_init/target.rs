@@ -8,7 +8,7 @@
 //!
 //! Brings up I3C bus 0 (`PAC I3c`) through the `ast10x0_peripherals::i3c`
 //! driver — the behavioral-parity port of `aspeed-rust/src/i3c/`
-//! (see `product/ast1060/peripherals/i3c/plans/goal.md`). Validates the clock
+//! (see `product/ast1060/chip/peripherals/i3c/plans/goal.md`). Validates the clock
 //! configuration, constructs the controller behind the confined-`unsafe`
 //! façade with a busy-spin yield hook, runs the `Uninitialized -> Ready`
 //! bring-up (`start()`), and (on real hardware) verifies the

@@ -28,13 +28,13 @@ carried over. i2c is strict request → response, run-to-completion.
             any embedded_hal::i2c::I2c
                  │
                  ▼
- product/ast1060/backend/i2c/   ← platform-specific, lives under product/
+ product/ast1060/chip/backend/i2c/   ← platform-specific, lives under product/
         thin adapter over ast10x0_peripherals::i2c::Ast1060I2c
 ```
 
 `api`/`client`/`server` are platform-agnostic and never name silicon. The
 SoC-specific backend is the **only** crate that does, so it lives under
-`product/<class>/backend/`, mirroring `product/ast1060/backend/usart`.
+`product/<class>/backend/`, mirroring `product/ast1060/chip/backend/usart`.
 
 ## Crates
 
@@ -45,7 +45,7 @@ SoC-specific backend is the **only** crate that does, so it lives under
 | `client-ipc` | `//services/i2c/client-ipc:i2c_client_ipc` | ❌ embedded | `IpcTransport` (`channel_transact`). The one IPC-coupled client piece. |
 | `server` | `//services/i2c/server:i2c_server` | ✅ | Pure `dispatch()` + `dispatch_slave()` + `LoopbackTransport`. Host dispatch + e2e tests (master + slave RX). |
 | `server-runtime` | `//services/i2c/server-runtime:i2c_server_runtime` | ❌ embedded | The Pigweed WaitGroup wait/respond loop. One channel per bus. On slave-RX IRQ, latches buffer + metadata (event kind) and raises `Signals::USER`. |
-| `backend` (ast10x0) | `//product/ast1060/backend/i2c:i2c_backend_ast10x0` (crate `i2c_backend`) | ❌ embedded | bus → reg-ptr map, `init_bus`, `open_bus`/`open_bus_dma`. Under `product/`. |
+| `backend` (ast10x0) | `//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0` (crate `i2c_backend`) | ❌ embedded | bus → reg-ptr map, `init_bus`, `open_bus`/`open_bus_dma`. Under `product/`. |
 
 ## Key invariants
 
@@ -179,5 +179,5 @@ bazelisk test //services/i2c/api:i2c_api_test \
 
 # Kernel/ARM (requires --config=virt_ast10x0):
 bazelisk build --config=virt_ast10x0 //services/i2c/... \
-               //product/ast1060/backend/i2c/...
+               //product/ast1060/chip/backend/i2c/...
 ```

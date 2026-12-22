@@ -10,7 +10,7 @@ target_linker_script(
     system_config = "system.json5",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
-    template = "//product/ast1060:linker_script_template",
+    template = "//product/ast1060/chip:linker_script_template",
 )
 
 rust_test(
@@ -27,7 +27,7 @@ rust_test(
     use_libtest_harness = False,
     deps = [
         ":linker_script",
-        "//product/ast1060:entry",
+        "//product/ast1060/chip:entry",
         "@pigweed//pw_kernel/kernel",
         "@pigweed//pw_kernel/kernel/tests:integration_tests",
         "@pigweed//pw_kernel/lib/unittest:unittest_core",
