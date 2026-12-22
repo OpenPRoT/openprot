@@ -5,23 +5,24 @@ the PLDM firmware-update flow: `services/i2c/server-runtime` keeps only one
 received frame per bus, so a frame that arrives before the previous one has
 been drained is silently overwritten.
 
-Two AST1060 EVBs are wired bus-to-bus on I2C Bus 2. Device A (master) writes
+The two AST1060 devices of the Test Harness are wired bus-to-bus on I2C Bus 2. Device A (master) writes
 `BURST_LEN` sequence-tagged frames back-to-back with no delay between them.
 Device B (slave) runs the same `i2c_server_runtime` code path used by the MCTP
-transport and asserts the frames arrive with no gaps in sequence. Either board
+transport and asserts the frames arrive with no gaps in sequence. Either device
 prints `TEST_RESULT:PASS` or `TEST_RESULT:FAIL` on its own UART when done.
 
 `bazel test` automates building both images and driving the hardware over SSH
 to a Raspberry Pi test fixture. This document explains what that automation is
-doing, so the same test can be run by hand — flashing both boards and watching
+doing, so the same test can be run by hand — flashing both devices and watching
 their UARTs yourself, with no Bazel invocation on the Pi at all.
 
 ## Hardware
 
-- Two AST1060 EVBs wired I2C bus-to-bus (Bus 2 on each board)
-- A Raspberry Pi connected to both boards via:
+- The AST1060 Test Harness, with its two devices wired I2C bus-to-bus (Bus 2 on
+  each device)
+- A Raspberry Pi connected to both devices via:
   - Two USB-to-UART adapters (`/dev/ttyUSB0` for device A, `/dev/ttyUSB1` for device B)
-  - GPIO lines for SRST and FWSPICK on each board, per
+  - GPIO lines for SRST and FWSPICK on each device, per
     [`pi_config.toml`](../../../../test_harness/pi_config.toml)
 
 ## 1. Build the images
@@ -37,7 +38,7 @@ This produces, under `bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_
 - `master_test_harness.bin` / `master_test_harness.elf` — device A (the burst master)
 - `i2c_slave_rx_burst_test_harness.bin` / `i2c_slave_rx_burst_test_harness.elf` — device B (the i2c_server + slave client)
 
-The `.bin` is what gets uploaded to a board. The `.elf` is only read for its
+The `.bin` is what gets uploaded to a device. The `.elf` is only read for its
 `pw_tokenizer` tokens, so logs print as words instead of `$<base64>`.
 
 ## 2. Copy the images and the uploader onto the Pi
@@ -87,11 +88,11 @@ mode (the same mode `system_image_test`'s `slave_image` attribute drives). It:
    boot — rather than joining late and missing the start of the burst.
 2. Flashes device B the same way with `i2c_slave_rx_burst_test_harness.bin`, and starts
    streaming its UART.
-3. Streams both boards' UART output, interleaved, detokenized against the
-   `.elf`s passed to `--elf`, until each board emits `TEST_RESULT:PASS` or
+3. Streams both devices' UART output, interleaved, detokenized against the
+   `.elf`s passed to `--elf`, until each device emits `TEST_RESULT:PASS` or
    `TEST_RESULT:FAIL` (or either panics).
 
-The process exits 0 only if both boards reported PASS.
+The process exits 0 only if both devices reported PASS.
 
 ## What `bazel test` does instead
 

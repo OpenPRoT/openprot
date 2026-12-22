@@ -2,13 +2,13 @@
 
 ## Overview
 
-This directory contains a full system integration test for the USART (Universal Synchronous/Asynchronous Receiver-Transmitter) service on the AST10x0 platform. The test validates that the USART server and client communicate correctly over IPC channels in a multi-process QEMU-based simulation.
+This directory contains a full system integration test for the USART (Universal Synchronous/Asynchronous Receiver-Transmitter) service on the AST1060. The test validates that the USART server and client communicate correctly over IPC channels in a multi-process QEMU-based simulation.
 
 ## Test Structure
 
 ### Components
 
-- **`target.rs`**: Kernel entry point for the AST10x0 virt target
+- **`target.rs`**: Kernel entry point of the test image
 - **`server_main.rs`**: USART server process - handles requests from clients
 - **`client_main.rs`**: USART client process - sends configuration and write requests
 - **`system.json5`**: System configuration file defining memory layout and process definitions
@@ -46,13 +46,13 @@ The test instantiates two processes:
 ### Prerequisites
 
 - `bazelisk` installed and in PATH
-- AST10x0 QEMU binaries available
+- QEMU binaries available
 - Working Rust/Bazel build environment
 
 ### Run the Test
 
 ```bash
-# Run with ast1060_qemu platform config
+# Run with the ast1060_qemu config
 bazelisk test //product/ast1060/tests/usart:usart_test --config=ast1060_qemu
 
 # With verbose/streamed output
@@ -94,7 +94,7 @@ Executed 1 out of 1 test: 1 test passes.
 
 4. **Server Processing**:
    - Receives client requests via `object_wait()`
-   - Dispatches to backend (AST10x0 UART5 driver)
+   - Dispatches to backend (the AST1060 UART5)
    - Responds via `channel_respond()`
 
 5. **Test Completion**:
@@ -105,9 +105,9 @@ Executed 1 out of 1 test: 1 test passes.
 
 ### USART Backend
 
-The test uses the concrete AST10x0 USART backend:
+The test uses the concrete AST1060 USART backend:
 - **Location**: `//product/ast1060/chip/backend/usart:usart_backend_ast1060`
-- **Hardware**: UART5 at 0x7e78_4000 (AST10x0 MMIO base)
+- **Hardware**: UART5 at 0x7e78_4000 (AST1060 MMIO base)
 - **Features**: Blocking read/write, IRQ masking, line status
 
 ### Wire Protocol
@@ -134,7 +134,7 @@ If Bazel build fails with incompatibility error:
 ```
 ERROR: Target is incompatible and cannot be built
 ```
-**Solution**: Use `--config=ast1060_qemu` to set the correct platform.
+**Solution**: Use `--config=ast1060_qemu` to select the QEMU product.
 
 ### QEMU Timeout
 

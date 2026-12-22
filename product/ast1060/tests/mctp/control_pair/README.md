@@ -7,7 +7,7 @@ requester plays the bus owner a BMC would be: it sends MCTP control requests
 run with a `TEST_RESULT` sentinel, so the test passes or fails on its own.
 
 [`tests/mctp/control`](../control/README.md) holds the responder image for a
-real BMC and has no pass or fail result. This test is the two-board check of
+real BMC and has no pass or fail result. This test is the two-device check of
 that responder without a BMC.
 
 ## Roles
@@ -61,7 +61,7 @@ AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_h
   //product/ast1060/tests/mctp/control_pair:mctp_control_pair_test
 ```
 
-The target carries the `hardware` tag and the default `moderate` timeout of 300
+The test carries the `hardware` tag and the default `moderate` timeout of 300
 s. A run takes about 150 to 170 s. Add `--nocache_test_results` when a result
 must come from the board, because bazel otherwise returns a cached pass.
 

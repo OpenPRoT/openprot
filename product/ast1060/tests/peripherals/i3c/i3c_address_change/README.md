@@ -1,6 +1,6 @@
 # I3C target address change
 
-Two-board hardware test on the AST1060 Test Harness (I3C bus 2, HV pads) for a target whose dynamic address the controller
+Two-device hardware test on the AST1060 Test Harness (I3C bus 2, HV pads) for a target whose dynamic address the controller
 changes while the target runs. Device A runs `target.rs` as the I3C controller and device B runs `slave_target.rs` as the
 target.
 

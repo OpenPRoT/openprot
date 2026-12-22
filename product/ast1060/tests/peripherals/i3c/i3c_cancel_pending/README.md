@@ -1,6 +1,6 @@
 # I3C target cancel
 
-Two-board hardware tests on the AST1060 Test Harness (I3C bus 2, HV pads) for `I3cController::target_cancel_response`,
+Two-device hardware tests on the AST1060 Test Harness (I3C bus 2, HV pads) for `I3cController::target_cancel_response`,
 the call a server makes when a staged response is not read in time. Device A runs `target.rs` as the I3C controller and
 device B runs `slave_target.rs` as the target. The scenario is chosen at build time, and each one has its own test.
 

@@ -1,4 +1,4 @@
-# i2c_init — AST10x0 I2C controller init smoke test
+# i2c_init — AST1060 I2C controller init smoke test
 
 Hardware smoke test that instantiates the AST1060 I2C1 controller in each
 supported timing mode and verifies the resulting register state matches the
@@ -17,14 +17,14 @@ enables:
 - Fast-plus mode (`I2cSpeed::FastPlus`, PIO transfer)
 - DMA-fast mode (`I2cSpeed::Fast` via `new_with_dma`)
 
-Board-level I2C global init (`Ast10x0Board`) is run once up front so pinmux
-and clocks are valid before any controller is instantiated.
+`Ast10x0Board` runs the I2C global init once up front so pinmux and
+clocks are valid before any controller is instantiated.
 
 Success is signalled over UART with `TEST_RESULT:PASS`.
 
 ## Prerequisites
 
-- AST1060 EVB connected to the lab Raspberry Pi fixture.
+- AST1060 Test Harness connected to the lab Raspberry Pi fixture.
 - SSH access to the Pi host.
 - `AST1060_TEST_HARNESS_PI_HOST` environment variable set to the Pi's hostname or IP
   so the bazel harness can reach the fixture.

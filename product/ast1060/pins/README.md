@@ -1,8 +1,8 @@
 # The Pin & Region Token Model
 
-This document explains how the AST10x0 target decides which process gets to
+This document explains how the AST1060 firmware decides which process gets to
 touch which piece of hardware, and — just as importantly — how sure we
-actually are that the decision holds. It covers the AST10x0 SCU pin mux,
+actually are that the decision holds. It covers the AST1060 SCU pin mux,
 GPIO driving, and the memory-region tokens that gate both. The generated
 code in this directory (`pin_claims.rs.jinja`, `kernel_pin_routes.rs.jinja`)
 is the part that actually grants authority; the mechanism it plugs into lives
@@ -17,7 +17,7 @@ what's actually been verified, and where the guarantee runs out.
 ## The problem, in plain terms
 
 Most pins aren't wired to one fixed job. A crossbar switch inside the chip (on
-AST10x0, part of the **SCU**, the System Control Unit) can route a given pin
+AST1060, part of the **SCU**, the System Control Unit) can route a given pin
 to one of several functions: GPIO, I2C, UART, and so on. Once a pin is routed
 to GPIO, driving it is just reading and writing a couple of registers —
 numbered "mailboxes" at fixed memory addresses — that say things like "this
@@ -56,7 +56,7 @@ gets an `impl Routes<Gpio> for scu410_0`, which carries two things as
   pin to GPIO — e.g. clear bit 0 of the register at offset `0x410`.
 - `DATA`: a `GpioData { bit, map }` — which bit this pin occupies in its GPIO
   register group, and a pointer to that group's register layout (`ABCD`,
-  `EFGH`, or `IJKL` — AST10x0 groups its 32 GPIO pins into three register
+  `EFGH`, or `IJKL` — AST1060 groups its 32 GPIO pins into three register
   banks).
 
 A driver binds a pin like this:
@@ -143,7 +143,7 @@ silently being ignored. The app side only ever needs the pin name —
 boot-time routing (next section, in `kernel_pin_routes.rs.jinja`) needs the
 tag, to know which `Routes<C>` impl to flush for that pin.
 
-## Flushing the mux: one write per register, one call per board
+## Flushing the mux: one write per register, one call at boot
 
 Pins also need to be *routed* — their `ROUTE` writes actually applied to the
 SCU — before any process can usefully drive them. This happens once, from

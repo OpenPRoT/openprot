@@ -1,7 +1,7 @@
 <!-- Licensed under the Apache-2.0 license -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# AST10x0 GPIO Interrupt Configuration Test
+# AST1060 GPIO Interrupt Configuration Test
 
 This hardware-only test follows the SGPIOM IRQ test's wait-on-object model.
 

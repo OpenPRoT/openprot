@@ -1,10 +1,10 @@
-# AST10x0 Test Infrastructure
+# AST1060 Test Infrastructure
 
 ## Overview
 
-Tests for the AST10x0 target are firmware images that run identically under
-QEMU or on a physical board. Pass/fail is signalled by writing a sentinel
-string to UART:
+Tests for the AST1060 are firmware images that run identically under QEMU or on
+the Test Harness board. Pass/fail is signalled by writing a sentinel string to
+UART:
 
 ```
 TEST_RESULT:PASS\n
@@ -22,7 +22,7 @@ no separate hardware-only test targets exist.
 bazel test --config=ast1060_qemu //product/ast1060/tests/...
 ```
 
-### Physical AST1060 EVB via Raspberry Pi SSH fixture
+### Test Harness via Raspberry Pi SSH fixture
 
 ```
 AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=ast1060_test_harness //product/ast1060/tests/...
@@ -39,7 +39,7 @@ Key-based SSH auth is required (`ssh-copy-id <user>@<pi-host>`). The Pi runs
 the UART bootloader, and sentinel detection. UART output is streamed back to
 the host for detokenization and display. Tests no longer use cortex_m_semihosting.
 
-### Physical AST1060 EVB wired (not yet implemented)
+### Test Harness, wired (not yet implemented)
 
 A wired mode — where the host connects to the Pi fixture over a local serial
 port rather than SSH — is not yet implemented. The physical connection type
@@ -52,14 +52,14 @@ connection, but currently logs an unimplemented error.
 
 | Test | Description |
 |------|-------------|
-| [`mctp/server`](mctp/server/README.md) | MCTP echo stress test between two AST1060 EVBs over I2C |
-| [`flash`](flash/README.md) | QEMU and EVB: the flash HAL erases, programs and reads back CS1 in the kernel, without IPC |
-| [`flash_service`](flash_service/README.md) | QEMU and EVB: flash client erases, programs and reads back CS1 through the flash server over a kernel IPC channel |
+| [`mctp/server`](mctp/server/README.md) | MCTP echo stress test between the two AST1060 devices of the Test Harness over I2C |
+| [`flash`](flash/README.md) | QEMU and Test Harness: the flash HAL erases, programs and reads back CS1 in the kernel, without IPC |
+| [`flash_service`](flash_service/README.md) | QEMU and Test Harness: flash client erases, programs and reads back CS1 through the flash server over a kernel IPC channel |
 | `mctp/multi_protocol` | QEMU: one MCTP server as the messaging layer for two protocol tasks (SPDM/PLDM echo stand-ins), each on its own IPC channel |
 
 ## Test Results (2026-05-12)
 
-| Test | QEMU | Physical board |
+| Test | QEMU | Test Harness |
 |------|------|----------------|
 | `interrupts/kernel:interrupts_test` | PASSED | TIMEOUT — see note below |
 | `interrupts/user:interrupts_test` | PASSED | PASSED |
@@ -69,7 +69,7 @@ connection, but currently logs an unimplemented error.
 | `usart:usart_test` | PASSED | SKIPPED (qemu_only) |
 | `*/no_panics_test` (×5) | SKIPPED (host-only) | SKIPPED |
 
-### `interrupts/kernel:interrupts_test` — times out on physical board
+### `interrupts/kernel:interrupts_test` — times out on the Test Harness
 
 The firmware produces no UART output after upload, indicating a crash before
 UART initialisation. The same binary passes in QEMU. The `interrupts/user`
@@ -97,7 +97,7 @@ stdout into a temporary file, which holds the raw byte stream. A sentinel
 watcher thread scans that file; when the thread finds a sentinel it kills
 QEMU and the runner exits 0 or 1. A 30-second watchdog kills QEMU if no sentinel arrives.
 
-### Physical board
+### Test Harness
 
 `pi_test_runner.py` (running on the Raspberry Pi) sequences the GPIO reset
 lines to enter UART bootloader mode, uploads the firmware binary, then streams

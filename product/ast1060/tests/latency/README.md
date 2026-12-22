@@ -13,7 +13,7 @@ hardware-stamped latency. DWT CYCCNT, readable only from the kernel,
 calibrates ticks to cycles (4.000 cycles per tick). Cycles to time assume the
 configured 200 MHz CPU clock.
 
-| Target | What it measures |
+| Bazel target | What it measures |
 |---|---|
 | `timer_probe:timer_probe_test` | kernel `interrupt_table` handler latency (main thread spinning and in WFI), RAM and APB access cost, calibration |
 | `timer_probe_user:timer_probe_user_test` | userspace thread woken through an interrupt object, `interrupt_ack` cost, RAM and APB access cost |
