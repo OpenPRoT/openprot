@@ -201,7 +201,7 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
                 .generate_initiator_request(fw_buf)
                 .map_err(PldmServiceError::MsgHandler)?
         {
-            let resp_len = requester_transport.send_request_serving(
+            let resp_len = match requester_transport.send_request_serving(
                 remote_eid,
                 pldm_len,
                 fw_buf,
@@ -225,7 +225,13 @@ impl<'a, O: FdOps, Cr: MctpClient, Cq: MctpClient> FirmwareDevice<'a, O, Cr, Cq>
                     }
                     resp
                 },
-            )?;
+            ) {
+                Ok(len) => len,
+                // A timeout waiting for the UA's reply keeps the loop alive so
+                // responder commands stay serviced and the next step can run.
+                Err(PldmServiceError::Mctp(e)) if e.is_timeout() => return Ok(()),
+                Err(e) => return Err(e),
+            };
             let resp_total_len = resp_len
                 .checked_add(1)
                 .ok_or(PldmServiceError::PldmMem(PldmMemError::OverflowMaxSize))?;
