@@ -16,6 +16,16 @@ pub trait RegisterAccess {
     /// Why an access did not complete, for example a bus fault.
     type Error;
 
+    /// The maximum length of the `bytes` slice that a caller may pass to
+    /// [`RegisterAccess::write`], without the framing of the transport, such as
+    /// [`SMBUS_MAX_DATA_PAYLOAD`](openprot_ocp_recovery_api::SMBUS_MAX_DATA_PAYLOAD)
+    /// on SMBus. Where the Device reports a maximum write length at run
+    /// time, as on I3C, the implementation of `RegisterAccess` sets
+    /// `MAX_WRITE_PAYLOAD_BYTES` to the longest `bytes` slice that the
+    /// implementation can send, and `write` returns an error for a `bytes`
+    /// slice longer than the length that the Device reports.
+    const MAX_WRITE_PAYLOAD_BYTES: usize;
+
     /// Writes `bytes` to `command`, with the framing of the transport.
     ///
     /// A Device that ACKs the bytes and then refuses the write reports the
@@ -27,8 +37,10 @@ pub trait RegisterAccess {
     /// # Errors
     ///
     /// When the access fails, `write` returns the error of the transport, for
-    /// example after a NACK, or for `bytes` longer than the write limit of the
-    /// transport. The caller passes `bytes` no longer than the write limit.
+    /// example after a NACK, or for a `bytes` slice longer than
+    /// [`RegisterAccess::MAX_WRITE_PAYLOAD_BYTES`] or longer than the maximum
+    /// write length that the Device reports. The caller passes a `bytes`
+    /// slice no longer than `MAX_WRITE_PAYLOAD_BYTES`.
     fn write(&mut self, command: RecoveryCommand, bytes: &[u8]) -> Result<(), Self::Error>;
 
     /// Reads `command`. When the access completes, `read` calls `parse`
