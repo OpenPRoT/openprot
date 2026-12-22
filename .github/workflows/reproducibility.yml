@@ -15,7 +15,7 @@ on:
     inputs:
       platform:
         description: 'Bazel platform to build for'
-        default: '//product/ast1060:ast10x0'
+        default: '//product/ast1060/chip:ast10x0'
         required: true
       targets:
         description: 'Space-separated Bazel targets to compare'
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 env:
-  RELEASE_PLATFORM: ${{ inputs.platform || '//product/ast1060:ast10x0' }}
+  RELEASE_PLATFORM: ${{ inputs.platform || '//product/ast1060/chip:ast10x0' }}
   RELEASE_TARGETS: ${{ inputs.targets || '//product/ast1060/erot:erot' }}
   # Different depth and name lengths, so any embedded absolute path differs.
   DIR_A: repro/a/openprot

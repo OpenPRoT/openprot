@@ -132,7 +132,7 @@ _AST10X0_ALLOWLIST: dict[str, frozenset[str]] = {
 TARGETS = (
     # The AST10x0 is non-XIP: kernel and app "flash" and RAM all live in the
     # cached SRAM window, which ends where `RAM_NC` starts (see
-    # `product/ast1060/target.ld.tmpl`).
+    # `product/ast1060/chip/target.ld.tmpl`).
     Target(
         name="ast10x0",
         root=Path("product/ast1060"),

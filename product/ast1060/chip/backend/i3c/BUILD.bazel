@@ -13,6 +13,6 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//hal/blocking",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip/peripherals",
     ],
 )

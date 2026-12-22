@@ -3,7 +3,7 @@
 
 //! Confined-`unsafe` MMIO façade for the AST1060 I2C controller.
 //!
-//! Sibling of `product/ast1060/peripherals/hace/registers.rs` — the catalog
+//! Sibling of `product/ast1060/chip/peripherals/hace/registers.rs` — the catalog
 //! reference for the *Confined-`unsafe` MMIO Façade* pattern. All `unsafe`
 //! required to touch the I2C and I2CBUFF register blocks is confined here:
 //! one `unsafe fn new` (the entire perimeter, discharged once by the caller)

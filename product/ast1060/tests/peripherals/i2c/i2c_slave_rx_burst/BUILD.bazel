@@ -33,7 +33,7 @@ target_linker_script(
     system_config = ":master_system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
-    template = "//product/ast1060:linker_script_template",
+    template = "//product/ast1060/chip:linker_script_template",
 )
 
 rust_binary(
@@ -46,8 +46,8 @@ rust_binary(
     deps = [
         ":master_codegen",
         ":master_linker_script",
-        "//product/ast1060:entry",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip:entry",
+        "//product/ast1060/chip/peripherals",
         "@ast1060_pac",
         "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
         "@pigweed//pw_kernel/kernel",
@@ -66,8 +66,8 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     deps = [
-        "//product/ast1060/backend/i2c:i2c_backend_ast10x0",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
+        "//product/ast1060/chip/peripherals",
         "//services/i2c/server-runtime:i2c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
@@ -98,7 +98,7 @@ system_image(
         ":i2c_burst_master",
     ],
     kernel = ":master_target",
-    platform = "//product/ast1060:ast10x0",
+    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":master_system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -125,7 +125,7 @@ target_linker_script(
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
-    template = "//product/ast1060:linker_script_template",
+    template = "//product/ast1060/chip:linker_script_template",
 )
 
 rust_binary(
@@ -137,8 +137,8 @@ rust_binary(
     deps = [
         ":codegen",
         ":linker_script",
-        "//product/ast1060:entry",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip:entry",
+        "//product/ast1060/chip/peripherals",
         "@ast1060_pac",
         "@pigweed//pw_kernel/arch/arm_cortex_m:arch_arm_cortex_m",
         "@pigweed//pw_kernel/kernel",
@@ -157,8 +157,8 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
     deps = [
-        "//product/ast1060/backend/i2c:i2c_backend_ast10x0",
-        "//product/ast1060/peripherals",
+        "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
+        "//product/ast1060/chip/peripherals",
         "//services/i2c/server-runtime:i2c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
@@ -188,7 +188,7 @@ system_image(
         ":i2c_slave_burst",
     ],
     kernel = ":target",
-    platform = "//product/ast1060:ast10x0",
+    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,

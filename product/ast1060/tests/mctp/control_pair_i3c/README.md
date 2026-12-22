@@ -34,9 +34,9 @@ header fields, then every byte of the control message. The packet sequence bits
 are not compared: a one-packet message may start at any sequence number.
 
 The backend that lets A's server drive the AST10x0 controller is
-[`product/ast1060/backend/i3c`](../../../backend/i3c), which implements the
+[`product/ast1060/chip/backend/i3c`](../../../chip/backend/i3c), which implements the
 `I3cTarget` facade over the driver in
-[`product/ast1060/peripherals/i3c`](../../../peripherals/i3c).
+[`product/ast1060/chip/peripherals/i3c`](../../../chip/peripherals/i3c).
 
 ## What it checks
 

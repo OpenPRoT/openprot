@@ -2,7 +2,7 @@
 
 Mirrors `tests/peripherals/i2c/i2c_init`. Brings up the I3C controller via the
 `ast10x0_peripherals::i3c` driver (ported from `aspeed-rust/src/i3c/`; see
-`product/ast1060/peripherals/i3c/plans/goal.md`) and verifies the init-time
+`product/ast1060/chip/peripherals/i3c/plans/goal.md`) and verifies the init-time
 hardware state.
 
 What runs where:

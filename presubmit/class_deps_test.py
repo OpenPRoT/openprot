@@ -32,9 +32,9 @@ class FindViolationsTest(unittest.TestCase):
             )
 
     def test_flags_class_label_in_shared_product_file(self):
-        src = 'x = select({"//product/ast1060:target_ast10x0": []})\n'
+        src = 'x = select({"//product/ast1060/chip:target_ast10x0": []})\n'
         self.assertEqual(
-            _violations("product/defs.bzl", src), [(1, "//product/ast1060")]
+            _violations("product/defs.bzl", src), [(1, "//product/ast1060/chip")]
         )
 
     def test_flags_repo_prefixed_labels(self):
@@ -53,10 +53,10 @@ class FindViolationsTest(unittest.TestCase):
         self.assertEqual(_violations("product/earlgrey/tests/BUILD.bazel", src), [])
 
     def test_flags_other_class(self):
-        src = 'deps = ["//product/ast1060/peripherals"]\n'
+        src = 'deps = ["//product/ast1060/chip/peripherals"]\n'
         self.assertEqual(
             _violations("product/earlgrey/BUILD.bazel", src),
-            [(1, "//product/ast1060/peripherals")],
+            [(1, "//product/ast1060/chip/peripherals")],
         )
 
     def test_allows_base_class_outside_its_products(self):

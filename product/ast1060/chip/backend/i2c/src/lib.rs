@@ -6,7 +6,7 @@
 //! This crate is a *thin adapter*, not a reimplementation. The in-tree
 //! `ast10x0_peripherals::i2c::Ast1060I2c` driver already implements
 //! `embedded_hal::i2c::I2c<SevenBitAddress>` (see
-//! `product/ast1060/peripherals/i2c/hal_impl.rs`), so the server can drive a
+//! `product/ast1060/chip/peripherals/i2c/hal_impl.rs`), so the server can drive a
 //! decoded wire transaction straight through it with **no typestate shim**.
 //!
 //! All this crate adds is:
