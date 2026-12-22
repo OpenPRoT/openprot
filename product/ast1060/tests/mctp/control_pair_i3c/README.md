@@ -21,7 +21,7 @@ Device A runs three processes, as `tests/mctp/server` does over I2C:
   a dynamic address, waits a second for B to finish addressing, and permits
   SIRs.
 - `mctp_server_main.rs` carries MCTP over I3C (DSP0233) through
-  [`services/mctp/transport-i3c`](../../../../services/mctp/transport-i3c) and the
+  [`services/mctp/transport-i3c`](../../../../../services/mctp/transport-i3c) and the
   i3c server.
 - the control responder is the app of `control_pair`, static at EID 8.
 
