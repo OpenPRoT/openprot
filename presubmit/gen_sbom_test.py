@@ -98,7 +98,10 @@ _GENERATED_REPOS = {
             "commit": _MCTP_COMMIT,
         },
     },
-    "rust_crates": {"repoRuleId": "@@x//:y.bzl%_hub", "attributes": {}},
+    "rust_crates": {
+        "repoRuleId": "@@pigweed+//pw_build:ext.bzl%_crates_io_hub",
+        "attributes": {},
+    },
 }
 
 _MODULE_LOCK_DATA = {
@@ -1245,8 +1248,88 @@ class GeneratedReposTest(unittest.TestCase):
             self._check({"r": repo})
 
     def test_a_repo_that_fetches_nothing_is_ignored(self):
-        hub = {"repoRuleId": "@@x//:y.bzl%_hub", "attributes": {"hosts": "[]"}}
+        hub = {
+            "repoRuleId": "@@pigweed+//pw_toolchain/rust:ext.bzl%_toolchain_repository_hub",
+            "attributes": {"hosts": "[]"},
+        }
         self._check({"hub": hub, "r": _git_repo(_MCTP_COMMIT)})
+
+    def test_every_inert_rule_is_ignored_and_has_a_reason(self):
+        for rule, reason in gen_sbom._INERT_RULES.items():
+            with self.subTest(rule=rule):
+                self.assertGreater(len(reason), 10)
+                repo = {"repoRuleId": f"@@m+//:f.bzl%{rule}", "attributes": {}}
+                self._check({"r": repo, "g": _git_repo(_MCTP_COMMIT)})
+
+    def test_a_repo_of_an_unknown_rule_without_a_fetch_attribute_fails(self):
+        repo = {
+            "repoRuleId": "@@m+//:f.bzl%curl_repo",
+            "attributes": {"version": "1.2.3", "package": "tool"},
+        }
+        with self.assertRaises(ValueError) as raised:
+            self._check({"downloaded_tool": repo})
+        message = str(raised.exception)
+        self.assertIn("downloaded_tool", message)
+        self.assertIn("rule curl_repo", message)
+        self.assertIn("attributes: package, version", message)
+        self.assertIn("by running a program", message)
+        self.assertIn("_INERT_RULES", message)
+
+    def test_a_repo_without_a_rule_id_fails(self):
+        with self.assertRaisesRegex(ValueError, "rule unknown, attributes: none"):
+            self._check({"r": {"attributes": {}}})
+
+    def test_a_repo_of_an_unknown_rule_with_no_attributes_fails(self):
+        with self.assertRaisesRegex(ValueError, "rule new_hub, attributes: none"):
+            self._check({"r": {"repoRuleId": "@@m+//:f.bzl%new_hub"}})
+
+    def test_an_unknown_rule_is_matched_by_the_module_of_its_extension_only(self):
+        repo = {"repoRuleId": "@@m+//:f.bzl%curl_repo", "attributes": {}}
+        excluded = self._excluded(name=r"tool", extension=_PIGWEED_RUST)
+        with self.assertRaisesRegex(ValueError, "curl_repo"):
+            self._check({"tool": repo}, excluded)
+
+    def test_a_listed_repo_of_an_unknown_rule_passes(self):
+        repo = {"repoRuleId": "@@m+//:f.bzl%curl_repo", "attributes": {}}
+        excluded = self._excluded(name=r"tool", extension=_PIGWEED_RUST)
+        self._check({"tool": repo}, excluded, _PIGWEED_RUST)
+
+    def test_a_listed_repo_of_an_unknown_rule_is_stale_once_the_rule_is_inert(self):
+        repo = {"repoRuleId": "@@m+//:f.bzl%_crates_io_hub", "attributes": {}}
+        excluded = self._excluded(name=r"tool", extension=_PIGWEED_RUST)
+        with self.assertRaisesRegex(ValueError, "no longer excuse"):
+            self._check(
+                {"tool": repo, "g": _git_repo(_MCTP_COMMIT)}, excluded, _PIGWEED_RUST
+            )
+
+    def test_an_unknown_rule_with_a_matching_checksum_passes(self):
+        repo = _http_repo(sha256=_BITFLAGS_SUM, rule="@@m+//:f.bzl%curl_repo")
+        self._check({"r": repo})
+
+    def test_unlisted_fetching_and_unknown_repos_are_both_reported(self):
+        unknown = {"repoRuleId": "@@m+//:f.bzl%curl_repo", "attributes": {}}
+        with self.assertRaises(ValueError) as raised:
+            self._check({"a": _http_repo(sha256="d" * 64), "b": unknown})
+        message = str(raised.exception)
+        self.assertIn("fetch code that the SBOM does not list: a (", message)
+        self.assertIn("use a rule that this script does not know", message)
+        self.assertIn("b (rule curl_repo, attributes: none)", message)
+
+    def test_a_repo_made_with_use_repo_rule_is_not_in_the_lockfile(self):
+        # Bazel does not record the repos of `use_repo_rule` in
+        # MODULE.bazel.lock, so the cross-check has nothing to check. The
+        # scan of MODULE.bazel is what sees it.
+        self._check({"r": _git_repo(_MCTP_COMMIT)})
+        files = {"MODULE.bazel": _MODULE_BAZEL}
+        known = {"MODULE.bazel": _FIXTURE_FETCH_CALLS["MODULE.bazel"]}
+        with mock.patch.object(gen_sbom, "_KNOWN_FETCH_CALLS", known):
+            gen_sbom.check_fetch_calls(files)
+            files["MODULE.bazel"] += (
+                'tool = use_repo_rule("//t:r.bzl", "curl_repo")\n'
+                'tool(name = "downloaded_tool")\n'
+            )
+            with self.assertRaisesRegex(ValueError, "use_repo_rule"):
+                gen_sbom.check_fetch_calls(files)
 
     def test_a_cipd_repo_is_checked_by_its_rule(self):
         with self.assertRaisesRegex(ValueError, "fuchsia/rust/host"):
@@ -1606,6 +1689,29 @@ class GitCheckoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._checkout(tmp)
             self._track(root, ".bazelrc", "build --registry=https://example.com\n")
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_a_use_repo_rule_repo_fails_though_the_lockfile_does_not_list_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            text = (
+                _MODULE_BAZEL
+                + 'tool = use_repo_rule("//t:r.bzl", "curl_repo")\n'
+                + 'tool(name = "downloaded_tool")\n'
+            )
+            self._track(root, "MODULE.bazel", text)
+            code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_a_generated_repo_of_an_unknown_rule_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            repo = {"repoRuleId": "@@m+//:f.bzl%curl_repo", "attributes": {}}
+            lock = _lock_with_repos({"downloaded_tool": repo})
+            (root / "MODULE.bazel.lock").write_text(lock, encoding="utf-8")
             code, out = self._main(root)
             self.assertEqual(code, 1)
             self.assertFalse(out.exists())

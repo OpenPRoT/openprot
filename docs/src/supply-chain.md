@@ -98,7 +98,16 @@ repository's files can see. Each generated repository that fetches code (a git,
 http or CIPD repository) must match an SBOM package by commit, SHA-256 or URL,
 or be on the list `_EXCLUDED_REPOS` in `presubmit/gen_sbom.py`. Every entry of
 that list states why the SBOM leaves the repositories out. An entry that excuses
-no repository fails the check, so the list cannot go stale. The list holds:
+no repository fails the check, so the list cannot go stale.
+
+A repository that has no URL, commit or checksum passes only if its rule is one
+that fetches nothing. The script lists those rules (`_INERT_RULES`), and each
+was read in the sources of its module: they are hubs that select other
+repositories. A repository rule can also download by running a program such as
+`curl`, `git`, `pip` or `cargo`, and then shows no URL. Any other rule therefore
+fails the check, and its repositories have to be on `_EXCLUDED_REPOS`.
+
+The list holds:
 
 - the Rust toolchain, rust-analyzer and bindgen from Pigweed's CIPD packages;
 - the probe-rs binaries and the libusb sources that come with module
@@ -106,7 +115,17 @@ no repository fails the check, so the list cannot go stale. The list holds:
 - crates of the `crates` universe of the protobuf module and of Pigweed's
   `crates_std` and `crates_no_std` universes that no `Cargo.lock` of this
   repository lists. Whether to list them in the SBOM is open
-  ([#1129](https://github.com/OpenPRoT/openprot/issues/1129)).
+  ([#1129](https://github.com/OpenPRoT/openprot/issues/1129));
+- three repositories whose rules run a program: the `cargo build --locked` of
+  rules_rust's crate_universe tool, which downloads that tool's crates through
+  cargo; the host's `python3`, which the protobuf module queries for its
+  version; and the QEMU build, which runs `build_qemu.sh` on the archive that
+  the SBOM lists.
+
+Repositories that `MODULE.bazel` creates with `use_repo_rule` are not in
+`MODULE.bazel.lock`, so this check cannot see them. The scan of `MODULE.bazel`
+in the previous paragraph covers them: it counts every `use_repo_rule` call and
+every fetch rule.
 
 ## Verifying a release artifact
 
