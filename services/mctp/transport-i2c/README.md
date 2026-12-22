@@ -14,7 +14,7 @@ This crate implements MCTP-over-I2C transport. It provides the `Sender` implemen
 ## Dependencies
 
 - `openprot-mctp-api` — API traits
-- `i2c_api` (drivers/i2c) — protocol and transport seam types
+- `i2c_api` (services/i2c/api) — protocol and transport seam types
 - `mctp-lib` — `Sender` trait, I2C encapsulation/decapsulation
 - `mctp` — core MCTP types
 - `embedded-hal` — hardware abstraction

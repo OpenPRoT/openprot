@@ -25,7 +25,6 @@ class FindViolationsTest(unittest.TestCase):
             "hal/a/BUILD.bazel",
             "services/a/BUILD.bazel",
             "util/a/BUILD.bazel",
-            "drivers/a/BUILD.bazel",
         ):
             self.assertEqual(
                 _violations(path, src), [(1, "//product/caliptra_mcu")], path

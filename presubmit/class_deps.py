@@ -4,7 +4,7 @@
 
 A class directory is `product/<class>/`. It holds what only that class uses.
 Shared code does not name a label in one: the BUILD and `.bzl` files under
-`hal/`, `services/`, `util/` and `drivers/`, and those directly in `product/`.
+`hal/`, `services/` and `util/`, and those directly in `product/`.
 A class directory does not name a label in another class, with one exception: a
 class may name a label in `product/caliptra_mcu/` that is not in one of its
 product directories, for a product built on a Caliptra MCU in a larger SoC.
@@ -22,7 +22,7 @@ from pw_presubmit.presubmit import PresubmitContext, PresubmitFailure, filter_pa
 
 _LOG = logging.getLogger("class_deps")
 
-_SHARED_DIRS = ("hal", "services", "util", "drivers")
+_SHARED_DIRS = ("hal", "services", "util")
 _SHARED = "shared"
 
 # The class that other classes may depend on, except for its product

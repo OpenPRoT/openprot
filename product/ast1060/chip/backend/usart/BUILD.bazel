@@ -12,8 +12,8 @@ rust_library(
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
-        "//drivers/usart/api:usart_api",
         "//product/ast1060/chip/peripherals",
+        "//services/internal/usart/api:usart_api",
         "@rust_crates//:embedded-io",
     ],
 )

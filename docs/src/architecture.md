@@ -32,6 +32,11 @@ where you might say "SoC", "CPU", "processor" or "MCU".
 They are used with the name of the project that defines them, as in "Pigweed
 target" or "Bazel platform".
 
+"Driver" is used only for code that touches chip-specific or product-specific
+hardware directly. `services/internal/usart/` is a service, because its client
+and server talk over kernel IPC. The backend that touches the USART is in the
+chip directory.
+
 "Target", "platform", "board" and "SoC" are used in these cases:
 
 - Pigweed's kernel build names: the `:target` binary, `target.rs`,
@@ -62,7 +67,6 @@ openprot/
 ├── workflows.json            # Pigweed workflow groups (./pw …)
 ├── BUILD.bazel               # Top-level Bazel package
 ├── docs/                     # mdbook sources (this site)
-├── drivers/                  # Chip-independent driver APIs, clients, and servers
 ├── hal/                      # Hardware abstraction trait crates
 ├── presubmit/                # Python presubmit scripts
 ├── product/                  # AST1060 (ast1060/), Caliptra MCU (caliptra_mcu/), Earl Grey (earlgrey/) and Bazel files shared by all chips
@@ -73,10 +77,10 @@ openprot/
 ```
 
 The intent of the split is that hardware-facing contracts live under `hal/`
-or a driver's public API, and reusable protocol and service logic lives under
+or a service's public API, and reusable protocol and service logic lives under
 `services/`. Silicon-specific backends, peripherals, linker scripts, system
 images, and test runners belong under `product/`. For example,
-`drivers/usart/` defines a target-agnostic interface while
+`services/internal/usart/` defines a target-agnostic interface while
 `product/ast1060/chip/backend/usart/` implements it for AST10x0.
 
 ## Interfaces, implementations, and protocols
@@ -87,16 +91,16 @@ logic can be tested on a host without importing a device PAC or kernel:
 - `hal/{async,blocking,nb}/` contains hardware abstraction traits grouped by
   execution model. The blocking HAL includes interfaces for flash, GPIO, I2C,
   cryptography, key vaults, and system control.
-- `drivers/usart/{api,client,server}/` separates the USART wire contract,
-  client facade, and server dispatcher from its target backend.
+- `services/internal/usart/{api,client,server}/` separates the USART wire
+  contract, client facade, and server dispatcher from its target backend.
 - `services/i2c/` and `services/mctp/` follow the same pattern: public API,
   platform-independent client/server logic, IPC adapters, and target-specific
   backends where required.
 - `services/spdm/` builds requester and responder behavior on top of the MCTP
   transport and shared cryptographic support crates.
 
-The `README.md` files in each driver or service directory document their
-public seams, invariants, and host-test targets.
+The `README.md` files in each service directory document their public seams,
+invariants, and host-test targets.
 
 ## Build system
 
