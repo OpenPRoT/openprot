@@ -28,11 +28,11 @@
 
 mod master_write;
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i3c::{
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i3c::{
     i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, IbiWork, Ready,
 };
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -204,7 +204,7 @@ fn run_controller() -> Result<(), &'static str> {
     // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
     let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
     let mut ctrl = I3cController::new(hw, &mut config).start().map_err(|e| {
-        use ast10x0_peripherals::i3c::I3cError;
+        use ast1060_peripherals::i3c::I3cError;
         // 1=InvalidParam (validate_clock), 2=Timeout (reset-poll in init),
         // 3=Busy (IRQ slot already claimed), 0xff=anything else.
         let code: u32 = match e {
@@ -293,7 +293,7 @@ fn run_controller() -> Result<(), &'static str> {
                 match ctrl.assign_dynamic_address(dyn_addr) {
                     Ok(da) => pw_log::info!("DA assigned: 0x{:02x}", da as u32),
                     Err(e) => {
-                        use ast10x0_peripherals::i3c::I3cError;
+                        use ast1060_peripherals::i3c::I3cError;
                         // 1=ENTDAA failed (AddrInUse), 2=GETPID/GETBCR failed
                         // (Invalid), 3=bookkeeping/IBI-enable failed (Other),
                         // 0xff=anything else
@@ -362,7 +362,7 @@ pub fn i3c2_irq<K: Kernel>(_k: K) {
         core::sync::atomic::Ordering::Relaxed,
     );
     I3C2_IRQ_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    ast10x0_peripherals::i3c::dispatch_i3c_irq(2);
+    ast1060_peripherals::i3c::dispatch_i3c_irq(2);
 }
 
 codegen::declare_kernel_interrupt_handlers!();

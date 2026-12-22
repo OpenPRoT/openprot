@@ -3,7 +3,7 @@
 
 //! DMA-guard abort test — master side (device A).
 //!
-//! Exercises [`ArmedDma`](ast10x0_peripherals::i2c) black-box through the driver's
+//! Exercises [`ArmedDma`](ast1060_peripherals::i2c) black-box through the driver's
 //! master DMA write path (I2C2, DMA mode). Two phases against device B on Bus 2:
 //!
 //! - **Phase 1 (commit / no-op):** a DMA `write()` to a responsive slave `0x42`
@@ -23,11 +23,11 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i2c::{
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i2c::{
     Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode,
 };
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;

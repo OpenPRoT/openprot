@@ -12,7 +12,7 @@ rust_library(
     crate_name = "openprot_orchestrator_server",
     edition = "2024",
     tags = ["kernel"],
-    # Any pw_kernel userspace target (ast10x0, earlgrey, veer); not the host.
+    # Any pw_kernel userspace target (ast1060, earlgrey, veer); not the host.
     target_compatible_with = ["@platforms//os:none"],
     visibility = ["//visibility:public"],
     deps = [

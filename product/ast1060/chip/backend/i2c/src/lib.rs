@@ -4,7 +4,7 @@
 //! AST10x0 backend for the i2c userspace driver server.
 //!
 //! This crate is a *thin adapter*, not a reimplementation. The in-tree
-//! `ast10x0_peripherals::i2c::Ast1060I2c` driver already implements
+//! `ast1060_peripherals::i2c::Ast1060I2c` driver already implements
 //! `embedded_hal::i2c::I2c<SevenBitAddress>` (see
 //! `product/ast1060/chip/peripherals/i2c/hal_impl.rs`), so the server can drive a
 //! decoded wire transaction straight through it with **no typestate shim**.
@@ -45,7 +45,7 @@ use i2c_api::seam::I2cSlaveEvent;
 use openprot_hal_blocking::i2c_hardware::slave::{I2cIsrEvent, I2cSlaveBuffer, I2cSlaveCore};
 use openprot_hal_blocking::i2c_hardware::I2cBusRecovery;
 
-pub use ast10x0_peripherals::i2c::{
+pub use ast1060_peripherals::i2c::{
     Ast1060I2c, Ast1060I2cRegisters, ClockConfig, I2cConfig, I2cError, I2cSpeed, I2cXferMode,
 };
 

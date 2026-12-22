@@ -34,7 +34,7 @@
 //! # Usage Example
 //!
 //! ```rust,no_run
-//! use ast10x0_peripherals::i2c::*;
+//! use ast1060_peripherals::i2c::*;
 //! use ast1060_pac;
 //!
 //! // Initialize I2C global registers ONCE before any controller use.

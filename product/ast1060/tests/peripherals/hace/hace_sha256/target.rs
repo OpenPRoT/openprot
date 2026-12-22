@@ -4,8 +4,8 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::hace::{HaceDevice, HaceDigest, HaceHmac, HmacKey};
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::hace::{HaceDevice, HaceDigest, HaceHmac, HmacKey};
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;

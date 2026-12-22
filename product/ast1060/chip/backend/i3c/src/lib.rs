@@ -41,7 +41,7 @@
 
 #![no_std]
 
-use ast10x0_peripherals::i3c::{
+use ast1060_peripherals::i3c::{
     dispatch_i3c_irq, Ast1060I3c, I3cController, I3cError, IbiConsumer, IbiWork, Ready,
     IBI_MWR_DATA_MAX,
 };

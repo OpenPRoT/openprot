@@ -94,7 +94,7 @@ impl ScuRegisters {
     ///
     /// # Example
     /// ```rust,no_run
-    /// # use ast10x0_peripherals::scu::ScuRegisters;
+    /// # use ast1060_peripherals::scu::ScuRegisters;
     /// // SAFETY: example only; the caller owns the singleton SCU.
     /// let scu = unsafe { ScuRegisters::new_global() };
     /// scu.unlock_and_lock_after(|scu| {

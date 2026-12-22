@@ -103,7 +103,7 @@ rust_app(
     system_config = ":system_config",
     deps = [
         "//drivers/usart/server:usart_server",
-        "//product/ast1060/chip/backend/usart:usart_backend_ast10x0",
+        "//product/ast1060/chip/backend/usart:usart_backend_ast1060",
         "@pigweed//pw_kernel/userspace",
     ],
 )

@@ -6,7 +6,7 @@
 
 //! I3C controller init smoke test.
 //!
-//! Brings up I3C bus 0 (`PAC I3c`) through the `ast10x0_peripherals::i3c`
+//! Brings up I3C bus 0 (`PAC I3c`) through the `ast1060_peripherals::i3c`
 //! driver — the behavioral-parity port of `aspeed-rust/src/i3c/`
 //! (see `product/ast1060/chip/peripherals/i3c/plans/goal.md`). Validates the clock
 //! configuration, constructs the controller behind the confined-`unsafe`
@@ -15,9 +15,9 @@
 //! controller-enable bit. Reports PASS/FAIL via the console sentinel,
 //! matching the I2C tests.
 
-use ast10x0_board::{Ast10x0Board, Ast10x0BoardDescriptor};
-use ast10x0_peripherals::i3c::{Ast1060I3c, I3cConfig, I3cController};
-use ast10x0_peripherals::scu::pinctrl;
+use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
+use ast1060_peripherals::i3c::{Ast1060I3c, I3cConfig, I3cController};
+use ast1060_peripherals::scu::pinctrl;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;

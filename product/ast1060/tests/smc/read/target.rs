@@ -20,9 +20,9 @@
 #![no_std]
 #![no_main]
 #[allow(unused_imports)]
-use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
-use ast10x0_peripherals::smc::{
+use ast1060_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
+use ast1060_peripherals::scu::ScuRegisters;
+use ast1060_peripherals::smc::{
     FlashConfig, FmcUninit, SmcConfig, SmcController, SmcError, SmcInstance, SmcTopology,
     TransferMode,
 };

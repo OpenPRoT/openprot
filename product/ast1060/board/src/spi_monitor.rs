@@ -9,11 +9,11 @@
 //! This layer ensures no duplication: mux control delegates to SCU routing, and SPIPF
 //! operations delegate to SPI monitor registers.
 
-use ast10x0_peripherals::scu::registers::ScuRegisters;
-use ast10x0_peripherals::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
-use ast10x0_peripherals::spimonitor::registers::SpiMonitorRegisters;
-use ast10x0_peripherals::spimonitor::traits::SpiMonitorControl;
-use ast10x0_peripherals::spimonitor::types::{
+use ast1060_peripherals::scu::registers::ScuRegisters;
+use ast1060_peripherals::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
+use ast1060_peripherals::spimonitor::registers::SpiMonitorRegisters;
+use ast1060_peripherals::spimonitor::traits::SpiMonitorControl;
+use ast1060_peripherals::spimonitor::types::{
     BootError, BootResult, MuxSelect, PrivilegeDirection, PrivilegeOp, SpiMonitorId,
     SpiMonitorStatus,
 };

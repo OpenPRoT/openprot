@@ -6,7 +6,7 @@
 //! that ends the run.
 //!
 //! Uses the reusable `//services/mctp/echo` policy over `IpcMctpClient`, exactly
-//! like the ast10x0 echo app. The host decides how many requests to send (two for
+//! like the ast1060 echo app. The host decides how many requests to send (two for
 //! the quick test, many for the soak) and ends the run with a request whose
 //! payload is `DONE`. The firmware echoes that one too, and exits 0 once its
 //! reply has been handed to the transport, so the run has a clean exit for the

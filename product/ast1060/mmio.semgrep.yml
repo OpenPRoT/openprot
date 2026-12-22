@@ -11,13 +11,13 @@
 #   semgrep --config product/ast1060/mmio.semgrep.yml --error \
 #     --x-ignore-semgrepignore-files --baseline-commit origin/main product/ast1060
 #
-# The .github/workflows/ast10x0-mmio.yml workflow does the same for pull
+# The .github/workflows/ast1060-mmio.yml workflow does the same for pull
 # requests. Findings are matched by file and code, not by line number, so a
 # violation added to a file that already has one is still reported, and so is
 # a whole new file.
 
 rules:
-  - id: ast10x0-raw-mmio-outside-registers
+  - id: ast1060-raw-mmio-outside-registers
     languages: [generic]
     severity: ERROR
     message: >-

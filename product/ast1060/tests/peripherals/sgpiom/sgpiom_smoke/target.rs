@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-use ast10x0_peripherals::sgpiom::{
+use ast1060_peripherals::sgpiom::{
     Bank, BankDevice, Direction, InitialLevel, InterruptMode, InterruptTrigger, Sgpiom,
     SgpiomBankPort, SgpiomMask, SgpiomPinConfig,
 };

@@ -11,7 +11,7 @@
 //! "configure early, validate, lock, and operate under that locked policy."
 
 use ast1060_pac as device;
-use ast10x0_peripherals::scu::{
+use ast1060_peripherals::scu::{
     pinctrl::{
         PINCTRL_GPIOL2, PINCTRL_GPIOL3, PINCTRL_SPIM1_DEFAULT, PINCTRL_SPIM2_DEFAULT,
         PINCTRL_SPIM3_DEFAULT, PINCTRL_SPIM4_DEFAULT,
@@ -19,8 +19,8 @@ use ast10x0_peripherals::scu::{
     ScuError, ScuExtMuxSelect, ScuRegisters, SpiMonitorInstance, SpiMonitorPassthrough,
     SpiMonitorSource,
 };
-use ast10x0_peripherals::smc::SmcController;
-use ast10x0_peripherals::spimonitor::{
+use ast1060_peripherals::smc::SmcController;
+use ast1060_peripherals::spimonitor::{
     LockedSpiMonitor, PassthroughMode, SpiMonitor, SpiMonitorController, SpiMonitorError,
     SpiMonitorPolicy, Uninitialized,
 };
@@ -431,7 +431,7 @@ fn validate_controller_for_source(
 
 /// Built-in `SpiMonitorPolicy` presets vetted against the BMC's flash opcode set.
 pub mod presets {
-    use ast10x0_peripherals::spimonitor::{
+    use ast1060_peripherals::spimonitor::{
         profile, PrivilegeDirection, PrivilegeOp, SpiMonitorPolicy,
     };
 

@@ -106,7 +106,7 @@ Executed 1 out of 1 test: 1 test passes.
 ### USART Backend
 
 The test uses the concrete AST10x0 USART backend:
-- **Location**: `//product/ast1060/chip/backend/usart:usart_backend_ast10x0`
+- **Location**: `//product/ast1060/chip/backend/usart:usart_backend_ast1060`
 - **Hardware**: UART5 at 0x7e78_4000 (AST10x0 MMIO base)
 - **Features**: Blocking read/write, IRQ masking, line status
 

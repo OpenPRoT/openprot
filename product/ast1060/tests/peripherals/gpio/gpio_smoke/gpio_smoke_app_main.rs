@@ -8,7 +8,7 @@
 
 use app_gpio_smoke_app_pin_claims::take_pin_claims;
 use app_gpio_smoke_app_regions::take_mmaps;
-use ast10x0_peripherals::gpio::{
+use ast1060_peripherals::gpio::{
     bind_gpio, ActiveLow, GpioBlock, InputPin, OutputPin, StatefulOutputPin,
 };
 use pw_status::Error;

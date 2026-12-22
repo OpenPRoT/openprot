@@ -125,7 +125,7 @@ The Semgrep rule [`mmio.semgrep.yml`](mmio.semgrep.yml) flags `Pac::ptr()`,
 `Pac::PTR`, `Pac::steal()`, `read_volatile` / `write_volatile`, hard-coded
 address casts (`0x... as *const T`), and `pub unsafe fn new*` outside
 `registers.rs`. The
-[`ast10x0-mmio.yml`](../../.github/workflows/ast10x0-mmio.yml) workflow runs it
+[`ast1060-mmio.yml`](../../.github/workflows/ast1060-mmio.yml) workflow runs it
 on pull requests that change `product/ast1060/`. It compares against the base
 commit, so only violations the pull request introduces fail, including new lines
 in a file that already has legacy ones.

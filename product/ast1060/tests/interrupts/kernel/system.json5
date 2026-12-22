@@ -4,7 +4,7 @@
 // AST10x0 Kernel Interrupts Test Configuration
 // Uses the same memory layout as the unittest_runner (kernel-only, no apps).
 // IRQ 42 is registered in the interrupt table for the test handler.
-// TODO(ast10x0): Verify addresses against production AST10x0 hardware datasheet.
+// TODO(ast1060): Verify addresses against production AST10x0 hardware datasheet.
 {
     arch: {
         type: "armv7m",

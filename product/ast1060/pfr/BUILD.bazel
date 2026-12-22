@@ -12,7 +12,7 @@ rust_library(
         "lib.rs",
         "swmbx_ctrl.rs",
     ],
-    crate_name = "ast10x0_pfr",
+    crate_name = "ast1060_pfr",
     crate_root = "lib.rs",
     edition = "2024",
     target_compatible_with = CHIP_COMPATIBLE_WITH,

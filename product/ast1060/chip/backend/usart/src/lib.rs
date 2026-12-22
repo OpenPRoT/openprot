@@ -3,7 +3,7 @@
 
 #![no_std]
 
-use ast10x0_peripherals::uart::Usart;
+use ast1060_peripherals::uart::Usart;
 use embedded_io::{Read, Write};
 use usart_api::backend::{BackendError, IrqMask, LineStatus, Parity, UsartBackend, UsartConfig};
 

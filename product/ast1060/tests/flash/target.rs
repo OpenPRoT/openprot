@@ -14,9 +14,9 @@
 
 use core::ptr::addr_of_mut;
 
-use ast10x0_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
-use ast10x0_peripherals::scu::ScuRegisters;
-use ast10x0_peripherals::smc::ChipSelect;
+use ast1060_peripherals::scu::pinctrl::PINCTRL_FMC_QUAD;
+use ast1060_peripherals::scu::ScuRegisters;
+use ast1060_peripherals::smc::ChipSelect;
 use console_backend::console_backend_write_all;
 use flash_backend::{FmcController, NoWaitBlocking};
 use hal_flash::{BlockingFlash, Flash, FlashAddress};

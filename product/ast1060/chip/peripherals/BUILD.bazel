@@ -96,7 +96,7 @@ rust_library(
         "wdt/registers.rs",
         "wdt/types.rs",
     ],
-    crate_name = "ast10x0_peripherals",
+    crate_name = "ast1060_peripherals",
     crate_root = "lib.rs",
     edition = "2024",
     proc_macro_deps = [

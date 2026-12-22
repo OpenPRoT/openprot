@@ -6,7 +6,7 @@
 //! Cortex-M4 BMC SoC, 768 KB SRAM. The clock rate comes from the
 //! `ast1060_product` crate of the product a build is for.
 //!
-//! TODO(ast10x0): Verify SYSTEM_CLOCK_HZ and NUM_MPU_REGIONS against
+//! TODO(ast1060): Verify SYSTEM_CLOCK_HZ and NUM_MPU_REGIONS against
 //! the production AST10x0 hardware datasheet.
 #![no_std]
 

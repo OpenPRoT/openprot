@@ -117,8 +117,8 @@ constants: [{
 
 ```rust
 pub struct Authority;
-impl openprot_hal::resource::AuthorizesPin<ast10x0_peripherals::scu::pins::scu410_0> for Authority {}
-impl openprot_hal::resource::AuthorizesPin<ast10x0_peripherals::scu::pins::scu410_1> for Authority {}
+impl openprot_hal::resource::AuthorizesPin<ast1060_peripherals::scu::pins::scu410_0> for Authority {}
+impl openprot_hal::resource::AuthorizesPin<ast1060_peripherals::scu::pins::scu410_1> for Authority {}
 // ... scu410_3, scu410_4, and no others
 
 pub const unsafe fn take_pin_claims() -> PinClaims {
@@ -147,12 +147,12 @@ tag, to know which `Routes<C>` impl to flush for that pin.
 
 Pins also need to be *routed* — their `ROUTE` writes actually applied to the
 SCU — before any process can usefully drive them. This happens once, from
-privileged kernel boot code, via `ast10x0_peripherals::scu::route()`, called
+privileged kernel boot code, via `ast1060_peripherals::scu::route()`, called
 from `kernel_pin_routes.rs.jinja`'s generated `route_claimed_pins()`, which
 hands every claimed pin across the whole system to `route()` as one tuple:
 
 ```rust
-ast10x0_peripherals::scu::route((
+ast1060_peripherals::scu::route((
     openprot_hal::field_mux::Route::<Gpio, _, ScuBlock>::new(unsafe { scu410_0::take(&KernelAuthority) }),
     // every other claimed pin, system-wide
 ));
@@ -272,9 +272,9 @@ resistance from the compiler, in any crate:
 
 ```rust
 struct ForgedAuthority;
-impl openprot_hal::resource::AuthorizesPin<ast10x0_peripherals::scu::pins::scu410_2> for ForgedAuthority {}
-fn forged_take() -> ast10x0_peripherals::scu::pins::scu410_2 {
-    unsafe { ast10x0_peripherals::scu::pins::scu410_2::take(&ForgedAuthority) }
+impl openprot_hal::resource::AuthorizesPin<ast1060_peripherals::scu::pins::scu410_2> for ForgedAuthority {}
+fn forged_take() -> ast1060_peripherals::scu::pins::scu410_2 {
+    unsafe { ast1060_peripherals::scu::pins::scu410_2::take(&ForgedAuthority) }
 }
 ```
 

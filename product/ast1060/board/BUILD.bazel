@@ -5,18 +5,18 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 load("//product/ast1060:defs.bzl", "CHIP_COMPATIBLE_WITH")
 
 rust_library(
-    name = "ast10x0_board",
+    name = "ast1060_board",
     srcs = [
         "src/lib.rs",
         "src/spi_monitor.rs",
         "src/spim_wiring.rs",
     ],
-    crate_name = "ast10x0_board",
+    crate_name = "ast1060_board",
     edition = "2024",
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
-        "//product/ast1060/chip/backend/i2c:i2c_backend_ast10x0",
+        "//product/ast1060/chip/backend/i2c:i2c_backend_ast1060",
         "//product/ast1060/chip/peripherals",
         "@ast1060_pac",
     ],
