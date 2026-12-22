@@ -33,7 +33,7 @@ raises an IBI, and B reads it with a private read. B checks the PEC, then the
 header fields, then every byte of the control message. The packet sequence bits
 are not compared: a one-packet message may start at any sequence number.
 
-The backend that lets A's server drive the AST10x0 controller is
+The backend that lets A's server drive the AST1060 controller is
 [`product/ast1060/chip/backend/i3c`](../../../chip/backend/i3c), which implements the
 `I3cTarget` facade over the driver in
 [`product/ast1060/chip/peripherals/i3c`](../../../chip/peripherals/i3c).
@@ -60,7 +60,7 @@ AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_h
   //product/ast1060/tests/mctp/control_pair_i3c:mctp_control_pair_i3c_test
 ```
 
-The target carries the `hardware` tag and the default `moderate` timeout of 300
+The test carries the `hardware` tag and the default `moderate` timeout of 300
 s. A run takes about 75 to 105 s. Add `--nocache_test_results` when a result
 must come from the board, because bazel otherwise returns a cached pass. The
 test is incompatible with QEMU, which does not model I3C.

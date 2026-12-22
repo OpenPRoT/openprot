@@ -1,6 +1,6 @@
 # MCTP control responder images
 
-Two AST10x0 images run the `services/mctp/control` responder: one in QEMU
+Two AST1060 images run the `services/mctp/control` responder: one in QEMU
 against a fake MCTP server, one on hardware against a BMC.
 
 ## QEMU image

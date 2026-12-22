@@ -2,7 +2,7 @@
 
 At this time, OpenPRoT examples support the AST1060 Test Harness board.
 
-The Customer EVB for the AST1060 is not specifically supported at this time, but is not necessarily incompatible with this firwmare.
+The Customer EVB for the AST1060 is not specifically supported at this time, but is not necessarily incompatible with this firmware.
 
 ## Test Harness Board
 
@@ -10,8 +10,8 @@ The Test Harness board is an ASpeed developed board for testing purposes, and is
 
 ### Features
 
-* Two SoC daughter cards, each of which consists of
-  * An ASPeed AST1060 SoC
+* Two daughter cards, each of which consists of
+  * An ASPeed AST1060
   * A SPI NOR part
   * Headers to control SRST# and FWSPICK
   * Additional support logic
@@ -32,12 +32,12 @@ To begin, orient the board with the DB-9 connectors facing you.
 
 GPIO connections should be as follows:
 
-| Raspberry Pi Pin | Target Device | Target Pin     |
-|------------------|---------------|----------------|
-| 27               | A             | SRST (PIN1)    |
-| 18               | A             | FWSPICK (PIN2) |
-| 17               | B             | SRST (PIN1)    |
-| 24               | B             | FWSPICK (PIN2) |
+| Raspberry Pi Pin | AST1060 Device | AST1060 Pin    |
+|------------------|----------------|----------------|
+| 27               | A              | SRST (PIN1)    |
+| 18               | A              | FWSPICK (PIN2) |
+| 17               | B              | SRST (PIN1)    |
+| 24               | B              | FWSPICK (PIN2) |
 
 For I2C communication, connect pins 1 and 2 of J15. This links I2C2 between the devices.
 
@@ -45,7 +45,7 @@ Connect both UARTs to the Pi. Either use a USB to Serial adapter, or use a USB U
 
 ### Manual Execution
 
-To manually run tests on the target devices, the uart_test_exec.py script is run on the Pi. By default it targets device A (on the left side of the board) but with command line arguments it can also target device B. Passing the script the UART to use and binary, it will reset the device and upload the binary. It is possible to feed in the ELF binary as well to ensure that Pigweed tokens are decoded on the fly.
+To manually run tests on the devices, the uart_test_exec.py script is run on the Pi. By default it uses device A (on the left side of the board) but with command line arguments it can also use device B. Passing the script the UART to use and binary, it will reset the device and upload the binary. It is possible to feed in the ELF binary as well to ensure that Pigweed tokens are decoded on the fly.
 
 ### Automation
 

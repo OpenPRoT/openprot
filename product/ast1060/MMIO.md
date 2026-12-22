@@ -1,9 +1,9 @@
-# AST10x0 MMIO Policy
+# AST1060 MMIO Policy
 
-This file adds the AST10x0 rules to the general
+This file adds the AST1060 rules to the general
 [MMIO policy](../../docs/src/design/mmio.md). Read that first: the invariants,
 the prohibited patterns, and the "added lines are held to the policy" rule apply
-here unchanged. This file only says where the boundary is on AST10x0, what the
+here unchanged. This file only says where the boundary is on AST1060, what the
 legacy code looks like, and how the checks run.
 
 ## Boundary
@@ -36,7 +36,7 @@ impl GpioRegisters {
 }
 ```
 
-Specific to this target:
+Specific to this chip:
 
 - `Pac::steal()` is allowed only in `chip/entry.rs` (`jtag_init`), before the
   kernel runs, with a `SAFETY` comment.
@@ -49,7 +49,7 @@ Specific to this target:
 
 ## Ownership
 
-The target form is one owned token per peripheral (`Peripherals::take()` guarded
+The intended form is one owned token per peripheral (`Peripherals::take()` guarded
 by an atomic flag, `unsafe steal()` as the escape hatch), as in embassy-stm32,
 embassy-nrf and esp-hal. It does not exist yet (#756). Until it does:
 
@@ -67,7 +67,7 @@ The SCU (pinmux, clocks, resets, write-protect unlock) is shared by many
 drivers. Do not hold several long-lived `ScuRegisters` values. The shared-access
 design is tracked in #757.
 
-## Invariants specific to AST10x0
+## Invariants specific to AST1060
 
 - **Hardware protocol.** SCU write-protected registers need the unlock key
   `0x1688_A8A8` written to `SCU000` first.
@@ -115,7 +115,7 @@ pub fn into_pull_down_input(self, regs: &GpioRegisters) -> Pin<Input<PullDown>> 
 // Bad: constructor that asks the caller to promise exclusivity.
 let dev = unsafe { HaceDevice::new_global(|_| core::hint::spin_loop()) };
 
-// Good (target form): ownership is proven by moving the token in.
+// Good (intended form): ownership is proven by moving the token in.
 let dev = HaceDevice::new(peripherals.hace, |_| core::hint::spin_loop());
 ```
 

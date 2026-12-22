@@ -16,7 +16,7 @@ the minimum, mean and maximum cycles of one run. The line `empty_batch` is the
 cost of the two DWT reads around a run (3 cycles).
 
 The test takes no I3C interrupt (its `i3c2_irq` handler does nothing) and needs
-no second board, so it measures register cost and not interrupt latency. For
+no second device, so it measures register cost and not interrupt latency. For
 that, see `tests/latency/`.
 
 Run: `bazel test --config=ast1060_test_harness //product/ast1060/tests/peripherals/i3c/i3c_reg_cost:i3c_reg_cost_test`

@@ -1,4 +1,4 @@
-# AST10x0 I3C init smoke test
+# AST1060 I3C init smoke test
 
 Mirrors `tests/peripherals/i2c/i2c_init`. Brings up the I3C controller via the
 `ast1060_peripherals::i3c` driver (ported from `aspeed-rust/src/i3c/`; see

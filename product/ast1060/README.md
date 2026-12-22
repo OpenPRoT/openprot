@@ -1,13 +1,17 @@
-# AST10x0 Pigweed Target
+# AST1060
 
-Pigweed kernel target for the AST10x0 platform.
+Firmware for the ASPEED AST1060 chip, on the Pigweed kernel. This directory is
+the AST1060 product class. "Terminology" in
+[`docs/src/architecture.md`](../../docs/src/architecture.md) defines "product"
+and "chip".
 
 ## Products
 
 `chip/` holds the code that every product uses, such as the entry code, the
 console, the peripheral drivers and the service backends. Each product has a
 directory here, which defines its Bazel platform, and a config in the root
-`.bazelrc`, which builds for that platform and runs the tests on the product.
+`.bazelrc`, which builds for that Bazel platform and runs the tests on the
+product.
 
 | Directory       | Config                 | Runs on                                                  |
 | --------------- | ---------------------- | -------------------------------------------------------- |
@@ -21,20 +25,20 @@ config selects, or the test harness's image without a config.
 
 ## Building
 
-Build all targets under the AST10x0 tree with:
+Build everything in the AST1060 class with:
 
 ```console
 bazel build //product/ast1060/...
 ```
 
-Run the AST10x0 test targets with:
+Run the AST1060 tests with:
 
 ```console
 bazel test //product/ast1060/...
 ```
 
-This builds the AST10x0 test targets and any required dependencies. Firmware-
-backed tests are skipped unless a runner is configured.
+This builds the AST1060 tests and any required dependencies. Firmware-backed
+tests are skipped unless a runner is configured.
 
 ## MMIO Policy
 
@@ -44,7 +48,7 @@ invariants, and how CI checks them.
 
 ## Running Tests Under QEMU
 
-Run the full AST10x0 test suite under QEMU with:
+Run the full AST1060 test suite under QEMU with:
 
 ```console
 bazel test --config=ast1060_qemu //product/ast1060/...
@@ -63,8 +67,8 @@ bazel test --config=ast1060_qemu --verbose_failures //product/ast1060/...
 
 ## Running Tests On Hardware
 
-Run the AST10x0 tests on a physical AST1060 EVB attached to a Raspberry Pi
-test fixture with:
+Run the AST1060 tests on the Test Harness board, attached to a Raspberry Pi test
+fixture, with:
 
 ```console
 AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_harness //product/ast1060/tests/...
@@ -106,8 +110,8 @@ AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test \
 
 ## Notes
 
-- `bazel build //product/ast1060/...` builds all targets under the AST10x0 tree.
-- `bazel test //product/ast1060/...` builds the AST10x0 test targets and any
-  required dependencies, but skips bare-metal test execution.
-- `bazel test --config=ast1060_qemu //product/ast1060/...` executes the AST10x0
+- `bazel build //product/ast1060/...` builds everything in the AST1060 class.
+- `bazel test //product/ast1060/...` builds the AST1060 tests and any required
+  dependencies, but skips bare-metal test execution.
+- `bazel test --config=ast1060_qemu //product/ast1060/...` executes the AST1060
   system-image tests under QEMU.

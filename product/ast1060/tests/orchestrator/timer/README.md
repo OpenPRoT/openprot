@@ -1,6 +1,6 @@
 # Timer QEMU test
 
-This test runs on an emulated AST10x0 (under QEMU) and checks that the
+This test runs on an emulated AST1060 (under QEMU) and checks that the
 orchestrator's timer bookkeeping, [`TimerManager`](../../../../../services/orchestrator/timer/src/lib.rs),
 works with the real system clock and the kernel's wait call.
 
@@ -70,7 +70,7 @@ bazelisk test --config=ast1060_qemu \
   //product/ast1060/tests/orchestrator/timer:timer_test --test_output=all
 ```
 
-Other build targets in this folder:
+Other Bazel targets in this folder:
 
 - `:timer` — the bootable image.
 - `:timer_test` — runs that image in QEMU (the command above).

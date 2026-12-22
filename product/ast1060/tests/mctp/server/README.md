@@ -1,8 +1,8 @@
 # MCTP Server Hardware Test
 
-This test runs the MCTP echo flow between two physical AST1060 EVBs connected
-over I2C. One board acts as the MCTP server + requester; the other acts as the
-peer server + responder. Both boards flash, boot, and exchange echo packets
+This test runs the MCTP echo flow between the two AST1060 devices of the Test
+Harness, connected over I2C. One device acts as the MCTP server + requester; the
+other acts as the peer server + responder. Both flash, boot, and exchange echo packets
 simultaneously. The test runs indefinitely or until timeout. There is currently
 no success or failure case other than inspecting the logging behaviour.
 
@@ -10,10 +10,11 @@ no success or failure case other than inspecting the logging behaviour.
 
 ### Hardware
 
-- Two AST1060 EVBs wired I2C bus-to-bus (Bus 2 on each board)
-- A Raspberry Pi acting as the test fixture, connected to both boards via:
-  - Two USB-to-UART adapters (`/dev/ttyUSB0` for board A, `/dev/ttyUSB1` for board B)
-  - GPIO lines for SRST and FWSPICK on each board (see `pi_config.toml`)
+- The AST1060 Test Harness, with its two devices wired I2C bus-to-bus (Bus 2 on
+  each device)
+- A Raspberry Pi acting as the test fixture, connected to both devices via:
+  - Two USB-to-UART adapters (`/dev/ttyUSB0` for device A, `/dev/ttyUSB1` for device B)
+  - GPIO lines for SRST and FWSPICK on each device (see `pi_config.toml`)
 
 ### Pi software
 
@@ -89,18 +90,18 @@ bazel test \
 Replace `<pi-hostname>` with the hostname or IP address of your Pi fixture.
 
 The `--test_output=streamed` flag lets you watch the UART output from both
-boards in real time as the test runs. The test has no pass/fail sentinel and
+devices in real time as the test runs. The test has no pass/fail sentinel and
 runs until you interrupt it with `Ctrl-C` or until Bazel's `eternal` timeout
 (3600 seconds) is reached.
 
 ### What happens when you run it
 
-1. Bazel builds the firmware images for both boards.
+1. Bazel builds the firmware images for both devices.
 2. `test_runner.py` on your workstation acquires an exclusive lock on the Pi
    (`/tmp/ast1060_evb.lock`) so that concurrent test runs from other users do
    not interfere.
 3. The firmware binaries and `pi_test_runner.py` are SCP'd to the Pi.
-4. `pi_test_runner.py` sequences the GPIO lines on each board to enter UART
+4. `pi_test_runner.py` sequences the GPIO lines on each device to enter UART
    bootloader mode, uploads the firmware, then streams raw UART bytes back to
    your workstation.
 5. UART output is detokenized on the host machine (log messages are decoded
@@ -150,17 +151,17 @@ GPIO pin assignments and serial port paths are defined in
 
 ```toml
 [gpio]
-srst_pin = 27       # BCM pin connected to board A SRST
-fwspick_pin = 18    # BCM pin connected to board A FWSPICK
+srst_pin = 27       # BCM pin connected to device A SRST
+fwspick_pin = 18    # BCM pin connected to device A FWSPICK
 
 [uart]
-serial_port = "/dev/ttyUSB0"   # Board A serial port
+serial_port = "/dev/ttyUSB0"   # Device A serial port
 baudrate = 115200
 
 [device_b]
-srst_pin = 17       # BCM pin connected to board B SRST
-fwspick_pin = 24    # BCM pin connected to board B FWSPICK
-serial_port = "/dev/ttyUSB1"   # Board B serial port
+srst_pin = 17       # BCM pin connected to device B SRST
+fwspick_pin = 24    # BCM pin connected to device B FWSPICK
+serial_port = "/dev/ttyUSB1"   # Device B serial port
 ```
 
 If your Pi wiring differs, edit `pi_config.toml` before running the test.

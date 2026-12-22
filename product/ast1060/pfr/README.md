@@ -1,9 +1,9 @@
 <!-- Licensed under the Apache-2.0 license -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# AST10x0 PFR Crate (`ast1060_pfr`)
+# AST1060 PFR Crate (`ast1060_pfr`)
 
-This crate provides the AST10x0 PFR (Platform Firmware Resilience) building
+This crate provides the AST1060 PFR (Platform Firmware Resilience) building
 blocks. Its current public surface is [`SwmbxCtrl`](./swmbx_ctrl.rs), the
 in-memory controller for the **software mailbox** (swmbx).
 
@@ -231,7 +231,7 @@ host master.
 (`buffer_base`) and reaches it through `SharedRegion<T>`, a thin wrapper that does
 **volatile** reads/writes through a `NonNull<T>`.
 
-Why this exists: on the target, the buffer is a fixed physical/SRAM region shared
+Why this exists: on the chip, the buffer is a fixed physical/SRAM region shared
 with other masters, so the controller must reference it by address rather than
 own it.
 
@@ -329,7 +329,7 @@ ctrl.send_stop(0)?;
 ## 10. Build & test
 
 ```sh
-# Build the (target-only) library
+# Build the (chip-only) library
 bazel build //product/ast1060/pfr:pfr
 
 # Run the host unit tests

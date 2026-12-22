@@ -1,4 +1,4 @@
-# AST10x0 SMC Test Package
+# AST1060 SMC Test Package
 
 This package is now a compatibility layer and shared helper location.
 
@@ -23,13 +23,13 @@ The parent package (`//product/ast1060/tests/smc`) keeps only:
 Use these subpackage labels as canonical:
 
 - Read flow image: `//product/ast1060/tests/smc/read:smc_read_test`
-- Read flow runnable EVB test: `//product/ast1060/tests/smc/read:smc_read_evb_test`
+- Read flow runnable Test Harness test: `//product/ast1060/tests/smc/read:smc_read_evb_test`
 - DMA IRQ flow image: `//product/ast1060/tests/smc/dma_irq:smc_irq_test`
-- DMA IRQ flow runnable EVB test: `//product/ast1060/tests/smc/dma_irq:smc_irq_evb_test`
+- DMA IRQ flow runnable Test Harness test: `//product/ast1060/tests/smc/dma_irq:smc_irq_evb_test`
 
 Legacy compatibility aliases in this package resolve to the same targets.
 
-## Run on AST1060 EVB
+## Run on the Test Harness
 
 Read flow:
 

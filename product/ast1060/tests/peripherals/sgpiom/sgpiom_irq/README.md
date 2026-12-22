@@ -1,7 +1,7 @@
 <!-- Licensed under the Apache-2.0 license -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# AST10x0 SGPIOM Interrupt Configuration Test (`sgpiom_irq`)
+# AST1060 SGPIOM Interrupt Configuration Test (`sgpiom_irq`)
 
 Real-hardware test image that exercises the SGPIOM interrupt configuration path
 end-to-end through the OpenPRoT microkernel **wait-on-object** model — the same
@@ -9,7 +9,7 @@ model the EarlGrey GPIO driver documents, where interrupts are delivered to
 userspace via syscalls rather than in-driver ISR callbacks.
 
 This is **not** a QEMU test: `sgpiom_irq_test` is tagged `hardware` and is marked
-incompatible with the QEMU product. It must run on a real AST1060 board.
+incompatible with the QEMU product. It must run on the Test Harness.
 
 ## What it does
 
