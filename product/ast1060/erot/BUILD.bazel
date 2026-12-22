@@ -1,11 +1,10 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
 
 filegroup(
     name = "system_config",
@@ -45,14 +44,12 @@ rust_binary(
     ],
 )
 
-# The flashable eRoT: `bazel build //product/ast1060/erot:erot` (with the
-# hardware platform config) emits both the ELF and the raw .bin that goes
-# to the AST1060's SPI NOR at offset 0 — the flash layout is exactly what
-# system.json5 declares.
-system_image(
+# The flashable eRoT: `bazel build //product/ast1060/erot:erot_test_harness`
+# emits both the ELF and the raw .bin that goes to the AST1060's SPI NOR at
+# offset 0 — the flash layout is exactly what system.json5 declares.
+ast1060_system_image(
     name = "erot",
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,

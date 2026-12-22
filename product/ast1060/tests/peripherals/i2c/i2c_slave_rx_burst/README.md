@@ -27,15 +27,15 @@ their UARTs yourself, with no Bazel invocation on the Pi at all.
 ## 1. Build the images
 
 ```
-bazelisk build --config=k_ast1060_evb \
+bazelisk build --config=ast1060_test_harness \
     //product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst:master \
     //product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst:i2c_slave_rx_burst
 ```
 
 This produces, under `bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/`:
 
-- `master.bin` / `master.elf` — device A (the burst master)
-- `i2c_slave_rx_burst.bin` / `i2c_slave_rx_burst.elf` — device B (the i2c_server + slave client)
+- `master_test_harness.bin` / `master_test_harness.elf` — device A (the burst master)
+- `i2c_slave_rx_burst_test_harness.bin` / `i2c_slave_rx_burst_test_harness.elf` — device B (the i2c_server + slave client)
 
 The `.bin` is what gets uploaded to a board. The `.elf` is only read for its
 `pw_tokenizer` tokens, so logs print as words instead of `$<base64>`.
@@ -47,10 +47,10 @@ present), plus the files that actually talk to the hardware:
 
 ```
 scp \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master.bin \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master.elf \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst.bin \
-    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst.elf \
+    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master_test_harness.bin \
+    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/master_test_harness.elf \
+    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst_test_harness.bin \
+    bazel-bin/product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst/i2c_slave_rx_burst_test_harness.elf \
     product/ast1060/test_harness/pi_test_runner.py \
     <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
 scp -r product/ast1060/test_harness/pw_tokenizer <pi-user>@<pi-hostname>:~/i2c_slave_rx_burst/
@@ -64,13 +64,13 @@ nothing installed beyond `pyserial`.
 ```
 ssh <pi-user>@<pi-hostname>
 cd ~/i2c_slave_rx_burst
-python3 pi_test_runner.py /dev/ttyUSB0 master.bin \
+python3 pi_test_runner.py /dev/ttyUSB0 master_test_harness.bin \
     --srst-pin 23 --fwspick-pin 18 \
-    --slave-firmware i2c_slave_rx_burst.bin \
+    --slave-firmware i2c_slave_rx_burst_test_harness.bin \
     --slave-uart-device /dev/ttyUSB1 \
     --slave-srst-pin 25 --slave-fwspick-pin 24 \
     --baudrate 115200 \
-    --elf master.elf --elf i2c_slave_rx_burst.elf
+    --elf master_test_harness.elf --elf i2c_slave_rx_burst_test_harness.elf
 ```
 
 The pin numbers and serial ports above are the defaults in
@@ -81,11 +81,11 @@ Passing `--slave-firmware` puts `pi_test_runner.py` into paired two-device
 mode (the same mode `system_image_test`'s `slave_image` attribute drives). It:
 
 1. Flashes device A first (SRST low, drain stale UART bytes, FWSPICK high,
-   SRST high; wait for the bootloader's ready byte; upload `master.bin`) and
+   SRST high; wait for the bootloader's ready byte; upload `master_test_harness.bin`) and
    starts streaming its UART. Device A is flashed first so it is already
    running — and already past its `ARM_DELAY_SPINS` wait for device B to
    boot — rather than joining late and missing the start of the burst.
-2. Flashes device B the same way with `i2c_slave_rx_burst.bin`, and starts
+2. Flashes device B the same way with `i2c_slave_rx_burst_test_harness.bin`, and starts
    streaming its UART.
 3. Streams both boards' UART output, interleaved, detokenized against the
    `.elf`s passed to `--elf`, until each board emits `TEST_RESULT:PASS` or
@@ -96,7 +96,7 @@ The process exits 0 only if both boards reported PASS.
 ## What `bazel test` does instead
 
 ```
-bazelisk test --config=k_ast1060_evb \
+bazelisk test --config=ast1060_test_harness \
     --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> \
     //product/ast1060/tests/peripherals/i2c/i2c_slave_rx_burst:i2c_slave_rx_burst_test
 ```

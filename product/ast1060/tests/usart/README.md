@@ -52,14 +52,14 @@ The test instantiates two processes:
 ### Run the Test
 
 ```bash
-# Run with virt_ast10x0 platform config
-bazelisk test //product/ast1060/tests/usart:usart_test --config=virt_ast10x0
+# Run with ast1060_qemu platform config
+bazelisk test //product/ast1060/tests/usart:usart_test --config=ast1060_qemu
 
 # With verbose/streamed output
-bazelisk test //product/ast1060/tests/usart:usart_test --config=virt_ast10x0 --test_output=streamed
+bazelisk test //product/ast1060/tests/usart:usart_test --config=ast1060_qemu --test_output=streamed
 
 # Show all test output
-bazelisk test //product/ast1060/tests/usart:usart_test --config=virt_ast10x0 --test_output=all
+bazelisk test //product/ast1060/tests/usart:usart_test --config=ast1060_qemu --test_output=all
 ```
 
 ### Expected Output
@@ -134,7 +134,7 @@ If Bazel build fails with incompatibility error:
 ```
 ERROR: Target is incompatible and cannot be built
 ```
-**Solution**: Use `--config=virt_ast10x0` to set the correct platform.
+**Solution**: Use `--config=ast1060_qemu` to set the correct platform.
 
 ### QEMU Timeout
 

@@ -56,7 +56,7 @@ Two AST1060 devices wired I3C bus-to-bus on bus 2, the same wiring
 ## Running
 
 ```sh
-AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb \
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_harness \
   //product/ast1060/tests/mctp/control_pair_i3c:mctp_control_pair_i3c_test
 ```
 

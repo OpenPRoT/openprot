@@ -1,12 +1,12 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image", "system_image_test")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "flash_system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "flash_system_image_test")
 
 filegroup(
     name = "system_config",
@@ -74,10 +74,9 @@ rust_binary(
     ],
 )
 
-system_image(
+ast1060_system_image(
     name = "smc_spi1_read_test",
     kernel = ":target_spi1",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -90,7 +89,7 @@ system_image_test(
     image = ":smc_spi1_read_test",
     tags = ["hardware"],
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
@@ -114,10 +113,9 @@ alias(
     visibility = ["//visibility:public"],
 )
 
-system_image(
+ast1060_system_image(
     name = "smc_read_test",
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -130,7 +128,7 @@ system_image_test(
     image = ":smc_read_test",
     tags = ["hardware"],
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
@@ -146,7 +144,7 @@ rust_binary_no_panics_test(
 # selects backed by distinctly-filled images (CS0 = 0x11, CS1 = 0x22) so a
 # read/DMA dump reveals which CS the firmware decoded. The current test pins
 # cs0: None, collapsing CS1 to 0x8000_0000, so it reads out 0x22 (CS1).
-#   bazelisk run --config=virt_ast10x0 //product/ast1060/tests/smc/read:smc_read_qemu_test
+#   bazelisk run --config=ast1060_qemu //product/ast1060/tests/smc/read:smc_read_qemu_test
 flash_system_image_test(
     name = "smc_read_qemu_test",
     cs0_fill = 0x11,

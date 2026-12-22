@@ -53,7 +53,7 @@ manifest_hw_claim_test = rule(
     a QEMU/on-device image: every call site must pass
     `target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]` (`target_compatible_with`
     is a built-in attribute, so this rule can't default it itself) — otherwise a
-    `--platforms=//product/ast1060/chip:ast10x0` run tries to execute it through the embedded test runner
+    `--platforms=//product/ast1060/test_harness` run tries to execute it through the embedded test runner
     anyway, which fails trying to detokenize this test's own launcher script as a device image.
     """,
 )

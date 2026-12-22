@@ -19,19 +19,19 @@ no separate hardware-only test targets exist.
 ### QEMU (no hardware required)
 
 ```
-bazel test --config=virt_ast10x0 //product/ast1060/tests/...
+bazel test --config=ast1060_qemu //product/ast1060/tests/...
 ```
 
 ### Physical AST1060 EVB via Raspberry Pi SSH fixture
 
 ```
-AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
+AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> bazel test --config=ast1060_test_harness //product/ast1060/tests/...
 ```
 
 or inline without modifying the shell environment:
 
 ```
-bazel test --config=k_ast1060_evb --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> //product/ast1060/tests/...
+bazel test --config=ast1060_test_harness --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> //product/ast1060/tests/...
 ```
 
 Key-based SSH auth is required (`ssh-copy-id <user>@<pi-host>`). The Pi runs

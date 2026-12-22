@@ -182,14 +182,14 @@
       ]
     },
     {
-      "name": "ast10x0_qemu_tests",
+      "name": "ast1060_qemu_tests",
       "build_config": {
-        "name": "ast10x0_qemu_tests_config",
+        "name": "ast1060_qemu_tests_config",
         "description": "Run AST10x0 QEMU-based tests",
         "build_type": "bazel",
         "args": [
           "--keep_going",
-          "--config=virt_ast10x0",
+          "--config=ast1060_qemu",
           "--test_tag_filters=-hardware,-do_not_run_test",
           "--test_output=errors"
         ],
@@ -214,7 +214,7 @@
           "--cache_test_results=no",
           "--keep_going",
           "--test_output=errors",
-          "--config=k_ast1060_evb"
+          "--config=ast1060_test_harness"
         ],
         "driver_options": {
           "@type": "pw.build.proto.BazelDriverOptions",
@@ -325,7 +325,7 @@
         "earlgrey_qemu_tests",
         "caliptra_emulator_tests",
         "wildcard_build",
-        "ast10x0_qemu_tests"
+        "ast1060_qemu_tests"
       ],
       "analyzers": [
         "zero_test_audit"
@@ -336,7 +336,7 @@
       "description": "Workflow for checking upstream pigweed compatibility",
       "builds": [
         "ci_tests",
-        "ast10x0_qemu_tests",
+        "ast1060_qemu_tests",
         "caliptra_emulator_tests",
         "earlgrey_verilator_tests"
       ]

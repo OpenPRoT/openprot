@@ -2,12 +2,58 @@
 # SPDX-License-Identifier: Apache-2.0
 """Common definitions used by all ast10x0 targets."""
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo", "system_image")
 
 TARGET_COMPATIBLE_WITH = select({
     "//product/ast1060/chip:target_ast10x0": [],
     "//conditions:default": ["@platforms//:incompatible"],
 })
+
+# The products of the class. Each is a directory of this name, whose BUILD file
+# calls `ast1060_product`.
+PRODUCTS = [
+    "qemu",
+    "test_harness",
+]
+
+# The product whose image `:<name>` is in a build that is not for a product,
+# such as a build for the build machine.
+_DEFAULT_PRODUCT = "test_harness"
+
+def ast1060_system_image(name, visibility = None, tags = None, **kwargs):
+    """Defines a Pigweed `system_image` for each product.
+
+    `<name>_<product>` is the image built for the product's Bazel platform.
+    `<name>` is the image of the product the build is for, or the test
+    harness's in a build that is not for a product. A wildcard build only
+    builds `<name>`.
+
+    Args:
+        name: Name of the image.
+        visibility: Visibility of the targets.
+        tags: Tags of the targets.
+        **kwargs: Arguments of `system_image`.
+    """
+    for product in PRODUCTS:
+        system_image(
+            name = "{}_{}".format(name, product),
+            platform = "//product/ast1060/" + product,
+            tags = (tags or []) + ["manual"],
+            visibility = visibility,
+            **kwargs,
+        )
+
+    images = {
+        "//product/ast1060/{}:product".format(product): ":{}_{}".format(name, product)
+        for product in PRODUCTS
+    }
+    images["//conditions:default"] = ":{}_{}".format(name, _DEFAULT_PRODUCT)
+    native.alias(
+        name = name,
+        actual = select(images),
+        tags = tags,
+        visibility = visibility,
+    )
 
 def _system_image_test_impl(ctx):
     image_info = ctx.attr.image[SystemImageInfo]

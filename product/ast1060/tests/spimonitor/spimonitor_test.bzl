@@ -1,9 +1,10 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image", "system_image_test")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//product/ast1060:defs.bzl", "ast1060_system_image")
 
 def spimonitor_test(index, target_compatible_with):
     target_name = "target_spim{}".format(index)
@@ -31,10 +32,9 @@ def spimonitor_test(index, target_compatible_with):
         ],
     )
 
-    system_image(
+    ast1060_system_image(
         name = image_name,
         kernel = ":" + target_name,
-        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":system_config",
         tags = ["kernel"],
         target_compatible_with = target_compatible_with,
@@ -47,7 +47,7 @@ def spimonitor_test(index, target_compatible_with):
         image = ":" + image_name,
         tags = ["hardware"],
         target_compatible_with = select({
-            "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+            "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
             "//conditions:default": [],
         }),
         visibility = ["//visibility:public"],
@@ -82,10 +82,9 @@ def spimonitor_setup_all(target_compatible_with):
         ],
     )
 
-    system_image(
+    ast1060_system_image(
         name = "setup_all_spim_image",
         kernel = ":setup_all_spim",
-        platform = "//product/ast1060/chip:ast10x0",
         system_config = ":system_config",
         tags = ["kernel"],
         target_compatible_with = target_compatible_with,

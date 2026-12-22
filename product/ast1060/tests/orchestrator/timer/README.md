@@ -66,7 +66,7 @@ This test recreates that wait loop and confirms each part behaves.
 ## Running it
 
 ```sh
-bazelisk test --config=virt_ast10x0 \
+bazelisk test --config=ast1060_qemu \
   //product/ast1060/tests/orchestrator/timer:timer_test --test_output=all
 ```
 

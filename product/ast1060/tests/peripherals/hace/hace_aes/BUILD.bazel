@@ -1,25 +1,24 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image", "system_image_test")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
 
-system_image(
+ast1060_system_image(
     name = "hace_aes",
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     userspace = False,
 )
 
 # HARDWARE-ONLY. Unlike hace_sha256, this test is tagged `hardware` so it runs
-# only on the physical AST1060 EVB (`--config=k_ast1060_evb`) and is excluded
-# from the QEMU config (`--config=virt_ast10x0` filters `-hardware`). Reason
+# only on the physical AST1060 EVB (`--config=ast1060_test_harness`) and is excluded
+# from the QEMU config (`--config=ast1060_qemu` filters `-hardware`). Reason
 # (goal.md §2.5, root-caused via stop-and-instrument): the upstream QEMU aspeed
 # HACE model `hw/misc/aspeed_hace.c` implements hash only — `R_CRYPT_CMD` is a
 # `LOG_UNIMP` stub that sets the completion IRQ without performing AES, so every

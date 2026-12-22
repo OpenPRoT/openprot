@@ -80,7 +80,7 @@ The test runner connects to the Pi over SSH using **key-based authentication**
 
 ```
 bazel test \
-    --config=k_ast1060_evb \
+    --config=ast1060_test_harness \
     --test_env=AST1060_TEST_HARNESS_PI_HOST=<pi-hostname> \
     --test_output=streamed \
     -- //product/ast1060/tests/mctp/server:mctp_server_test

@@ -1,26 +1,25 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image", "system_image_test")
+load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image_test")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
 
-system_image(
+ast1060_system_image(
     name = "hace_sha256",
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     userspace = False,
 )
 
-# Runs on BOTH the QEMU ast1030-evb machine (`--config=virt_ast10x0`, which models
-# the HACE engine) and the physical EVB (`--config=k_ast1060_evb`). No `hardware`
+# Runs on BOTH the QEMU ast1030-evb machine (`--config=ast1060_qemu`, which models
+# the HACE engine) and the physical EVB (`--config=ast1060_test_harness`). No `hardware`
 # or `qemu_only` tag, so it survives both configs' test_tag_filters; standard
-# TARGET_COMPATIBLE_WITH so it builds under the `:qemu` flag too. Mirrors the
+# TARGET_COMPATIBLE_WITH so it builds for the QEMU product too. Mirrors the
 # dual-running pattern in //product/ast1060/tests/ipc/user.
 system_image_test(
     name = "hace_sha256_test",

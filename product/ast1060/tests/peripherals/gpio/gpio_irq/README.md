@@ -20,6 +20,6 @@ The kernel emits `TEST_RESULT:PASS` or `TEST_RESULT:FAIL` at shutdown.
 ## Build
 
 ```sh
-bazelisk build --config=k_ast1060_evb \
+bazelisk build --config=ast1060_test_harness \
   //product/ast1060/tests/peripherals/gpio/gpio_irq:gpio_irq
 ```

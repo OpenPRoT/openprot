@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "system_image_test")
 
 # Two Test Harness devices on I2C bus 2: device A runs the MCTP control
 # responder, device B plays the bus owner and sends it control requests. The
@@ -100,7 +99,7 @@ rust_app(
 )
 
 # Device A: the control responder.
-system_image(
+ast1060_system_image(
     name = "mctp_control_responder_image",
     apps = [
         "//product/ast1060/tests/mctp/server:i2c_server",
@@ -108,7 +107,6 @@ system_image(
         ":mctp_control_responder",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -116,7 +114,7 @@ system_image(
 )
 
 # Device B: the requester.
-system_image(
+ast1060_system_image(
     name = "mctp_control_requester_image",
     apps = [
         "//product/ast1060/tests/mctp/server:i2c_server_peer",
@@ -124,7 +122,6 @@ system_image(
         ":mctp_control_requester",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":peer_system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -134,7 +131,7 @@ system_image(
 # Both boards end the run with a sentinel: B passes once every reply matches,
 # A once it has answered B's closing request. Needs the two devices wired on
 # I2C bus 2.
-# Run with: bazel test --config=k_ast1060_evb //product/ast1060/tests/mctp/control_pair:mctp_control_pair_test
+# Run with: bazel test --config=ast1060_test_harness //product/ast1060/tests/mctp/control_pair:mctp_control_pair_test
 
 system_image_test(
     name = "mctp_control_pair_test",
@@ -143,7 +140,7 @@ system_image_test(
     slave_image = ":mctp_control_requester_image",
     tags = ["hardware"],
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
 )

@@ -1,12 +1,11 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "flash_system_image_test", "system_image_test")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image", "flash_system_image_test", "system_image_test")
 
 filegroup(
     name = "system_config",
@@ -51,10 +50,9 @@ rust_binary(
     ],
 )
 
-system_image(
+ast1060_system_image(
     name = "flash",
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -62,20 +60,20 @@ system_image(
     visibility = ["//visibility:public"],
 )
 
-# Run with: AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=k_ast1060_evb //product/ast1060/tests/flash:flash_evb_test
+# Run with: AST1060_TEST_HARNESS_PI_HOST=<pi_host> bazel test --config=ast1060_test_harness //product/ast1060/tests/flash:flash_evb_test
 system_image_test(
     name = "flash_evb_test",
     image = ":flash",
     tags = ["hardware"],
     target_compatible_with = select({
-        "//product/ast1060:qemu_enabled": ["@platforms//:incompatible"],
+        "//product/ast1060/qemu:product": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
 )
 
 # QEMU seeds erased 64 MiB images on both chip selects and models a w25q512jv.
-#   bazelisk test --config=virt_ast10x0 //product/ast1060/tests/flash:flash_qemu_test
+#   bazelisk test --config=ast1060_qemu //product/ast1060/tests/flash:flash_qemu_test
 flash_system_image_test(
     name = "flash_qemu_test",
     cs0_image = "cs0.img",

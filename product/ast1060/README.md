@@ -2,6 +2,23 @@
 
 Pigweed kernel target for the AST10x0 platform.
 
+## Products
+
+`chip/` holds the code that every product uses, such as the entry code, the
+console, the peripheral drivers and the service backends. Each product has a
+directory here, which defines its Bazel platform, and a config in the root
+`.bazelrc`, which builds for that platform and runs the tests on the product.
+
+| Directory       | Config                 | Runs on                                                  |
+| --------------- | ---------------------- | -------------------------------------------------------- |
+| `qemu/`         | `ast1060_qemu`         | QEMU's `ast1030-evb` machine                             |
+| `test_harness/` | `ast1060_test_harness` | The [AST1060 Test Harness board](test_harness/BOARDS.md) |
+
+`ast1060_system_image` in `defs.bzl` defines a firmware image as one Bazel
+target per product, named `<image>_<product>` after the product's directory.
+`<image>`, with no product in the name, is the image of the product that the
+config selects, or the test harness's image without a config.
+
 ## Building
 
 Build all targets under the AST10x0 tree with:
@@ -30,10 +47,10 @@ invariants, and how CI checks them.
 Run the full AST10x0 test suite under QEMU with:
 
 ```console
-bazel test --config=virt_ast10x0 //product/ast1060/...
+bazel test --config=ast1060_qemu //product/ast1060/...
 ```
 
-The `virt_ast10x0` config launches images under QEMU (`ast1030-evb` machine)
+The `ast1060_qemu` config launches images under QEMU (`ast1030-evb` machine)
 using a local sentinel-based runner. Pass/fail is signalled by the firmware
 writing `TEST_RESULT:PASS` or `TEST_RESULT:FAIL` to UART. See
 `product/ast1060/tests/README.md` for details.
@@ -41,7 +58,7 @@ writing `TEST_RESULT:PASS` or `TEST_RESULT:FAIL` to UART. See
 For more detailed failures:
 
 ```console
-bazel test --config=virt_ast10x0 --verbose_failures //product/ast1060/...
+bazel test --config=ast1060_qemu --verbose_failures //product/ast1060/...
 ```
 
 ## Running Tests On Hardware
@@ -50,7 +67,7 @@ Run the AST10x0 tests on a physical AST1060 EVB attached to a Raspberry Pi
 test fixture with:
 
 ```console
-AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=k_ast1060_evb //product/ast1060/tests/...
+AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test --config=ast1060_test_harness //product/ast1060/tests/...
 ```
 
 Key-based SSH auth to the Pi is required. See `product/ast1060/tests/README.md`
@@ -76,7 +93,7 @@ AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test \
   --cache_test_results=no \
   --keep_going \
   --test_output=errors \
-  --config=k_ast1060_evb \
+  --config=ast1060_test_harness \
   //product/ast1060/tests/...
 ```
 
@@ -92,5 +109,5 @@ AST1060_TEST_HARNESS_PI_HOST=<user>@<pi-host> bazel test \
 - `bazel build //product/ast1060/...` builds all targets under the AST10x0 tree.
 - `bazel test //product/ast1060/...` builds the AST10x0 test targets and any
   required dependencies, but skips bare-metal test execution.
-- `bazel test --config=virt_ast10x0 //product/ast1060/...` executes the AST10x0
+- `bazel test --config=ast1060_qemu //product/ast1060/...` executes the AST10x0
   system-image tests under QEMU.

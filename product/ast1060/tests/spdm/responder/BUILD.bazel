@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
-load("@pigweed//pw_kernel/tooling:system_image.bzl", "system_image")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
-load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH")
+load("//product/ast1060:defs.bzl", "TARGET_COMPATIBLE_WITH", "ast1060_system_image")
 
 # ── System configuration ───────────────────────────────────────────────────────
 
@@ -75,7 +74,7 @@ rust_app(
 
 # ── System image ───────────────────────────────────────────────────────────────
 
-system_image(
+ast1060_system_image(
     name = "spdm_responder_image",
     apps = [
         # TODO: Replace with real MCTP server when hardware transport is integrated
@@ -83,7 +82,6 @@ system_image(
         ":spdm_responder",
     ],
     kernel = ":target",
-    platform = "//product/ast1060/chip:ast10x0",
     system_config = ":system_config",
     tags = ["kernel"],
     target_compatible_with = TARGET_COMPATIBLE_WITH,

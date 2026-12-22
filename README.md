@@ -102,7 +102,7 @@ with `--config`:
 
 ```bash
 bazel run @rules_rust//tools/rust_analyzer:gen_rust_project -- \
-  --config=virt_ast10x0 //product/ast1060/chip/peripherals:peripherals
+  --config=ast1060_qemu //product/ast1060/chip/peripherals:peripherals
 ```
 
 The same applies to Earl Grey:
@@ -126,7 +126,7 @@ in `rust-project.json`. Check, in order:
 
    | Directory               | Config                           |
    |-------------------------|----------------------------------|
-   | `product/ast1060/`      | `--config=virt_ast10x0`          |
+   | `product/ast1060/`      | `--config=ast1060_qemu`          |
    | `product/earlgrey/`     | `--config=earlgrey_silicon`      |
    | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator` |
 
@@ -163,7 +163,7 @@ suggested starting point:
             "--noshow_progress", "--noshow_loading_progress", "--show_result=0",
             "--ui_event_filters=-info,-warning,-debug", "--curses=no", "--color=no",
             "@rules_rust//tools/rust_analyzer:discover_bazel_rust_project", "--",
-            "--bazel_arg=--config=virt_ast10x0"
+            "--bazel_arg=--config=ast1060_qemu"
         ],
         "progressLabel": "bazel",
         "filesToWatch": ["BUILD", "BUILD.bazel", "MODULE.bazel", "*.bzl"]
@@ -172,7 +172,7 @@ suggested starting point:
     "rust-analyzer.numThreads": 4,
     "rust-analyzer.checkOnSave": true,
     "rust-analyzer.check.overrideCommand": [
-        "bazel", "build", "--keep_going", "--config=virt_ast10x0",
+        "bazel", "build", "--keep_going", "--config=ast1060_qemu",
         "--@rules_rust//:error_format=json",
         "--noshow_progress", "--ui_event_filters=-info,-warning,-debug",
         "//product/ast1060/..."
@@ -210,7 +210,7 @@ suggested starting point:
 - `[rust]` formats on save with rustfmt, which the pinned toolchain in `rust-toolchain.toml`
   provides. Run "Format Document" once to confirm it works.
 
-**Use the config for your product.** `--config=virt_ast10x0` appears twice above, in
+**Use the config for your product.** `--config=ast1060_qemu` appears twice above, in
 `discoverConfig` (as `--bazel_arg=--config=...`) and in `check.overrideCommand`. Change both
 to the config for the code you work on, and change the label in `check.overrideCommand` to
 match. The configs are listed in the table in step 3 and defined in `.bazelrc`; for

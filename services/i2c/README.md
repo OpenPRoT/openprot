@@ -152,7 +152,7 @@ target needs it — not fabricated speculatively.
 **Post-demo (not blocking):**
 - ReadRequest event delivery — needed for responder state machines; baseline SPDM
   works via pre-staged TX buffer
-- Hardware EVB testing (`--config=k_ast1060_evb`) — currently QEMU-only
+- Hardware EVB testing (`--config=ast1060_test_harness`) — currently QEMU-only
 
 ## Test matrix
 
@@ -169,7 +169,7 @@ Host tests (`bazel test`, no kernel/QEMU): `//services/i2c/api:i2c_api_test`
 (`dispatch` + `dispatch_slave` + error map),
 `//services/i2c/tests:i2c_loopback_test` (end-to-end client↔server marshalling).
 Full kernel/ARM stack incl. the slave/notification path under
-`--config=virt_ast10x0`.
+`--config=ast1060_qemu`.
 
 ```bash
 # Host only:
@@ -177,7 +177,7 @@ bazelisk test //services/i2c/api:i2c_api_test \
               //services/i2c/server:i2c_server_test \
               //services/i2c/tests:i2c_loopback_test
 
-# Kernel/ARM (requires --config=virt_ast10x0):
-bazelisk build --config=virt_ast10x0 //services/i2c/... \
+# Kernel/ARM (requires --config=ast1060_qemu):
+bazelisk build --config=ast1060_qemu //services/i2c/... \
                //product/ast1060/chip/backend/i2c/...
 ```

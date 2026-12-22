@@ -4,8 +4,8 @@
 
 Stress tests loop forever and only exit on TEST_RESULT:FAIL. This rule
 produces a test target that relies on --run_under to supply the runner,
-exactly like system_image_test. Use the stress_virt_ast10x0 or
-stress_k_ast1060_evb configs which pass --no-timeout to the runner.
+exactly like system_image_test. Use the stress_ast1060_qemu or
+stress_ast1060_test_harness configs which pass --no-timeout to the runner.
 """
 
 load("@pigweed//pw_kernel/tooling:system_image.bzl", "SystemImageInfo")
@@ -36,5 +36,5 @@ stress_image_test = rule(
             cfg = "target",
         ),
     },
-    doc = "Defines a stress test for a system_image. Use with stress_virt_ast10x0 or stress_k_ast1060_evb config.",
+    doc = "Defines a stress test for a system_image. Use with stress_ast1060_qemu or stress_ast1060_test_harness config.",
 )

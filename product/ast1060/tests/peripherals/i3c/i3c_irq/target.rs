@@ -21,7 +21,7 @@
 //! Differences from the reference are panic-hygiene only (Delta D9): `unwrap`s
 //! become `?`/`pw_log`, and `DummyDelay` (a no-op in the reference) is dropped.
 //! Under QEMU this image is build- + `no_panics`-checked; the two-device run is
-//! the `hardware`-tagged `irq_test` (`--config=k_ast1060_evb`).
+//! the `hardware`-tagged `irq_test` (`--config=ast1060_test_harness`).
 
 #![no_std]
 #![no_main]

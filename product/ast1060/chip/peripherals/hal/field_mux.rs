@@ -23,7 +23,7 @@ pub struct RegBatch<B> {
     // `RegBatch`, so the backing allocation is always MAX_REGS wide (196 bytes on thumbv7m) with the
     // unused entries zeroed. Whether they reach the binary is the optimizer's call: at -O1/-O3 the
     // apply loop folds to immediate instructions and nothing lands, but at opt-level=0 — Bazel's
-    // default fastbuild, which `--config=k_ast1060_evb` builds with — the whole table lands plus a
+    // default fastbuild, which `--config=ast1060_test_harness` builds with — the whole table lands plus a
     // runtime loop. Trimming it structurally needs `generic_const_exprs`, dropped deliberately; the
     // waste is bounded at one `scu::route` monomorphization per image until that comes back.
     ops: [FieldWrite; MAX_REGS],

@@ -64,7 +64,7 @@ The kernel loop around this crate (`services/mctp/server-runtime`) is covered
 on QEMU, no board or I2C needed:
 
 ```bash
-bazelisk test --config=virt_ast10x0 //product/ast1060/tests/mctp/multi_protocol:multi_protocol_qemu_test
+bazelisk test --config=ast1060_qemu //product/ast1060/tests/mctp/multi_protocol:multi_protocol_qemu_test
 ```
 
 This is the multi-client case the runtime exists for: one server process

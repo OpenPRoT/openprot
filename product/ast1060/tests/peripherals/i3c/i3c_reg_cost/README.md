@@ -19,4 +19,4 @@ The test takes no I3C interrupt (its `i3c2_irq` handler does nothing) and needs
 no second board, so it measures register cost and not interrupt latency. For
 that, see `tests/latency/`.
 
-Run: `bazel test --config=k_ast1060_evb //product/ast1060/tests/peripherals/i3c/i3c_reg_cost:i3c_reg_cost_test`
+Run: `bazel test --config=ast1060_test_harness //product/ast1060/tests/peripherals/i3c/i3c_reg_cost:i3c_reg_cost_test`
