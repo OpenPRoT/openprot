@@ -54,7 +54,8 @@ fn fail(reason: &'static str) -> ! {
 
 #[process_entry("pldm_fd")]
 fn entry() {
-    let mailbox = MailboxClient::new(handle::MAILBOX);
+    // The buffers of the mailbox server hold 512 bytes of data.
+    let mailbox = MailboxClient::new(handle::MAILBOX).with_max_cm_data_size(512);
     // SAFETY: the system config maps the MCI registers for this process. The
     // kernel uses only the timer registers of the MCI, which this driver
     // does not write.

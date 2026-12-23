@@ -26,9 +26,19 @@ use veer_caliptra_mailbox::Mailbox;
 use veer_caliptra_mailbox_service::{Policy, Server, REQUEST_HEADER_SIZE};
 
 /// Size in bytes of a request buffer or a response buffer for the commands
-/// of the cryptographic mailbox: a header of the service, the largest data
-/// of such a command, and the fields of the command around the data.
-pub const CM_BUFFER_SIZE: usize = REQUEST_HEADER_SIZE + MAX_CMB_DATA_SIZE + 512;
+/// of the cryptographic mailbox that have at most `data` bytes of data: a
+/// header of the service, the data, and the fields of the command around
+/// the data.
+///
+/// The clients of a server with such buffers are made with
+/// `MailboxClient::with_max_cm_data_size(data)`.
+pub const fn cm_buffer_size(data: usize) -> usize {
+    REQUEST_HEADER_SIZE.saturating_add(data).saturating_add(512)
+}
+
+/// Size in bytes of a request buffer or a response buffer for the commands
+/// of the cryptographic mailbox with the largest data, 4096 bytes.
+pub const CM_BUFFER_SIZE: usize = cm_buffer_size(MAX_CMB_DATA_SIZE);
 
 /// Answers the clients of `mailbox`. `wait_group` is the handle of a wait
 /// group of the process, `channels` are the handles of its channel
@@ -41,7 +51,7 @@ pub const CM_BUFFER_SIZE: usize = REQUEST_HEADER_SIZE + MAX_CMB_DATA_SIZE + 512;
 /// response. If `response` is shorter than the response header, every
 /// answer is empty, which a client reads as `ServiceFailed`.
 /// [`CM_BUFFER_SIZE`] is the size for the commands of the cryptographic
-/// mailbox.
+/// mailbox, and [`cm_buffer_size`] the size for those with less data.
 ///
 /// Returns only if setting up or waiting on the wait group fails, after
 /// logging the error.

@@ -9,6 +9,7 @@
 
 #![no_std]
 
+use caliptra_api::mailbox::MAX_CMB_DATA_SIZE;
 use util_ipc::{Instant, IpcHandle, IpcInitiator};
 use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use veer_caliptra_mailbox_service::{
@@ -28,6 +29,7 @@ static ZEROS: [u8; 256] = [0; 256];
 /// The Caliptra mailbox, through the mailbox service.
 pub struct MailboxClient {
     channel: IpcHandle,
+    max_cm_data_size: usize,
 }
 
 impl MailboxClient {
@@ -36,7 +38,18 @@ impl MailboxClient {
     pub const fn new(channel: u32) -> Self {
         Self {
             channel: IpcHandle::new(channel),
+            max_cm_data_size: MAX_CMB_DATA_SIZE,
         }
+    }
+
+    /// Sets the most bytes of data that the service takes in one command of
+    /// the cryptographic mailbox, for a service whose buffers are smaller
+    /// than `veer_caliptra_mailbox_server::CM_BUFFER_SIZE`. The client
+    /// reports it as [`CaliptraMailbox::max_cm_data_size`] and does not
+    /// check a command against it.
+    pub const fn with_max_cm_data_size(mut self, size: usize) -> Self {
+        self.max_cm_data_size = size;
+        self
     }
 }
 
@@ -115,6 +128,10 @@ impl MailboxClient {
 /// empty and one more for each part of bytes whose length is not a multiple
 /// of 4. A `RequestPart::Zeros` counts one for each 64 words.
 impl CaliptraMailbox for MailboxClient {
+    fn max_cm_data_size(&self) -> usize {
+        self.max_cm_data_size
+    }
+
     /// The service answers when the mailbox driver has completed the command
     /// or reached its poll limit.
     fn execute(

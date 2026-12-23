@@ -40,6 +40,7 @@ rust_library(
         ":mailbox_service",
         "//product/caliptra_mcu/chip/peripherals:mailbox",
         "//util/ipc",
+        "@rust_caliptra_crates//:caliptra-api",
         "@rust_crates//:zerocopy",
     ],
 )
