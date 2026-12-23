@@ -1,0 +1,75 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// The Caliptra mailbox server and a client that tests it. Only the server
+// has the Caliptra mailbox and SoC interface registers mapped. The server
+// has a higher priority than its client: see
+// docs/src/design/thread-priorities.md.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "mailbox_service_app",
+      flash_size_bytes: 32768,
+      processes: [
+        {
+          name: "mailbox_server",
+          ram_size_bytes: 0x4000,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            { name: "spdm", type: "channel_handler" },
+            {
+              type: "thread",
+              name: "mailbox_server_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level12",
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "mbox",
+              type: "device",
+              start_address: @MBOX_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
+            },
+          ],
+        },
+        {
+          name: "mailbox_client",
+          ram_size_bytes: 8192,
+          objects: [
+            {
+              name: "mailbox",
+              type: "channel_initiator",
+              handler_process: "mailbox_server",
+              handler_object_name: "spdm",
+            },
+            {
+              type: "thread",
+              name: "mailbox_client_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
