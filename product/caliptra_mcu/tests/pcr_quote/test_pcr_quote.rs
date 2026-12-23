@@ -29,8 +29,8 @@ use openprot_hal_blocking::ecdsa::{
 use openprot_hal_blocking::rng::CryptoRng;
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, ResponsePart};
 use veer_ecdsa::CaliptraEcdsa;
-use veer_mailbox::{Mailbox, MailboxError, ResponsePart};
 use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, PcrQuoteError, NONCE_SIZE};
 use veer_rng::CaliptraRng;
 use veer_sha::CaliptraSha;

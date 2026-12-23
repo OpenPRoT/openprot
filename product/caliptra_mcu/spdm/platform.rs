@@ -61,12 +61,12 @@ use spdm_traits::{
     SpdmPalIoTransport, SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
 use userspace::time::{Clock, Instant, SystemClock};
+use veer_caliptra_mailbox::Mailbox;
 use veer_cmk::{CaliptraKeys, Cmk};
 use veer_dpe::CaliptraDpe;
 use veer_ecdh::{CaliptraEcdh, EcdhContext, CONTEXT_WORDS, EXCHANGE_DATA_SIZE};
 use veer_hkdf::CaliptraHkdf;
 use veer_hmac::CaliptraHmac;
-use veer_mailbox::Mailbox;
 use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_rng::CaliptraRng;
 use veer_sha::{CaliptraSha, Sha384State};

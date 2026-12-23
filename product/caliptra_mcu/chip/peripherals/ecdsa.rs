@@ -46,7 +46,7 @@ use openprot_hal_blocking::ecdsa::{
     EcdsaVerify, Error, ErrorKind, ErrorType, P384PublicKey, P384Signature, PublicKey, Signature,
     P384,
 };
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const ECDSA384_SIGNATURE_VERIFY: u32 = CommandId::ECDSA384_SIGNATURE_VERIFY.0;
 

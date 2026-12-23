@@ -23,9 +23,9 @@
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_cmk::{CaliptraKeys, Cmk, CmkError, HMAC_KEY_SIZE};
 use veer_hmac::{CaliptraHmac, CaliptraHmacError, MAX_DATA_SIZE};
-use veer_mailbox::{Mailbox, MailboxError};
 
 /// Size in bytes of an HMAC-SHA-384 output.
 const MAC_SIZE: usize = 48;

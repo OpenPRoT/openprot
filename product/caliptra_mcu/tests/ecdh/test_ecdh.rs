@@ -24,10 +24,10 @@
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_cmk::{CaliptraKeys, Cmk};
 use veer_ecdh::{CaliptraEcdh, CaliptraEcdhError, EXCHANGE_DATA_SIZE};
 use veer_hmac::CaliptraHmac;
-use veer_mailbox::{Mailbox, MailboxError};
 
 /// Size in bytes of a coordinate of a point.
 const COORDINATE_SIZE: usize = EXCHANGE_DATA_SIZE / 2;

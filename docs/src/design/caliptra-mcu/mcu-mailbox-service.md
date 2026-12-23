@@ -109,7 +109,7 @@ have.
 
 The service sends `VERSION` and `CAPABILITIES` to Caliptra through the
 Caliptra mailbox, which is the mailbox in which the MCU is the requester and
-Caliptra answers. It uses the `veer_mailbox` driver, which polls for the
+Caliptra answers. It uses the `veer_caliptra_mailbox` driver, which polls for the
 response. The SPDM responder of the runtime image also maps the Caliptra
 mailbox and uses it directly, and nothing coordinates the two. Until a
 Caliptra mailbox service owns the mailbox

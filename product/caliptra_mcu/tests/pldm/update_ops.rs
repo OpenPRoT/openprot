@@ -61,7 +61,7 @@ use pldm_update_ids::{
     MANIFEST_IDENTIFIER, RUNTIME_CLASSIFICATION, RUNTIME_IDENTIFIER,
 };
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
-use veer_mailbox::{
+use veer_caliptra_mailbox::{
     auth_manifest_header, AuthManifestCommand, AxiAddr, Mailbox, AUTH_MANIFEST_HEADER_SIZE,
     MAX_AUTH_MANIFEST_SIZE,
 };

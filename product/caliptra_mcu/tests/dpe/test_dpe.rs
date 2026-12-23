@@ -24,8 +24,8 @@ use openprot_hal_blocking::dpe::{
 use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature, PublicKey, Signature};
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_dpe::{CaliptraDpe, CaliptraDpeError};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_sha::CaliptraSha;
 
 /// Selects the key that signs. caliptra-mcu-sw uses the same label for the

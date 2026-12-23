@@ -31,7 +31,7 @@ use openprot_mcu_mbox_api::{firmware_version, DeviceCapabilities, CALIPTRA_CAPAB
 use openprot_mcu_mbox_server::{
     CommandError, Error, Handler, MailboxId, Request, Server, TransportError,
 };
-use veer_mailbox::{Mailbox, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, ResponsePart};
 use veer_mcu_mbox::{MboxMmio, McuMailbox, Status};
 use zerocopy::{FromBytes, IntoBytes};
 

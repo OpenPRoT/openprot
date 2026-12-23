@@ -26,8 +26,8 @@ use caliptra_api::mailbox::{
     CmHashAlgorithm, CmHkdfExpandReq, CmHkdfExpandResp, CmHkdfExtractReq, CmHkdfExtractResp,
     CmKeyUsage, CommandId, MailboxReqHeader, MailboxRespHeader, MAX_CMB_DATA_SIZE,
 };
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::{Cmk, CMK_WORDS};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_HKDF_EXTRACT: u32 = CommandId::CM_HKDF_EXTRACT.0;
 const CM_HKDF_EXPAND: u32 = CommandId::CM_HKDF_EXPAND.0;

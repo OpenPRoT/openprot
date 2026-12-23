@@ -92,7 +92,7 @@ use openprot_hal_blocking::dpe::{
 };
 use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature};
 use openprot_hal_blocking::mldsa::{Mldsa87PublicKey, Mldsa87Signature, Mu};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::{Immutable, IntoBytes, TryFromBytes};
 
 /// The profile of a DPE command, which selects the mailbox command that

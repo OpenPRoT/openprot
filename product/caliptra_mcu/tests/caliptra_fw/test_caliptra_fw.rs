@@ -29,7 +29,7 @@ use caliptra_ss_registers::soc;
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use pw_status::Error;
 use userspace::{entry, syscall};
-use veer_mailbox::{AxiAddr, Mailbox, MailboxError};
+use veer_caliptra_mailbox::{AxiAddr, Mailbox, MailboxError};
 use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Offset in the staging memory of the bundle. On the emulator, the MCU ROM

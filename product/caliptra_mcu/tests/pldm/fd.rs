@@ -26,7 +26,7 @@ use update_ops::UpdateOps;
 use userspace::process_entry;
 use userspace::syscall;
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
-use veer_mailbox::Mailbox;
+use veer_caliptra_mailbox::Mailbox;
 use veer_mci::Mci;
 
 /// A listener timeout of 0 blocks until a message arrives.

@@ -46,8 +46,8 @@ use openprot_hal_blocking::image_auth::{
 };
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_image_auth::{CaliptraImageAuth, CaliptraImageAuthError, MAX_ACTIVATE_IMAGES, MCU_IMAGE};
-use veer_mailbox::{Mailbox, MailboxError};
 use veer_mmio::{Mmio, MmioBlock, Register};
 use veer_pcr_quote::{CaliptraPcrQuote, PcrQuoteEcdsaP384, NONCE_SIZE};
 use veer_sha::CaliptraSha;

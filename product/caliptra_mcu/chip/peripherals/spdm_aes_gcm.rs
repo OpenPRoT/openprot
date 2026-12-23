@@ -37,8 +37,8 @@ use caliptra_api::mailbox::{
     CmAesGcmSpdmEncryptInitResp, CommandId, MailboxReqHeader, MailboxRespHeader,
     CMB_AES_GCM_ENCRYPTED_CONTEXT_SIZE, MAX_CMB_DATA_SIZE,
 };
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::{Cmk, CMK_WORDS};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_AES_GCM_SPDM_ENCRYPT_INIT: u32 = CommandId::CM_AES_GCM_SPDM_ENCRYPT_INIT.0;
 const CM_AES_GCM_SPDM_DECRYPT_INIT: u32 = CommandId::CM_AES_GCM_SPDM_DECRYPT_INIT.0;
