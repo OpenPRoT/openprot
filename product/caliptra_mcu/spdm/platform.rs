@@ -61,7 +61,7 @@ use spdm_traits::{
     SpdmPalIoTransport, SpdmPalMeasurements, SpdmPalRng, SpdmPalSessionCrypto, SPDM_NONCE_LEN,
 };
 use userspace::time::{Clock, Instant, SystemClock};
-use veer_caliptra_mailbox::Mailbox;
+use veer_caliptra_mailbox::CaliptraMailbox;
 use veer_cmk::{CaliptraKeys, Cmk};
 use veer_dpe::CaliptraDpe;
 use veer_ecdh::{CaliptraEcdh, EcdhContext, CONTEXT_WORDS, EXCHANGE_DATA_SIZE};
@@ -122,13 +122,13 @@ const LEAF_LABEL: [u8; 48] = {
 /// The leaf key: the key that the default context of Caliptra's DPE derives
 /// for [`LEAF_LABEL`].
 pub struct LeafKey<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
     /// The handle of the context for the next command.
     handle: Cell<ContextHandle>,
 }
 
 impl<'m> LeafKey<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self {
             mailbox,
             handle: Cell::new(ContextHandle::DEFAULT),
@@ -276,7 +276,7 @@ const HASH_PART: usize = 256;
 /// [`SLOT`] of `store` holds.
 fn first_certificate_hash<S: CertificateStore>(
     store: &mut S,
-    mailbox: &Mailbox,
+    mailbox: &dyn CaliptraMailbox,
 ) -> Option<[u8; SHA384_SIZE]> {
     let mut read = |offset: usize, buf: &mut [u8]| {
         store
@@ -310,7 +310,7 @@ fn first_certificate_hash<S: CertificateStore>(
 /// slot of a HAL certificate store `S`.
 pub struct VeerPal<'m, 's, C: MctpClient, S> {
     transport: MctpPalTransport<'s, C>,
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
     pool: Pool<SLOTS, SLOT_SIZE>,
     store: RefCell<S>,
     key: LeafKey<'m>,
@@ -328,7 +328,7 @@ impl<'m, 's, C: MctpClient, S: CertificateStore> VeerPal<'m, 's, C, S> {
     /// Returns `None` when the chain cannot be read or hashed.
     pub fn new(
         transport: MctpPalTransport<'s, C>,
-        mailbox: &'m Mailbox,
+        mailbox: &'m dyn CaliptraMailbox,
         mut store: S,
         key: LeafKey<'m>,
     ) -> Option<Self> {
