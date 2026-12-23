@@ -157,6 +157,12 @@ impl<'m> CaliptraSha<'m> {
         result
     }
 
+    /// Number of message bytes that one command takes: the limit of the
+    /// mailbox, and at least 1 and at most `MAX_CMB_DATA_SIZE`.
+    fn chunk_size(&self) -> usize {
+        self.mailbox.max_cm_data_size().clamp(1, MAX_CMB_DATA_SIZE)
+    }
+
     /// Starts a computation with no message bytes.
     fn start(&mut self, algorithm: u32) -> Result<State, CaliptraShaError> {
         // The body of CmShaInitReq is the algorithm, the input size and the
@@ -172,8 +178,7 @@ impl<'m> CaliptraSha<'m> {
 
     /// Appends `data` to the message.
     fn update(&mut self, state: &mut State, data: &[u8]) -> Result<(), CaliptraShaError> {
-        // One command takes at most `MAX_CMB_DATA_SIZE` message bytes.
-        for input in data.chunks(MAX_CMB_DATA_SIZE) {
+        for input in data.chunks(self.chunk_size()) {
             // The body of CmShaUpdateReq is the context, the input size and
             // the input. The mailbox driver pads the last word of the input
             // with zeros, which the input size does not count. The response
@@ -236,8 +241,7 @@ impl CaliptraSha<'_> {
         state: &mut ShakeState,
         data: &[u8],
     ) -> Result<(), CaliptraShaError> {
-        // One command takes at most `MAX_CMB_DATA_SIZE` message bytes.
-        for input in data.chunks(MAX_CMB_DATA_SIZE) {
+        for input in data.chunks(self.chunk_size()) {
             // The body of CmShake256UpdateReq is the context, the input size
             // and the input. The request takes the context from a copy,
             // as for `CM_SHA_UPDATE`.

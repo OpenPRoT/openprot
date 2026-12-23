@@ -49,6 +49,7 @@ use core::ptr::with_exposed_provenance;
 
 use caliptra_api::mailbox::{
     ActivateFirmwareReq, CommandId, FirmwareVerifyResp, FirmwareVerifyResult, SetAuthManifestReq,
+    MAX_CMB_DATA_SIZE,
 };
 use caliptra_ss_registers::mbox::bits::{MboxExecute, MboxLock, MboxStatus};
 use caliptra_ss_registers::mbox::regs::Mbox;
@@ -285,6 +286,17 @@ pub trait CaliptraMailbox {
     /// [`MailboxError::RequestTooLarge`], [`MailboxError::Busy`],
     /// [`MailboxError::Unreadable`] and [`MailboxError::NotPermitted`].
     fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError>;
+
+    /// The most bytes of data that this mailbox takes in one command of the
+    /// cryptographic mailbox: Caliptra's limit of 4096, or less for a
+    /// mailbox with smaller buffers.
+    ///
+    /// A driver that can split its data, such as the SHA driver, sends at
+    /// most this much in a command. A command with more data can fail with
+    /// [`MailboxError::RequestTooLarge`].
+    fn max_cm_data_size(&self) -> usize {
+        MAX_CMB_DATA_SIZE
+    }
 
     /// Sends command `cmd`, whose request is in memory that Caliptra reads
     /// over AXI, and waits for its response, as [`execute`](Self::execute)

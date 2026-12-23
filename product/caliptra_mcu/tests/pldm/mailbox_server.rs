@@ -18,7 +18,7 @@ use mailbox_server_codegen::handle;
 use pw_status::Result;
 use userspace::process_entry;
 use veer_caliptra_mailbox::Mailbox;
-use veer_caliptra_mailbox_server::{serve, CM_BUFFER_SIZE};
+use veer_caliptra_mailbox_server::{cm_buffer_size, serve};
 use veer_caliptra_mailbox_service::Policy;
 
 /// The staging memory of the firmware device, as Caliptra has it on its AXI
@@ -41,6 +41,10 @@ const UPDATE: Policy<'_> = Policy {
     send: &[CommandId::ACTIVATE_FIRMWARE.0],
 };
 
+/// Size in bytes of the request buffer and of the response buffer. The
+/// client sends at most 512 bytes of a message in a SHA command.
+const BUFFER_SIZE: usize = cm_buffer_size(512);
+
 #[process_entry("mailbox_server")]
 fn entry() -> Result<()> {
     // SAFETY: the system config maps the registers for this process, and
@@ -51,7 +55,7 @@ fn entry() -> Result<()> {
         handle::WG,
         [handle::UPDATE],
         &[UPDATE],
-        &mut [0; CM_BUFFER_SIZE],
-        &mut [0; CM_BUFFER_SIZE],
+        &mut [0; BUFFER_SIZE],
+        &mut [0; BUFFER_SIZE],
     )
 }

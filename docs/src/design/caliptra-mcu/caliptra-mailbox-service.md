@@ -177,9 +177,19 @@ server of the runtime image uses it for both buffers. A client whose request
 or response is larger than that needs larger buffers.
 
 An image whose clients send less data in a command can have smaller buffers.
-The drivers do not know the size of the buffers: they send up to 4096 bytes
-of data in a `CM_` command, and a server with smaller buffers answers such a
-command with `RequestTooLarge`.
+`cm_buffer_size(n)` of `veer_caliptra_mailbox_server` is the size of a
+request buffer or a response buffer for `CM_` commands with at most `n`
+bytes of data. A client of a server with such buffers is made with
+`MailboxClient::new(channel).with_max_cm_data_size(n)`, and its drivers read
+the limit `n` from `CaliptraMailbox::max_cm_data_size`. The server of
+`product/caliptra_mcu/tests/pldm` is an example, with 512 bytes.
+
+`veer_sha` splits a message into commands with at most `n` bytes of data.
+The other drivers send the data of their caller in one command, up to 4096
+bytes, and a server answers `RequestTooLarge` when the request, or the
+response that the client asks for, does not fit in its buffer. The response
+buffer also has to hold the largest response that a client asks for, such as
+a DPE certificate or a PCR quote, whose size does not depend on the limit.
 
 `MailboxClient` has no buffer. A driver gives a request and the space for a
 response as a list of parts, and the client passes the parts to the kernel,
