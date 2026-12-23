@@ -71,7 +71,9 @@ Dependencies that the lockfiles do not cover are read from where the build
 declares them: the git and archive overrides and `http_file` repos in
 `MODULE.bazel`, the repos in `third_party/*.bzl`, the Python requirements and
 the vendored OpenTitan constants. Each is listed with the commit or hash that
-pins it.
+pins it. A registry module that `single_version_override` patches stays a
+registry entry, and its package comment names the patch files and their
+SHA-256 digests, as it does for a git override.
 
 The script fails if git tracks a `Cargo.lock` file that was not passed to it, if
 two entries for the same component disagree about its checksum (two lockfiles,
