@@ -50,7 +50,8 @@ rust_binary(
 
 # SPDM over MCTP over I3C. The I3C server, the MCTP server and the MCTP
 # control responder are the processes of //product/caliptra_mcu/tests/mctp_i3c.
-# The SPDM responder is the one of the runtime image.
+# The SPDM responder and the Caliptra mailbox server are the ones of the
+# runtime image.
 multi_process_app(
     name = "spdm",
     processes = [
@@ -58,6 +59,7 @@ multi_process_app(
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_server",
         "//product/caliptra_mcu/tests/mctp_i3c:mctp_control",
         "//product/caliptra_mcu/spdm:spdm_responder",
+        "//product/caliptra_mcu/mailbox_service:mailbox_server",
     ],
     tags = ["kernel"],
 )

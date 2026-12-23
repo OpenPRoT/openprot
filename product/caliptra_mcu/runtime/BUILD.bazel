@@ -21,11 +21,12 @@ veer_system_image(
     visibility = ["//visibility:public"],
 )
 
-# The services of the image: MCTP over I3C, the SPDM responder, the system
-# info server and the partition server. The I3C server and the MCTP server are
-# the processes of //product/caliptra_mcu/tests/mctp_i3c. The supervisor stops
-# the image when one of them ends. The AST1080 has no flash layout, so its
-# image has no partition server.
+# The services of the image: MCTP over I3C, the SPDM responder, the Caliptra
+# mailbox server, the system info server and the partition server. The I3C
+# server and the MCTP server are the processes of
+# //product/caliptra_mcu/tests/mctp_i3c. The supervisor stops the image when
+# one of them ends. The AST1080 has no flash layout, so its image has no
+# partition server.
 multi_process_app(
     name = "services",
     processes = [
@@ -35,6 +36,7 @@ multi_process_app(
         ":mctp_control",
         "//product/caliptra_mcu/spdm:spdm_responder",
         "//product/caliptra_mcu/system_info:system_info_server",
+        "//product/caliptra_mcu/mailbox_service:mailbox_server",
     ] + select({
         "//product/caliptra_mcu/ast1080:product": [],
         "//conditions:default": ["//product/caliptra_mcu/partition_service/server:partition_server"],
