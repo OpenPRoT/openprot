@@ -1,8 +1,9 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! Checks the mailbox driver's commands for a Caliptra firmware bundle,
-//! `FIRMWARE_VERIFY` and `FIRMWARE_LOAD`.
+//! Checks the commands for a Caliptra firmware bundle, `FIRMWARE_VERIFY` and
+//! `FIRMWARE_LOAD`, through the Caliptra mailbox service. The process has a
+//! channel to the service and no mapping of the mailbox registers.
 //!
 //! The test app holds the bundle that the test image boots with
 //! (`caliptra_fw_bundle`). It copies the bundle to the staging memory, which
@@ -12,6 +13,7 @@
 //!
 //! The test checks:
 //!
+//! - That the service refuses a bundle that is not in the staging memory.
 //! - That Caliptra accepts the bundle and rejects it with one byte changed.
 //! - That loading the changed bundle fails, that Caliptra resets its core
 //!   for it, and that Caliptra answers a command afterwards.
@@ -26,10 +28,12 @@ use core::ptr::with_exposed_provenance_mut;
 
 use caliptra_fw_bundle::BUNDLE;
 use caliptra_ss_registers::soc;
-use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
+use kernel_config::SOC_IFC_BASE;
 use pw_status::Error;
-use userspace::{entry, syscall};
-use veer_caliptra_mailbox::{AxiAddr, CaliptraMailbox, Mailbox, MailboxError};
+use test_caliptra_fw_codegen::handle;
+use userspace::{process_entry, syscall};
+use veer_caliptra_mailbox::{AxiAddr, CaliptraMailbox, MailboxError};
+use veer_caliptra_mailbox_client::MailboxClient;
 use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Offset in the staging memory of the bundle. On the emulator, the MCU ROM
@@ -49,8 +53,11 @@ const STAGING_SIZE: usize = 0x8_0000;
 
 const _: () = assert!(BUNDLE_OFFSET + BUNDLE.len() <= STAGING_SIZE);
 
+/// Address of the staging memory on Caliptra's AXI bus.
+const STAGING_AXI: u64 = 0xb00c_0000;
+
 /// Address of the bundle on Caliptra's AXI bus.
-const BUNDLE_AXI: AxiAddr = AxiAddr::new(0xb00c_0000 + BUNDLE_OFFSET as u64);
+const BUNDLE_AXI: AxiAddr = AxiAddr::new(STAGING_AXI + BUNDLE_OFFSET as u64);
 
 /// The MCU's address of the bundle.
 #[cfg(feature = "fpga")]
@@ -103,7 +110,7 @@ fn log_error(step: &'static str, error: MailboxError) {
 
 /// Checks that `FIRMWARE_VERIFY` for the staged bundle returns `accepted`.
 fn expect_verify(
-    mailbox: &Mailbox,
+    mailbox: &dyn CaliptraMailbox,
     accepted: bool,
     step: &'static str,
 ) -> Result<(), &'static str> {
@@ -117,7 +124,17 @@ fn expect_verify(
     }
 }
 
-fn run(mailbox: &Mailbox, reset_reason: &MmioBlock<ResetReason>) -> Result<(), &'static str> {
+fn run(
+    mailbox: &dyn CaliptraMailbox,
+    reset_reason: &MmioBlock<ResetReason>,
+) -> Result<(), &'static str> {
+    // The word before the staging memory is not in the memory that the
+    // policy of the channel has.
+    let before = AxiAddr::new(STAGING_AXI - 4);
+    if mailbox.verify_caliptra_firmware(before, 8) != Err(MailboxError::NotPermitted) {
+        return Err("the service did not refuse a bundle outside the staging memory");
+    }
+
     for (offset, &byte) in BUNDLE.iter().enumerate() {
         write_bundle(offset, byte)?;
     }
@@ -157,14 +174,13 @@ fn run(mailbox: &Mailbox, reset_reason: &MmioBlock<ResetReason>) -> Result<(), &
     Ok(())
 }
 
-#[entry]
+#[process_entry("test_caliptra_fw")]
 fn entry() -> pw_status::Result<()> {
-    // SAFETY: the system config maps the registers for this process, and
-    // this image has no other user of the mailbox.
-    let mailbox = unsafe { Mailbox::new(MBOX_BASE, SOC_IFC_BASE) };
+    let mailbox = MailboxClient::new(handle::MAILBOX);
     // SAFETY: the system config maps the SoC interface registers for this
     // process. The test only reads the register, and reading it has no side
-    // effect, so the mailbox driver's use of the block does not matter.
+    // effect, so the mailbox driver's use of the block in the mailbox server
+    // does not matter.
     let reset_reason = unsafe { MmioBlock::<ResetReason>::new(SOC_IFC_BASE) };
     let result = run(&mailbox, &reset_reason).map_err(|reason| {
         pw_log::error!("Caliptra firmware test failed: {}", reason as &str);
@@ -173,11 +189,4 @@ fn entry() -> pw_status::Result<()> {
     // The kernel logs PASS or FAIL, which the test runner looks for.
     let _ = syscall::debug_shutdown(result);
     result
-}
-
-#[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    pw_log::error!("FAIL: panic in Caliptra firmware test");
-    let _ = syscall::debug_shutdown(Err(Error::Internal));
-    loop {}
 }

@@ -23,7 +23,8 @@ that the client may send.
 An image has its own server process, because the image decides which clients
 the service has and how large its buffers are. The process is a `main` that
 makes the `Mailbox` and calls `serve` with its channels, their policies and
-its buffers.
+its buffers. The test images of `product/caliptra_mcu/tests/caliptra_fw` and
+`product/caliptra_mcu/tests/pldm` have their own in `mailbox_server.rs`.
 
 ## Clients
 
@@ -93,7 +94,8 @@ the SPDM responder uses. These are the SHA, HMAC, HKDF, ECDH, key import,
 random number and SPDM AES-GCM commands of Caliptra's cryptographic mailbox
 (the `CM_` commands), `INVOKE_DPE_ECC384` and `QUOTE_PCRS_ECC384`. It has no
 command that replaces firmware, authorizes an image or makes Caliptra read
-memory over AXI.
+memory over AXI. The servers of `tests/caliptra_fw` and `tests/pldm` have
+policies with the other fields.
 
 A new client gets a channel of its own: a `channel_handler` of
 `mailbox_server` in `system.json5`, and its handle and its policy in the
