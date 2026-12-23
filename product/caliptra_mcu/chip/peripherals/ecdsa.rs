@@ -46,7 +46,7 @@ use openprot_hal_blocking::ecdsa::{
     EcdsaVerify, Error, ErrorKind, ErrorType, P384PublicKey, P384Signature, PublicKey, Signature,
     P384,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 const ECDSA384_SIGNATURE_VERIFY: u32 = CommandId::ECDSA384_SIGNATURE_VERIFY.0;
 
@@ -103,11 +103,11 @@ impl Error for CaliptraEcdsaError {
 
 /// ECDSA verifier that uses the Caliptra core through its mailbox.
 pub struct CaliptraEcdsa<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraEcdsa<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 }

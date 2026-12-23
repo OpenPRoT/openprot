@@ -64,7 +64,7 @@ use openprot_hal_blocking::image_auth::{
     ActivateImages, AuthorizeImage, Error, ErrorKind, ErrorType, Evidence, GetImageInfo, ImageId,
     ImageInfo,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::IntoBytes;
 
 /// The MCU runtime image.
@@ -181,14 +181,15 @@ impl Error for CaliptraImageAuthError {
             Self::Mailbox(MailboxError::CommandFailed(INVALID_PARAMS)) => {
                 ErrorKind::InvalidArgument
             }
-            Self::Mailbox(MailboxError::CommandFailed(INCORRECT_PRIVILEGE_LEVEL)) => {
-                ErrorKind::NotPermitted
-            }
+            Self::Mailbox(
+                MailboxError::CommandFailed(INCORRECT_PRIVILEGE_LEVEL) | MailboxError::NotPermitted,
+            ) => ErrorKind::NotPermitted,
             Self::Mailbox(MailboxError::CommandFailed(_)) => ErrorKind::Internal,
             Self::Mailbox(
                 MailboxError::NoResponse
                 | MailboxError::UnknownStatus(_)
-                | MailboxError::InvalidChecksum,
+                | MailboxError::InvalidChecksum
+                | MailboxError::ServiceFailed,
             ) => ErrorKind::ResponseLost,
         }
     }
@@ -197,11 +198,11 @@ impl Error for CaliptraImageAuthError {
 /// Client of the Caliptra core for the authorization and activation of SoC
 /// images, through the mailbox.
 pub struct CaliptraImageAuth<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraImageAuth<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 
