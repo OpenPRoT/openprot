@@ -21,9 +21,11 @@
 
 use app_i3c_server::{handle, signals};
 use ast1060_peripherals::i3c::{
-    dispatch_i3c_irq, i3c_ibi_workq_consumer, I3cConfig, I3cController, I3cTargetConfig,
-    IbiConsumer, IbiWork, Ready,
+    dispatch_i3c_irq, i3c_ibi_workq_consumer, I3cConfig, I3cController, I3cGlobal,
+    I3cRegisterBlock, I3cTargetConfig, IbiConsumer, IbiWork, Ready,
 };
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::{Block, Peripherals};
 use i3c_backend::{AstI3cTarget, I3cHw};
 use i3c_server::Server;
 use pw_status::Error;
@@ -83,12 +85,10 @@ fn build_config() -> Result<I3cConfig, &'static str> {
 }
 
 /// Start the controller and get a dynamic address from the bus controller.
-fn bring_up(
-    config: &mut I3cConfig,
-) -> Result<(I3cController<'_, I3cHw, Ready>, IbiConsumer), &'static str> {
-    // SAFETY: this process exclusively owns I3C bus 2 and maps its register
-    // blocks as device regions in system.json5.
-    let hw = unsafe { I3cHw::new(I3C_BUS, pump_delay) }.ok_or("invalid I3C bus index")?;
+fn bring_up<'a, C: Block<I3cRegisterBlock>>(
+    config: &'a mut I3cConfig,
+    hw: I3cHw<'a, C>,
+) -> Result<(I3cController<'a, I3cHw<'a, C>, Ready>, IbiConsumer), &'static str> {
     let mut ctrl = I3cController::new(hw, config)
         .start()
         .map_err(|_| "controller start failed")?;
@@ -134,7 +134,13 @@ fn bring_up(
 
 fn run() -> Result<(), &'static str> {
     let mut config = build_config()?;
-    let (ctrl, ibi) = bring_up(&mut config)?;
+    // This process exclusively owns I3C bus 2 and maps its register blocks as device regions in
+    // system.json5, so its `Peripherals` are the only ones that touch them.
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let global = I3cGlobal::new(p.i3cglobal);
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(pump_delay as fn(u32));
+    let (ctrl, ibi) = bring_up(&mut config, hw)?;
     let target = AstI3cTarget::new(ctrl, ibi, Some(STATIC_ADDRESS));
     let mut srv = Server::new(handle::CHANNEL, handle::I3C_IRQ, target);
     pw_log::info!("I3C server ready on bus 2");

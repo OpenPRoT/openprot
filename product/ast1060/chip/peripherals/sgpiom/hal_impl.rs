@@ -6,8 +6,10 @@ use openprot_hal_blocking::gpio_port::{
     GpioInterrupt, GpioPort, InterruptOperation, PinConfig, PinDirection, PinMask,
 };
 
-use super::registers::Sgpiom;
+use super::device::Sgpiom;
 use super::types::{BankDevice, Error, InterruptMode, InterruptTrigger};
+use super::SgpiomRegisterBlock;
+use crate::block::Block;
 
 /// 32-bit pin mask for a single SGPIOM bank.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -55,31 +57,35 @@ impl GpioError for Error {
 
 /// A single SGPIOM bank exposed as a HAL [`GpioPort`].
 ///
-/// Combines the shared [`Sgpiom`] register block with a [`BankDevice`] descriptor.
-/// Use [`SgpiomBankPort::new`] to construct; the same safety contract as [`Sgpiom::new`]
-/// applies.
-pub struct SgpiomBankPort {
-    pub(super) sgpiom: Sgpiom,
+/// Combines the [`Sgpiom`] controller it owns with a [`BankDevice`] descriptor. Reach the
+/// controller for direct register access with [`sgpiom`](SgpiomBankPort::sgpiom).
+pub struct SgpiomBankPort<B> {
+    pub(super) sgpiom: Sgpiom<B>,
     pub(super) dev: BankDevice,
 }
 
-impl SgpiomBankPort {
-    /// Create a bank port from an existing `Sgpiom` instance and a `BankDevice` descriptor.
+impl<B: Block<SgpiomRegisterBlock>> SgpiomBankPort<B> {
+    /// Create a bank port from an owned `Sgpiom` and a `BankDevice` descriptor.
     ///
-    /// # Safety
-    ///
-    /// Same contract as [`Sgpiom::new`]: the register block pointer must be valid, non-null,
-    /// and access must be externally coordinated for the lifetime of this value.
-    pub const unsafe fn new(sgpiom: Sgpiom, dev: BankDevice) -> Self {
+    /// Safe: the `Sgpiom` was built from the controller's token (or an explicitly owned block),
+    /// so owning it is the proof of exclusive access.
+    #[must_use]
+    pub const fn new(sgpiom: Sgpiom<B>, dev: BankDevice) -> Self {
         Self { sgpiom, dev }
+    }
+
+    /// The controller this port drives, for register reads and writes the port does not cover.
+    #[must_use]
+    pub const fn sgpiom(&self) -> &Sgpiom<B> {
+        &self.sgpiom
     }
 }
 
-impl GpioErrorType for SgpiomBankPort {
+impl<B: Block<SgpiomRegisterBlock>> GpioErrorType for SgpiomBankPort<B> {
     type Error = Error;
 }
 
-impl GpioPort for SgpiomBankPort {
+impl<B: Block<SgpiomRegisterBlock>> GpioPort for SgpiomBankPort<B> {
     type Config = PinConfig;
     type Mask = SgpiomMask;
 
@@ -129,7 +135,7 @@ impl GpioPort for SgpiomBankPort {
     }
 }
 
-impl GpioInterrupt for SgpiomBankPort {
+impl<B: Block<SgpiomRegisterBlock>> GpioInterrupt for SgpiomBankPort<B> {
     type Mask = SgpiomMask;
 
     /// Program interrupt sensitivity for the masked pins.
@@ -197,7 +203,7 @@ impl GpioInterrupt for SgpiomBankPort {
     }
 }
 
-impl GpioBankPassthrough for SgpiomBankPort {
+impl<B: Block<SgpiomRegisterBlock>> GpioBankPassthrough for SgpiomBankPort<B> {
     /// Sample current inputs for `mask` pins and write them to the output latch (one-shot).
     fn set_passthrough_mask(&mut self, mask: Self::Mask) -> Result<(), Self::Error> {
         self.dev.validate_mask(mask.0)?;

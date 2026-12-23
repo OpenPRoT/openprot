@@ -42,14 +42,15 @@
 #![no_std]
 
 use ast1060_peripherals::i3c::{
-    dispatch_i3c_irq, Ast1060I3c, I3cController, I3cError, IbiConsumer, IbiWork, Ready,
+    dispatch_i3c_irq, I3c, I3cController, I3cError, I3cRegisterBlock, IbiConsumer, IbiWork, Ready,
     IBI_MWR_DATA_MAX,
 };
+use ast1060_peripherals::Block;
 use openprot_hal_blocking::i3c_hardware::{DynamicAddress, I3cTarget, TargetEvent};
 
-/// The driver type, with the wait hook as a plain function so the type can be
+/// The driver type for the bus whose controller block is `C`, with the wait hook as a plain function so the type can be
 /// named. The hook usually runs [`dispatch_i3c_irq`] while it waits.
-pub type I3cHw = Ast1060I3c<fn(u32)>;
+pub type I3cHw<'s, C> = I3c<'s, C, fn(u32)>;
 
 /// The most bytes this target stages for one private read.
 pub const MAX_SEND_LEN: usize = 128;
@@ -119,8 +120,8 @@ impl RxQueue {
 }
 
 /// The AST10x0 I3C controller block as an [`I3cTarget`].
-pub struct AstI3cTarget<'c> {
-    ctrl: I3cController<'c, I3cHw, Ready>,
+pub struct AstI3cTarget<'c, 's, C: Block<I3cRegisterBlock>> {
+    ctrl: I3cController<'c, I3cHw<'s, C>, Ready>,
     work: IbiConsumer,
     bus: usize,
     static_address: Option<DynamicAddress>,
@@ -135,7 +136,7 @@ pub struct AstI3cTarget<'c> {
     disabled: bool,
 }
 
-impl<'c> AstI3cTarget<'c> {
+impl<'c, 's, C: Block<I3cRegisterBlock>> AstI3cTarget<'c, 's, C> {
     /// Wrap a started controller that already holds a dynamic address and may
     /// raise SIRs.
     ///
@@ -143,7 +144,7 @@ impl<'c> AstI3cTarget<'c> {
     /// over, so the caller must have finished with the queue.
     #[must_use]
     pub fn new(
-        ctrl: I3cController<'c, I3cHw, Ready>,
+        ctrl: I3cController<'c, I3cHw<'s, C>, Ready>,
         work: IbiConsumer,
         static_address: Option<u8>,
     ) -> Self {
@@ -185,7 +186,7 @@ impl<'c> AstI3cTarget<'c> {
     }
 }
 
-impl I3cTarget for AstI3cTarget<'_> {
+impl<C: Block<I3cRegisterBlock>> I3cTarget for AstI3cTarget<'_, '_, C> {
     type Error = I3cError;
 
     /// The caller started the controller, so this only gathers what arrived

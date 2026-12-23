@@ -5,15 +5,16 @@
 
 use core::marker::PhantomData;
 
-use crate::scu::registers::ScuRegisters;
-use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
+use crate::block::Block;
+use crate::spimonitor::block::SpiMonitorRegs;
 use crate::spimonitor::commands::{fixed_slot, table_value, LOCKED as COMMAND_LOCKED};
 use crate::spimonitor::policy::{SpiMonitorPolicy, MAX_REGION_SLOTS};
-use crate::spimonitor::registers::{SpiMonitorController, SpiMonitorRegisters};
 use crate::spimonitor::types::{
-    ExtMuxSel, LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, Result,
+    LockState, PassthroughMode, PrivilegeDirection, PrivilegeOp, Result, SpiMonitorController,
     SpiMonitorError, SpiMonitorState, ViolationLogEntry,
 };
+use crate::tokens::{self, Owned};
+use ast1060_pac::spipf::RegisterBlock;
 
 /// Typestate: monitor is created but policy is not yet applied.
 pub struct Uninitialized;
@@ -22,35 +23,69 @@ pub struct Configured;
 /// Typestate: policy is locked and runtime-mutating APIs are unavailable.
 pub struct Locked;
 
+/// A SPI monitor's register block type.
+pub type SpimRegisterBlock = RegisterBlock;
+
+/// A monitor's ownership token. It knows which of the four monitors it is.
+pub trait SpimToken: Owned<Pac = Self::Block> {
+    /// The monitor's PAC register block.
+    type Block: Block<SpimRegisterBlock>;
+    /// The monitor this token owns.
+    const CONTROLLER: SpiMonitorController;
+}
+
+impl SpimToken for tokens::SpipfToken {
+    type Block = ast1060_pac::Spipf;
+    const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim0;
+}
+impl SpimToken for tokens::Spipf1Token {
+    type Block = ast1060_pac::Spipf1;
+    const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim1;
+}
+impl SpimToken for tokens::Spipf2Token {
+    type Block = ast1060_pac::Spipf2;
+    const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim2;
+}
+impl SpimToken for tokens::Spipf3Token {
+    type Block = ast1060_pac::Spipf3;
+    const CONTROLLER: SpiMonitorController = SpiMonitorController::Spim3;
+}
+
 /// Generic SPI monitor instance with typestate-enforced lifecycle.
-pub struct SpiMonitor<Mode> {
-    regs: SpiMonitorRegisters,
+///
+/// `C` is the monitor's register block, for example `ast1060_pac::Spipf`. Build it from the
+/// monitor's token: `SpiMonitor::new(p.spipf)`.
+pub struct SpiMonitor<C, Mode> {
+    /// This monitor's register block, through the PAC peripheral its token owned.
+    ctrl: C,
     controller: SpiMonitorController,
-    scu: ScuRegisters,
     _mode: PhantomData<fn() -> Mode>,
 }
 
 /// Ergonomic alias for an uninitialized SPI monitor handle.
-pub type UninitSpiMonitor = SpiMonitor<Uninitialized>;
+pub type UninitSpiMonitor<C> = SpiMonitor<C, Uninitialized>;
 /// Ergonomic alias for a configured-but-unlocked SPI monitor handle.
-pub type ConfiguredSpiMonitor = SpiMonitor<Configured>;
+pub type ConfiguredSpiMonitor<C> = SpiMonitor<C, Configured>;
 /// Ergonomic alias for a locked SPI monitor handle.
-pub type LockedSpiMonitor = SpiMonitor<Locked>;
+pub type LockedSpiMonitor<C> = SpiMonitor<C, Locked>;
 
 // ---------------------------------------------------------------------------
 // Uninitialized state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Uninitialized> {
-    /// Construct a new controller facade for a specific monitor instance.
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Uninitialized> {
+    /// Take ownership of one monitor, proven by its token (`Peripherals::spipf` for SPIM0,
+    /// `spipf1` for SPIM1, and so on).
     ///
-    /// # Safety
-    /// Caller must guarantee exclusive ownership of the target SPIPF block and SCU.
-    pub const unsafe fn new(controller: SpiMonitorController) -> Self {
+    /// The monitor number comes from the token.
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: SpimToken<Block = C>,
+    {
         Self {
-            regs: unsafe { SpiMonitorRegisters::new_for_controller(controller) },
-            controller,
-            scu: unsafe { ScuRegisters::new_global() },
+            ctrl: token.release(),
+            controller: T::CONTROLLER,
             _mode: PhantomData,
         }
     }
@@ -61,18 +96,18 @@ impl SpiMonitor<Uninitialized> {
     /// Returns `Err(InvalidSlot)` if `allow_command_count` exceeds the command
     /// table length. Returns `Err(InvalidRegion)` if `region_count` exceeds
     /// `MAX_REGION_SLOTS`.
-    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<Configured>> {
+    pub fn apply_policy(self, policy: &SpiMonitorPolicy) -> Result<SpiMonitor<C, Configured>> {
         if policy.allow_command_count > policy.allow_commands.len() {
             return Err(SpiMonitorError::InvalidSlot);
         }
         if policy.region_count > MAX_REGION_SLOTS {
             return Err(SpiMonitorError::InvalidRegion);
         }
-        if self.regs.read_lock_status() & LOCK_STATUS_REQUIRED != 0 {
+        if self.ctrl.read_lock_status() & LOCK_STATUS_REQUIRED != 0 {
             return Err(SpiMonitorError::Locked);
         }
         for slot in 0..COMMAND_TABLE_SLOTS {
-            if self.regs.read_allow_cmd_slot(slot) & COMMAND_LOCKED != 0 {
+            if self.ctrl.read_allow_cmd_slot(slot) & COMMAND_LOCKED != 0 {
                 return Err(SpiMonitorError::Locked);
             }
         }
@@ -103,7 +138,7 @@ impl SpiMonitor<Uninitialized> {
         }
 
         for slot in 0..COMMAND_TABLE_SLOTS {
-            self.regs.write_allow_cmd_slot(slot, 0);
+            self.ctrl.write_allow_cmd_slot(slot, 0);
         }
 
         let mut next_slot = FIRST_GENERAL_COMMAND_SLOT;
@@ -125,8 +160,8 @@ impl SpiMonitor<Uninitialized> {
                     slot
                 }
             };
-            self.regs.write_allow_cmd_slot(slot, value);
-            if self.regs.read_allow_cmd_slot(slot) != value {
+            self.ctrl.write_allow_cmd_slot(slot, value);
+            if self.ctrl.read_allow_cmd_slot(slot) != value {
                 return Err(SpiMonitorError::VerificationFailed);
             }
         }
@@ -134,13 +169,13 @@ impl SpiMonitor<Uninitialized> {
         // Empty policy means unrestricted access, matching the Zephyr driver:
         // initialize both 256 MiB privilege maps to all-allowed, then apply
         // the requested deny/allow regions.
-        initialize_privilege_table(&self.regs, PrivilegeDirection::Read)?;
-        initialize_privilege_table(&self.regs, PrivilegeDirection::Write)?;
+        initialize_privilege_table(&*self.ctrl, PrivilegeDirection::Read)?;
+        initialize_privilege_table(&*self.ctrl, PrivilegeDirection::Write)?;
 
         for i in 0..policy.region_count {
             if let Some(region) = policy.regions[i] {
                 configure_privilege_region(
-                    &self.regs,
+                    &*self.ctrl,
                     region.start,
                     region.length,
                     region.direction,
@@ -150,9 +185,8 @@ impl SpiMonitor<Uninitialized> {
         }
 
         Ok(SpiMonitor {
-            regs: self.regs,
+            ctrl: self.ctrl,
             controller: self.controller,
-            scu: self.scu,
             _mode: PhantomData,
         })
     }
@@ -164,10 +198,10 @@ impl SpiMonitor<Uninitialized> {
 
     /// Pulse the SPIPF software-reset bit for at least 5 microseconds.
     pub fn software_reset(&self) {
-        let ctrl = self.regs.read_ctrl() & !CTRL_SW_RESET_BIT;
-        self.regs.write_ctrl(ctrl | CTRL_SW_RESET_BIT);
+        let ctrl = self.ctrl.read_ctrl() & !CTRL_SW_RESET_BIT;
+        self.ctrl.write_ctrl(ctrl | CTRL_SW_RESET_BIT);
         delay_cycles(SW_RESET_DELAY_CYCLES);
-        self.regs.write_ctrl(ctrl);
+        self.ctrl.write_ctrl(ctrl);
     }
 }
 
@@ -175,16 +209,16 @@ impl SpiMonitor<Uninitialized> {
 // Configured state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Configured> {
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Configured> {
     /// Reset the SPIPF transaction parser while preserving programmed policy.
     ///
     /// Zephyr pulses this reset immediately before handing flash ownership
     /// from the RoT master to the external BMC/PCH master.
     pub fn reset_filter_state(&self) {
-        let ctrl = self.regs.read_ctrl() & !CTRL_SW_RESET_BIT;
-        self.regs.write_ctrl(ctrl | CTRL_SW_RESET_BIT);
+        let ctrl = self.ctrl.read_ctrl() & !CTRL_SW_RESET_BIT;
+        self.ctrl.write_ctrl(ctrl | CTRL_SW_RESET_BIT);
         delay_cycles(SW_RESET_DELAY_CYCLES);
-        self.regs.write_ctrl(ctrl);
+        self.ctrl.write_ctrl(ctrl);
     }
 
     /// Add or re-enable one command, matching the Zephyr shell `cmd add`.
@@ -193,42 +227,42 @@ impl SpiMonitor<Configured> {
             table_value(opcode, valid_once).ok_or(SpiMonitorError::UnsupportedCommand(opcode))?;
 
         for slot in 0..COMMAND_TABLE_SLOTS {
-            let current = self.regs.read_allow_cmd_slot(slot);
+            let current = self.ctrl.read_allow_cmd_slot(slot);
             if current & 0xff == u32::from(opcode) && current & COMMAND_LOCKED == 0 {
-                self.regs.write_allow_cmd_slot(slot, value);
-                return verify_command_slot(&self.regs, slot, value);
+                self.ctrl.write_allow_cmd_slot(slot, value);
+                return verify_command_slot(&*self.ctrl, slot, value);
             }
         }
 
         let slot = if let Some(slot) = fixed_slot(opcode) {
-            let current = self.regs.read_allow_cmd_slot(slot);
+            let current = self.ctrl.read_allow_cmd_slot(slot);
             if current != 0 && current & 0xff != u32::from(opcode) {
                 return Err(SpiMonitorError::NoCommandSlot);
             }
             slot
         } else {
             (FIRST_GENERAL_COMMAND_SLOT..COMMAND_TABLE_SLOTS)
-                .find(|slot| self.regs.read_allow_cmd_slot(*slot) == 0)
+                .find(|slot| self.ctrl.read_allow_cmd_slot(*slot) == 0)
                 .ok_or(SpiMonitorError::NoCommandSlot)?
         };
-        if self.regs.read_allow_cmd_slot(slot) & COMMAND_LOCKED != 0 {
+        if self.ctrl.read_allow_cmd_slot(slot) & COMMAND_LOCKED != 0 {
             return Err(SpiMonitorError::Locked);
         }
-        self.regs.write_allow_cmd_slot(slot, value);
-        verify_command_slot(&self.regs, slot, value)
+        self.ctrl.write_allow_cmd_slot(slot, value);
+        verify_command_slot(&*self.ctrl, slot, value)
     }
 
     /// Disable every unlocked entry matching an opcode.
     pub fn remove_command(&self, opcode: u8) -> Result<usize> {
         let mut count = 0;
         for slot in 0..COMMAND_TABLE_SLOTS {
-            let current = self.regs.read_allow_cmd_slot(slot);
+            let current = self.ctrl.read_allow_cmd_slot(slot);
             if current & 0xff == u32::from(opcode) {
                 if current & COMMAND_LOCKED != 0 {
                     return Err(SpiMonitorError::Locked);
                 }
-                self.regs.write_allow_cmd_slot(slot, 0);
-                verify_command_slot(&self.regs, slot, 0)?;
+                self.ctrl.write_allow_cmd_slot(slot, 0);
+                verify_command_slot(&*self.ctrl, slot, 0)?;
                 count += 1;
             }
         }
@@ -242,11 +276,11 @@ impl SpiMonitor<Configured> {
     pub fn lock_command(&self, opcode: u8) -> Result<usize> {
         let mut count = 0;
         for slot in 0..COMMAND_TABLE_SLOTS {
-            let current = self.regs.read_allow_cmd_slot(slot);
+            let current = self.ctrl.read_allow_cmd_slot(slot);
             if current & 0xff == u32::from(opcode) {
                 let updated = current | COMMAND_LOCKED;
-                self.regs.write_allow_cmd_slot(slot, updated);
-                verify_command_slot(&self.regs, slot, updated)?;
+                self.ctrl.write_allow_cmd_slot(slot, updated);
+                verify_command_slot(&*self.ctrl, slot, updated)?;
                 count += 1;
             }
         }
@@ -265,7 +299,7 @@ impl SpiMonitor<Configured> {
         direction: PrivilegeDirection,
         op: PrivilegeOp,
     ) -> Result<()> {
-        let lock = self.regs.read_lock_status();
+        let lock = self.ctrl.read_lock_status();
         let locked = match direction {
             PrivilegeDirection::Read => lock & LOCK_READ_PRIVILEGE != 0,
             PrivilegeDirection::Write => lock & LOCK_WRITE_PRIVILEGE != 0,
@@ -273,7 +307,7 @@ impl SpiMonitor<Configured> {
         if locked {
             return Err(SpiMonitorError::Locked);
         }
-        configure_privilege_region(&self.regs, start, length, direction, op)
+        configure_privilege_region(&*self.ctrl, start, length, direction, op)
     }
 
     /// Read one word from the selected privilege bitmap.
@@ -281,8 +315,8 @@ impl SpiMonitor<Configured> {
         if index >= PRIVILEGE_TABLE_WORDS {
             return Err(SpiMonitorError::InvalidSlot);
         }
-        select_privilege_table(&self.regs, direction);
-        Ok(self.regs.read_addr_filter_slot(index))
+        select_privilege_table(&*self.ctrl, direction);
+        Ok(self.ctrl.read_addr_filter_slot(index))
     }
 
     /// Lock one privilege bitmap, matching the shell `addr lock read/write`.
@@ -291,8 +325,8 @@ impl SpiMonitor<Configured> {
             PrivilegeDirection::Read => LOCK_READ_PRIVILEGE,
             PrivilegeDirection::Write => LOCK_WRITE_PRIVILEGE,
         };
-        self.regs.modify_lock_status(|bits| *bits |= mask);
-        if self.regs.read_lock_status() & mask != mask {
+        self.ctrl.modify_lock_status(|bits| *bits |= mask);
+        if self.ctrl.read_lock_status() & mask != mask {
             return Err(SpiMonitorError::LockFailed);
         }
         Ok(())
@@ -302,7 +336,7 @@ impl SpiMonitor<Configured> {
     ///
     /// Mirrors Zephyr's `spim_monitor_enable(dev, true)`.
     pub fn enable(&self) {
-        self.regs
+        self.ctrl
             .modify_ctrl(|bits| *bits |= CTRL_MONITOR_ENABLE_BIT);
     }
 
@@ -310,7 +344,7 @@ impl SpiMonitor<Configured> {
     ///
     /// Mirrors Zephyr's `spim_monitor_enable(dev, false)`.
     pub fn disable(&self) {
-        self.regs
+        self.ctrl
             .modify_ctrl(|bits| *bits &= !CTRL_MONITOR_ENABLE_BIT);
     }
 
@@ -319,7 +353,7 @@ impl SpiMonitor<Configured> {
     /// When `PassthroughMode::Enabled`, SPI traffic bypasses the filter.
     /// Mirrors Zephyr's `spim_passthrough_config`.
     pub fn set_passthrough(&self, mode: PassthroughMode) {
-        self.regs.modify_ctrl(|bits| match mode {
+        self.ctrl.modify_ctrl(|bits| match mode {
             PassthroughMode::Enabled => {
                 *bits = (*bits & !CTRL_PASSTHROUGH_MASK) | CTRL_SINGLE_PASSTHROUGH_BIT
             }
@@ -330,51 +364,11 @@ impl SpiMonitor<Configured> {
         });
     }
 
-    /// Select the external SPI mux routing.
-    ///
-    /// Mirrors Zephyr's `spim_ext_mux_config`. Platform code maps `Sel0`/`Sel1`
-    /// to ROT vs BMC/PCH roles.
-    ///
-    /// Correctly uses SCU0F0 register (ext_mux_select_sig_of_spipfN bits)
-    /// for each SPIPF instance, following the aspeed-rust pattern.
-    pub fn set_ext_mux(&self, sel: ExtMuxSel) {
-        use crate::scu::types::{ScuExtMuxSelect, SpiMonitorInstance};
-
-        let mux_sel = match sel {
-            ExtMuxSel::Sel0 => ScuExtMuxSelect::Mux0,
-            ExtMuxSel::Sel1 => ScuExtMuxSelect::Mux1,
-        };
-
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-
-        self.scu.set_spim_ext_mux(instance, mux_sel);
-    }
-
-    /// Query the current external SPI mux selection.
-    #[must_use]
-    pub fn get_ext_mux(&self) -> ExtMuxSel {
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        match self.scu.get_spim_ext_mux(instance) {
-            ScuExtMuxSelect::Mux0 => ExtMuxSel::Sel0,
-            ScuExtMuxSelect::Mux1 => ExtMuxSel::Sel1,
-        }
-    }
-
     /// Drain violation log entries into `buf`. Returns the filled slice.
     ///
     /// Available in `Configured` state for diagnostic use during bring-up.
     pub fn drain_log<'a>(&self, buf: &'a mut [ViolationLogEntry]) -> &'a [ViolationLogEntry] {
-        drain_log_impl(&self.regs, buf)
+        drain_log_impl(&*self.ctrl, buf)
     }
 
     /// Configure a caller-owned, static DMA buffer for violation logging.
@@ -389,14 +383,14 @@ impl SpiMonitor<Configured> {
             return Err(SpiMonitorError::InvalidLogBuffer);
         }
         buffer.fill(0);
-        self.regs
+        self.ctrl
             .write_log_config(address as u32, buffer.len() as u32);
         Ok(())
     }
 
     /// Use push-pull signaling for the monitor output path.
     pub fn set_push_pull(&self, enable: bool) {
-        self.regs.modify_ctrl2(|bits| {
+        self.ctrl.modify_ctrl2(|bits| {
             if enable {
                 *bits |= CTRL2_PUSH_PULL;
             } else {
@@ -409,21 +403,21 @@ impl SpiMonitor<Configured> {
     ///
     /// Platform code must install and enable the corresponding NVIC handler.
     pub fn enable_violation_interrupts(&self) {
-        self.regs
+        self.ctrl
             .modify_ctrl2(|bits| *bits |= CTRL2_VIOLATION_IRQ_ENABLE_MASK);
     }
 
     /// Return currently pending command/write/read violation status bits.
     #[must_use]
     pub fn pending_violations(&self) -> u32 {
-        self.regs.read_ctrl2() & CTRL2_VIOLATION_STATUS_MASK
+        self.ctrl.read_ctrl2() & CTRL2_VIOLATION_STATUS_MASK
     }
 
     /// Acknowledge all currently pending violation status bits.
     pub fn acknowledge_violations(&self) -> u32 {
         let pending = self.pending_violations();
         if pending != 0 {
-            self.regs.modify_ctrl2(|bits| *bits |= pending);
+            self.ctrl.modify_ctrl2(|bits| *bits |= pending);
         }
         pending
     }
@@ -435,15 +429,15 @@ impl SpiMonitor<Configured> {
     /// - Write-disable SPIPFWA/SPIPFRA (address filter tables)
     /// - Lock all command table entries
     /// - Write-disable SPIPF000, SPIPF004, SPIPF010, SPIPF014
-    pub fn lock(self) -> Result<SpiMonitor<Locked>> {
+    pub fn lock(self) -> Result<SpiMonitor<C, Locked>> {
         for slot in 0..COMMAND_TABLE_SLOTS {
-            let value = self.regs.read_allow_cmd_slot(slot);
-            self.regs.write_allow_cmd_slot(slot, value | COMMAND_LOCKED);
+            let value = self.ctrl.read_allow_cmd_slot(slot);
+            self.ctrl.write_allow_cmd_slot(slot, value | COMMAND_LOCKED);
         }
 
-        self.regs
+        self.ctrl
             .modify_ctrl(|bits| *bits |= CTRL_BLOCK_FIFO_LOCK | CTRL_SW_RESET_LOCK);
-        self.regs.modify_lock_status(|bits| {
+        self.ctrl.modify_lock_status(|bits| {
             *bits |= LOCK_CTRL
                 | LOCK_IRQ_CTRL
                 | LOCK_LOG_BASE
@@ -452,20 +446,19 @@ impl SpiMonitor<Configured> {
                 | LOCK_READ_PRIVILEGE;
         });
 
-        let lock_status = self.regs.read_lock_status();
+        let lock_status = self.ctrl.read_lock_status();
         if lock_status & LOCK_STATUS_REQUIRED != LOCK_STATUS_REQUIRED {
             return Err(SpiMonitorError::LockFailed);
         }
         for slot in 0..COMMAND_TABLE_SLOTS {
-            if self.regs.read_allow_cmd_slot(slot) & COMMAND_LOCKED == 0 {
+            if self.ctrl.read_allow_cmd_slot(slot) & COMMAND_LOCKED == 0 {
                 return Err(SpiMonitorError::LockFailed);
             }
         }
 
         Ok(SpiMonitor {
-            regs: self.regs,
+            ctrl: self.ctrl,
             controller: self.controller,
-            scu: self.scu,
             _mode: PhantomData,
         })
     }
@@ -480,45 +473,12 @@ impl SpiMonitor<Configured> {
 // Locked state
 // ---------------------------------------------------------------------------
 
-impl SpiMonitor<Locked> {
-    /// Select the external SPI mux routing in locked state.
-    ///
-    /// Available post-lock for mux ownership transitions at runtime (e.g., BMC boot-hold/release).
-    /// Uses SCU0F0 register following the aspeed-rust pattern.
-    pub fn set_ext_mux(&self, sel: ExtMuxSel) {
-        let mux = match sel {
-            ExtMuxSel::Sel0 => ScuExtMuxSelect::Mux0,
-            ExtMuxSel::Sel1 => ScuExtMuxSelect::Mux1,
-        };
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        self.scu.set_spim_ext_mux(instance, mux);
-    }
-
-    /// Query the current external SPI mux selection in locked state.
-    #[must_use]
-    pub fn get_ext_mux(&self) -> ExtMuxSel {
-        let instance = match self.controller {
-            SpiMonitorController::Spim0 => SpiMonitorInstance::Spim0,
-            SpiMonitorController::Spim1 => SpiMonitorInstance::Spim1,
-            SpiMonitorController::Spim2 => SpiMonitorInstance::Spim2,
-            SpiMonitorController::Spim3 => SpiMonitorInstance::Spim3,
-        };
-        match self.scu.get_spim_ext_mux(instance) {
-            ScuExtMuxSelect::Mux0 => ExtMuxSel::Sel0,
-            ScuExtMuxSelect::Mux1 => ExtMuxSel::Sel1,
-        }
-    }
-
+impl<C: Block<SpimRegisterBlock>> SpiMonitor<C, Locked> {
     /// Drain violation log entries into `buf`. Returns the filled slice.
     ///
     /// Caller is responsible for synchronization and log-pointer reset.
     pub fn drain_log<'a>(&self, buf: &'a mut [ViolationLogEntry]) -> &'a [ViolationLogEntry] {
-        drain_log_impl(&self.regs, buf)
+        drain_log_impl(&*self.ctrl, buf)
     }
 
     #[must_use]
@@ -536,10 +496,10 @@ impl SpiMonitor<Locked> {
 // State-independent accessors
 // ---------------------------------------------------------------------------
 
-impl<Mode> SpiMonitor<Mode> {
+impl<C: Block<SpimRegisterBlock>, Mode> SpiMonitor<C, Mode> {
     #[must_use]
-    pub fn regs(&self) -> &SpiMonitorRegisters {
-        &self.regs
+    pub fn regs(&self) -> &RegisterBlock {
+        &self.ctrl
     }
 
     #[must_use]
@@ -591,7 +551,7 @@ const LOCK_STATUS_REQUIRED: u32 = LOCK_CTRL
     | LOCK_WRITE_PRIVILEGE
     | LOCK_READ_PRIVILEGE;
 
-fn select_privilege_table(regs: &SpiMonitorRegisters, direction: PrivilegeDirection) {
+fn select_privilege_table(regs: &RegisterBlock, direction: PrivilegeDirection) {
     let selection = match direction {
         PrivilegeDirection::Read => PRIVILEGE_READ_SELECT,
         PrivilegeDirection::Write => PRIVILEGE_WRITE_SELECT,
@@ -599,17 +559,14 @@ fn select_privilege_table(regs: &SpiMonitorRegisters, direction: PrivilegeDirect
     regs.modify_ctrl(|bits| *bits = (*bits & 0x00ff_ffff) | selection);
 }
 
-fn verify_command_slot(regs: &SpiMonitorRegisters, slot: usize, expected: u32) -> Result<usize> {
+fn verify_command_slot(regs: &RegisterBlock, slot: usize, expected: u32) -> Result<usize> {
     if regs.read_allow_cmd_slot(slot) != expected {
         return Err(SpiMonitorError::VerificationFailed);
     }
     Ok(slot)
 }
 
-fn initialize_privilege_table(
-    regs: &SpiMonitorRegisters,
-    direction: PrivilegeDirection,
-) -> Result<()> {
+fn initialize_privilege_table(regs: &RegisterBlock, direction: PrivilegeDirection) -> Result<()> {
     select_privilege_table(regs, direction);
     for index in 0..PRIVILEGE_TABLE_WORDS {
         regs.write_addr_filter_slot(index, u32::MAX);
@@ -623,7 +580,7 @@ fn initialize_privilege_table(
 }
 
 fn configure_privilege_region(
-    regs: &SpiMonitorRegisters,
+    regs: &RegisterBlock,
     start: u32,
     length: u32,
     direction: PrivilegeDirection,
@@ -692,7 +649,7 @@ fn delay_cycles(cycles: u32) {
 
 /// Shared drain-log implementation used by both `Configured` and `Locked`.
 fn drain_log_impl<'a>(
-    regs: &SpiMonitorRegisters,
+    regs: &RegisterBlock,
     buf: &'a mut [ViolationLogEntry],
 ) -> &'a [ViolationLogEntry] {
     let log_base = regs.log_ram_base_addr();

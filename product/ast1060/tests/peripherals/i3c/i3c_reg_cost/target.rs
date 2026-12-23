@@ -15,10 +15,12 @@ use core::ptr::{read_volatile, write_volatile};
 use arch_arm_cortex_m as _;
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::i3c::{
-    field_prep, Ast1060I3c, I3cConfig, I3cController, I3cTargetConfig, Tid,
+    field_prep, I3c, I3cConfig, I3cController, I3cGlobal, I3cTargetConfig, Tid,
     COMMAND_ATTR_SLAVE_DATA_CMD, COMMAND_PORT_ARG_DATA_LEN, COMMAND_PORT_ATTR, COMMAND_PORT_TID,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use entry as _;
@@ -27,7 +29,7 @@ use target_common::{declare_target, TargetInterface};
 
 pub struct Target {}
 
-type I3cHw = Ast1060I3c<fn(u32)>;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
 
 const DEMCR: usize = 0xe000_edfc;
 const DWT_CTRL: usize = 0xe000_1000;
@@ -136,15 +138,16 @@ fn time_batch(name: &str, iters: u32, mut body: impl FnMut()) {
 }
 
 fn run() -> Result<(), &'static str> {
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let global = I3cGlobal::new(p.i3cglobal);
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
     let mut config = build_config()?;
-    // SAFETY: the probe owns I3C bus 2.
-    let hw = unsafe { I3cHw::new(2, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let _ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

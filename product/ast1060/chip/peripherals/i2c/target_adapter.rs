@@ -3,7 +3,7 @@
 
 //! I2C Target (Slave) Adapter
 //!
-//! This module provides an adapter that bridges the low-level [`Ast1060I2c`]
+//! This module provides an adapter that bridges the low-level [`I2c`]
 //! slave API with a user-supplied `TargetCallbacks` implementation. The
 //! adapter polls hardware events from the controller and dispatches them
 //! to the callback methods, keeping the hardware layer (slave.rs)
@@ -24,16 +24,17 @@
 //! adapter.process_events()?;
 //! ```
 
-use super::controller::Ast1060I2c;
+use super::device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock};
 use super::error::I2cError;
 use super::slave::{SlaveConfig, SlaveEvent};
+use crate::block::Block;
 
 /// Internal hardware buffer for adapter operations
 const ADAPTER_BUFFER_SIZE: usize = 32;
 
 /// Target adapter that bridges hardware events to [`TargetCallbacks`].
 ///
-/// Wraps an [`Ast1060I2c`] controller and a user-provided callback
+/// Wraps an [`I2c`] controller and a user-provided callback
 /// implementation, mapping hardware slave events to the appropriate
 /// callback methods.
 ///
@@ -41,10 +42,10 @@ const ADAPTER_BUFFER_SIZE: usize = 32;
 ///
 /// * `'a` - Lifetime of the I2C register references
 /// * `T` - User's [`TargetCallbacks`] implementation
-/// * `Y` - Yield closure threaded through the underlying [`Ast1060I2c`]
-pub struct TargetAdapter<'a, T, Y: FnMut(u32)> {
+/// * `Y` - Yield closure threaded through the underlying [`I2c`]
+pub struct TargetAdapter<'a, T, C, B, Y: FnMut(u32)> {
     /// The underlying hardware controller
-    i2c: Ast1060I2c<'a, Y>,
+    i2c: I2c<'a, C, B, Y>,
     /// User's target implementation
     target: T,
     /// Internal receive buffer
@@ -55,7 +56,9 @@ pub struct TargetAdapter<'a, T, Y: FnMut(u32)> {
     in_transaction: bool,
 }
 
-impl<'a, T, Y: FnMut(u32)> TargetAdapter<'a, T, Y> {
+impl<'a, T, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    TargetAdapter<'a, T, C, B, Y>
+{
     /// Create a new target adapter.
     ///
     /// # Arguments
@@ -66,7 +69,7 @@ impl<'a, T, Y: FnMut(u32)> TargetAdapter<'a, T, Y> {
     /// # Returns
     ///
     /// A new `TargetAdapter` instance ready to be configured.
-    pub fn new(i2c: Ast1060I2c<'a, Y>, target: T) -> Self {
+    pub fn new(i2c: I2c<'a, C, B, Y>, target: T) -> Self {
         Self {
             i2c,
             target,
@@ -87,24 +90,25 @@ impl<'a, T, Y: FnMut(u32)> TargetAdapter<'a, T, Y> {
     }
 
     /// Get a reference to the underlying I2C controller.
-    pub fn controller(&self) -> &Ast1060I2c<'a, Y> {
+    pub fn controller(&self) -> &I2c<'a, C, B, Y> {
         &self.i2c
     }
 
     /// Get a mutable reference to the underlying I2C controller.
-    pub fn controller_mut(&mut self) -> &mut Ast1060I2c<'a, Y> {
+    pub fn controller_mut(&mut self) -> &mut I2c<'a, C, B, Y> {
         &mut self.i2c
     }
 
     /// Decompose the adapter into its parts.
     ///
     /// Returns the I2C controller and target implementation.
-    pub fn into_parts(self) -> (Ast1060I2c<'a, Y>, T) {
+    pub fn into_parts(self) -> (I2c<'a, C, B, Y>, T) {
         (self.i2c, self.target)
     }
 }
 
-impl<'a, T, Y: FnMut(u32)> TargetAdapter<'a, T, Y>
+impl<'a, T, C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)>
+    TargetAdapter<'a, T, C, B, Y>
 where
     T: TargetCallbacks,
 {

@@ -25,10 +25,12 @@ use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 #[cfg(scenario_drop)]
 use ast1060_peripherals::i3c::dispatch_i3c_irq;
 use ast1060_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, I3cError, I3cTargetConfig,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cError, I3cGlobal, I3cTargetConfig,
     IbiConsumer, IbiWork, Ready,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use cortex_m::peripheral::NVIC;
@@ -39,11 +41,8 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-type I3c2Target<'c> = I3cController<'c, I3cHw, Ready>;
-
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
+type I3c2Target<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
 
 /// Private-write opcode that starts a command from the controller.
 const CMD_PREFIX: u8 = 0xa5;
@@ -134,7 +133,7 @@ fn build_config() -> Result<I3cConfig, &'static str> {
 /// Raise Hot-Join until the controller assigns the dynamic address.
 #[inline(never)]
 fn join_bus(
-    ctrl: &mut I3c2Target<'_>,
+    ctrl: &mut I3c2Target<'_, '_>,
     ibi_cons: &mut IbiConsumer,
     startup_delay: u32,
 ) -> Result<(), &'static str> {
@@ -202,7 +201,7 @@ fn log_event_ctrl(label: u32) {
 
 /// Stage the 16 bytes 0, 1, 2, ... as the response to the next read. This also
 /// raises the SIR.
-fn stage(ctrl: &mut I3c2Target<'_>) -> Result<(), &'static str> {
+fn stage(ctrl: &mut I3c2Target<'_, '_>) -> Result<(), &'static str> {
     let mut payload = [0u8; STAGED_LEN];
     for (index, byte) in payload.iter_mut().enumerate() {
         *byte = u8::try_from(index).unwrap_or(0);
@@ -233,7 +232,7 @@ fn log_cancel(result: &Result<(), I3cError>) {
 /// rejected SIR leaves the event enables of the target cleared; only the
 /// controller sets them again, with ENEC.
 #[cfg(scenario_sir)]
-fn cancel(ctrl: &mut I3c2Target<'_>) -> Result<(), &'static str> {
+fn cancel(ctrl: &mut I3c2Target<'_, '_>) -> Result<(), &'static str> {
     log_event_ctrl(2);
     let result = ctrl.target_cancel_response();
     log_cancel(&result);
@@ -246,7 +245,7 @@ fn cancel(ctrl: &mut I3c2Target<'_>) -> Result<(), &'static str> {
 #[cfg(scenario_drop)]
 #[inline(never)]
 fn hold_and_cancel(
-    ctrl: &mut I3c2Target<'_>,
+    ctrl: &mut I3c2Target<'_, '_>,
     ibi_cons: &mut IbiConsumer,
 ) -> Result<(), &'static str> {
     stage(ctrl)?;
@@ -295,16 +294,20 @@ fn hold_and_cancel(
 fn run_target() -> Result<(), &'static str> {
     pw_log::info!("####### I3C cancel test, target #######");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+
+    let scu = Scu::new(p.scu);
+
+    let global = I3cGlobal::new(p.i3cglobal);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
 
     let mut config = build_config()?;
-    // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

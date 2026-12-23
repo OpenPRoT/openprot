@@ -3,14 +3,14 @@
 
 //! SCU reset helpers.
 
-use super::registers::ScuRegisters;
+use super::device::Scu;
 use super::types::ScuRegisterHalf;
 
-impl ScuRegisters {
+impl Scu {
     /// Assert reset bits in the selected reset-control register half.
     ///
     /// Unlocks the SCU for the duration of the write; see
-    /// [`ScuRegisters::unlock_and_lock_after`].
+    /// [`Scu::unlock_and_lock_after`].
     pub fn assert_reset_mask(&self, half: ScuRegisterHalf, mask: u32) {
         self.unlock_and_lock_after(|scu| match half {
             ScuRegisterHalf::Lower => {
@@ -25,7 +25,7 @@ impl ScuRegisters {
     /// Deassert reset bits in the selected reset-control register half.
     ///
     /// Unlocks the SCU for the duration of the write; see
-    /// [`ScuRegisters::unlock_and_lock_after`].
+    /// [`Scu::unlock_and_lock_after`].
     pub fn deassert_reset_mask(&self, half: ScuRegisterHalf, mask: u32) {
         self.unlock_and_lock_after(|scu| match half {
             ScuRegisterHalf::Lower => {

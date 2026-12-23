@@ -25,9 +25,11 @@
 
 use ast1060_board::{Ast10x0Board, Ast10x0BoardDescriptor};
 use ast1060_peripherals::i3c::{
-    i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController, IbiConsumer, IbiWork, Ready,
+    i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cGlobal, IbiConsumer, IbiWork, Ready,
 };
 use ast1060_peripherals::scu::pinctrl;
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use codegen as _;
 use console_backend::console_backend_write_all;
 use control_cases::{Case, CASES};
@@ -40,11 +42,8 @@ use target_common::{declare_target, TargetInterface};
 pub struct Target {}
 
 /// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
-type I3c2Controller<'c> = I3cController<'c, I3cHw, Ready>;
-
-/// Bus index under test (PAC `I3c2`, HV pads).
-const I3C_BUS: u8 = 2;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
+type I3c2Controller<'c, 's> = I3cController<'c, I3cHw<'s>, Ready>;
 
 /// PID of the target, which A presents. It comes from the driver's target
 /// configuration, which A shares with the `i3c_irq` target image.
@@ -173,7 +172,7 @@ fn check_reply(frame: &[u8], case: &Case, tag: u8) -> Result<(), Refused> {
 /// Wait for an SIR from the target, acknowledge it, and read the reply frame
 /// into `rx`. Returns the frame length, or `None` if nothing came in time.
 fn collect_reply(
-    ctrl: &mut I3c2Controller<'_>,
+    ctrl: &mut I3c2Controller<'_, '_>,
     ibi: &mut IbiConsumer,
     rx: &mut [u8],
 ) -> Result<Option<usize>, &'static str> {
@@ -208,16 +207,20 @@ fn collect_reply(
 fn run_controller() -> Result<(), &'static str> {
     pw_log::info!("####### I3C control pair: controller #######");
 
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+
+    let scu = Scu::new(p.scu);
+
+    let global = I3cGlobal::new(p.i3cglobal);
+
     let board = Ast10x0Board::new(Ast10x0BoardDescriptor {
         pinctrl_groups: &[pinctrl::PINCTRL_HVI3C2],
         i2c_buses: &[],
     });
-    // SAFETY: single call at boot with exclusive access to the board.
-    unsafe { board.init() }.map_err(|_| "board init failed")?;
+    board.init(&scu);
 
     let mut config = build_config()?;
-    // SAFETY: the test owns I3C bus 2 and uses the matching PAC blocks.
-    let hw = unsafe { I3cHw::new(I3C_BUS, yield_delay) }.ok_or("invalid I3C bus index")?;
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(yield_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;

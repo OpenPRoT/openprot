@@ -3,9 +3,9 @@
 
 //! Read-only SCU status helpers.
 
-use super::registers::ScuRegisters;
+use super::device::Scu;
 
-impl ScuRegisters {
+impl Scu {
     /// Read the raw hardware-revision register value.
     #[must_use]
     pub fn hardware_revision_raw(&self) -> u32 {

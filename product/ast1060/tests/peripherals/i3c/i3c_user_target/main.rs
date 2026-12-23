@@ -28,16 +28,17 @@
 #![no_std]
 
 use ast1060_peripherals::i3c::{
-    dispatch_i3c_irq, i3c_ibi_workq_consumer, Ast1060I3c, I3cConfig, I3cController,
+    dispatch_i3c_irq, i3c_ibi_workq_consumer, I3c, I3cConfig, I3cController, I3cGlobal,
     I3cTargetConfig, IbiConsumer, IbiWork,
 };
+use ast1060_peripherals::scu::Scu;
+use ast1060_peripherals::Peripherals;
 use pw_status::Error;
 use userspace::entry;
 use userspace::syscall;
 use userspace::time::{Clock, Duration, Instant, SystemClock};
 
-/// One driver type serves every bus; the instance is selected at runtime.
-type I3cHw = Ast1060I3c<fn(u32)>;
+type I3cHw<'s> = I3c<'s, ast1060_pac::I3c2, fn(u32)>;
 
 /// Bus index under test (PAC `I3c2`, HV pads).
 const I3C_BUS: u8 = 2;
@@ -126,9 +127,12 @@ fn run() -> Result<(), &'static str> {
     pw_log::info!("I3C userspace target spike");
 
     let mut config = build_config()?;
-    // SAFETY: this process exclusively owns I3C bus 2 and maps its register
-    // blocks as device regions in system.json5.
-    let hw = unsafe { I3cHw::new(I3C_BUS, pump_delay) }.ok_or("invalid I3C bus index")?;
+    // This process exclusively owns I3C bus 2 and maps its register blocks as device regions in
+    // system.json5, so its `Peripherals` are the only ones that touch them.
+    let p = Peripherals::take().ok_or("peripherals already taken")?;
+    let scu = Scu::new(p.scu);
+    let global = I3cGlobal::new(p.i3cglobal);
+    let hw = I3cHw::new(p.i3c2, &scu, &global).with_yield(pump_delay as fn(u32));
     let mut ctrl = I3cController::new(hw, &mut config)
         .start()
         .map_err(|_| "controller start failed")?;
