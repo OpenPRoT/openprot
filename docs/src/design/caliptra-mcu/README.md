@@ -49,6 +49,9 @@ lists them.
 - [**MCU mailbox service**](./mcu-mailbox-service.md): the commands that the
   runtime image answers in the MCU mailboxes, how each command is assigned to
   mailboxes, and how the service waits for a command.
+- [**Caliptra mailbox service**](./caliptra-mailbox-service.md): the
+  process that owns the Caliptra mailbox, how other processes send commands
+  to the Caliptra core through it, and which commands each may send.
 - [**Flash partition service**](./flash-partition-service.md): how the
   runtime image divides the flash into partitions, limits each client to the
   partitions it needs, and lets clients read and change the A/B partition

@@ -3,7 +3,7 @@
 
 // VeeR on-target test for a PLDM firmware update over MCTP over I3C.
 //
-// The app has four processes. The first three are the processes of
+// The app has five processes. The first three are the processes of
 // tests/mctp_i3c:
 //
 //   i3c_server   -- owns the I3C peripheral and its interrupt.
@@ -11,11 +11,14 @@
 //                   clients on the channel handlers "mctp" and
 //                   "mctp_control".
 //   mctp_control -- answers MCTP control requests.
+//   mailbox_server -- owns the Caliptra mailbox and sends the commands of
+//                   pldm_fd on the channel handler "update".
 //   pldm_fd      -- an MCTP client (initiator "mctp" -> mctp_server "mctp")
 //                   that is the PLDM firmware device. It stages the update
 //                   in the emulator's external test SRAM, verifies it with
-//                   the Caliptra mailbox, and uses the MCI to reset the MCU
-//                   into the new image.
+//                   Caliptra (initiator "mailbox" -> mailbox_server
+//                   "update"), and uses the MCI to reset the MCU into the
+//                   new image.
 //
 // Addresses are rendered per platform (emulator or FPGA) from upstream
 // caliptra-mcu-sw's memory maps by `veer_system_config`:
@@ -24,8 +27,8 @@
 //   @I3C_BASE@            Active I3C core's register block (device-mapped into i3c_server)
 //   @I3C_IRQ@             PIC interrupt number of that core
 //   @MCI_BASE@            MCI registers (device-mapped into pldm_fd)
-//   @MBOX_BASE@           Caliptra mailbox registers (device-mapped into pldm_fd)
-//   @SOC_IFC_BASE@        Caliptra SoC interface registers (device-mapped into pldm_fd)
+//   @MBOX_BASE@           Caliptra mailbox registers (device-mapped into mailbox_server)
+//   @SOC_IFC_BASE@        Caliptra SoC interface registers (device-mapped into mailbox_server)
 //
 // The staging memory is the upper half of the emulator's external test SRAM,
 // which is at 0x80000000. The FPGA has no such memory.
@@ -94,20 +97,16 @@
           ],
         },
         {
-          name: "pldm_fd",
-          ram_size_bytes: 0x10000,
+          name: "mailbox_server",
+          ram_size_bytes: 0x4000,
           objects: [
-            {
-              name: "mctp",
-              type: "channel_initiator",
-              handler_process: "mctp_server",
-              handler_object_name: "mctp",
-            },
+            { name: "wg", type: "wait_group" },
+            { name: "update", type: "channel_handler" },
             {
               type: "thread",
-              name: "pldm_fd_thread",
+              name: "mailbox_server_thread",
               kernel_stack_size_bytes: 2048,
-              priority: "Level10",
+              priority: "Level12",
             },
           ],
           memory_mappings: [
@@ -123,6 +122,32 @@
               start_address: @SOC_IFC_BASE@,
               size_bytes: 0x1000,
             },
+          ],
+        },
+        {
+          name: "pldm_fd",
+          ram_size_bytes: 0x10000,
+          objects: [
+            {
+              name: "mctp",
+              type: "channel_initiator",
+              handler_process: "mctp_server",
+              handler_object_name: "mctp",
+            },
+            {
+              name: "mailbox",
+              type: "channel_initiator",
+              handler_process: "mailbox_server",
+              handler_object_name: "update",
+            },
+            {
+              type: "thread",
+              name: "pldm_fd_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+          memory_mappings: [
             {
               name: "mci",
               type: "device",

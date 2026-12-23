@@ -1,7 +1,8 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
-load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_app")
+load("@pigweed//pw_kernel/tooling:multi_process_app.bzl", "multi_process_app")
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
 load("@pigweed//pw_kernel/tooling:target_codegen.bzl", "target_codegen")
 load("@pigweed//pw_kernel/tooling:target_linker_script.bzl", "target_linker_script")
 load("@pigweed//pw_kernel/tooling/panic_detector:rust_binary_no_panics_test.bzl", "rust_binary_no_panics_test")
@@ -10,7 +11,34 @@ load("//product:app_no_panics_test.bzl", "app_no_panics_test")
 load("//product/caliptra_mcu:defs.bzl", "CHIP_COMPATIBLE_WITH", "veer_system_config", "veer_system_image")
 load("//product/caliptra_mcu/tooling:caliptra_runner.bzl", "caliptra_boot_artifact", "caliptra_on_device_test")
 
-rust_app(
+# The Caliptra mailbox server and the test, which is its client.
+multi_process_app(
+    name = "caliptra_fw_app",
+    processes = [
+        ":mailbox_server",
+        ":test_caliptra_fw",
+    ],
+    tags = ["kernel"],
+)
+
+rust_process(
+    name = "mailbox_server",
+    srcs = ["mailbox_server.rs"],
+    codegen_crate_name = "mailbox_server_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//product/caliptra_mcu/mailbox_service",
+        "//product/caliptra_mcu/mailbox_service:server",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
+)
+
+rust_process(
     name = "test_caliptra_fw",
     srcs = ["test_caliptra_fw.rs"],
     codegen_crate_name = "test_caliptra_fw_codegen",
@@ -27,6 +55,7 @@ rust_app(
         "//product/caliptra_mcu/chip/peripherals:mailbox",
         "//product/caliptra_mcu/chip/peripherals:mmio",
         "//product/caliptra_mcu/chip/registers",
+        "//product/caliptra_mcu/mailbox_service:client",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
@@ -75,7 +104,7 @@ rust_library(
 
 veer_system_image(
     name = "caliptra_fw",
-    apps = [":test_caliptra_fw"],
+    apps = [":caliptra_fw_app"],
     kernel = ":target",
     system_config = ":system_config",
     tags = ["kernel"],

@@ -12,8 +12,8 @@
 //                     MCTP clients on the channel handlers "mctp" and
 //                     "mctp_control".
 //   mctp_control   -- answers MCTP control requests.
-//   spdm_responder -- answers SPDM requests on "mctp". It is the only user
-//                     of the Caliptra mailbox.
+//   spdm_responder -- answers SPDM requests on "mctp". It reaches the
+//                     Caliptra core through mailbox_server.
 //   system_info_server -- answers requests for the fields of the ROM's
 //                     handoff table on the channel handler "system_info".
 //                     No process uses it.
@@ -23,8 +23,12 @@
 //                     more. No process uses it. The AST1080 image has no
 //                     partition server: the lines between "partition_server
 //                     begin" and "end" are left out of its config.
+//   mailbox_server -- owns the Caliptra mailbox and sends the commands of
+//                     the SPDM responder, on the channel handler "spdm", to
+//                     the Caliptra core.
 //
 // The sources of the SPDM responder are in //product/caliptra_mcu/spdm, those
+// of the mailbox server in //product/caliptra_mcu/mailbox_service, those
 // of the system info server in //product/caliptra_mcu/system_info, and those
 // of the I3C server and the MCTP server in
 // //product/caliptra_mcu/tests/mctp_i3c. mctp_control.rs has the message types
@@ -41,8 +45,8 @@
 //   @KERNEL_RAM_START@    kernel and app data, 0x40000 into MCU SRAM
 //   @I3C_BASE@            Active I3C core's register block (device-mapped into i3c_server)
 //   @I3C_IRQ@             PIC interrupt number of that core
-//   @MBOX_BASE@           Caliptra mailbox registers (device-mapped into spdm_responder)
-//   @SOC_IFC_BASE@        Caliptra SoC interface registers (device-mapped into spdm_responder)
+//   @MBOX_BASE@           Caliptra mailbox registers (device-mapped into mailbox_server)
+//   @SOC_IFC_BASE@        Caliptra SoC interface registers (device-mapped into mailbox_server)
 //   @HANDOFF_BASE@        ROM's handoff table in DCCM (its first 64 bytes, the
 //                         ROM table, are device-mapped into system_info_server)
 //
@@ -85,6 +89,7 @@
             // partition_server begin
             { name: "partition_server_process", type: "process", linked_process: "partition_server" },
             // partition_server end
+            { name: "mailbox_server_process", type: "process", linked_process: "mailbox_server" },
             {
               // Above every service, so that the supervisor runs as soon as
               // a service ends. It calls no service and no service calls it.
@@ -154,24 +159,16 @@
               handler_object_name: "mctp",
             },
             {
+              name: "mailbox",
+              type: "channel_initiator",
+              handler_process: "mailbox_server",
+              handler_object_name: "spdm",
+            },
+            {
               type: "thread",
               name: "spdm_responder_thread",
               kernel_stack_size_bytes: 2048,
               priority: "Level10",
-            },
-          ],
-          memory_mappings: [
-            {
-              name: "mbox",
-              type: "device",
-              start_address: @MBOX_BASE@,
-              size_bytes: 0x1000,
-            },
-            {
-              name: "soc_ifc",
-              type: "device",
-              start_address: @SOC_IFC_BASE@,
-              size_bytes: 0x1000,
             },
           ],
         },
@@ -251,6 +248,36 @@
           ],
         },
         // partition_server end
+        {
+          name: "mailbox_server",
+          ram_size_bytes: 0x4000,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            { name: "spdm", type: "channel_handler" },
+            {
+              // Above its client. The server polls the mailbox, so it is
+              // below the servers that an interrupt wakes.
+              type: "thread",
+              name: "mailbox_server_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level12",
+            },
+          ],
+          memory_mappings: [
+            {
+              name: "mbox",
+              type: "device",
+              start_address: @MBOX_BASE@,
+              size_bytes: 0x1000,
+            },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
+            },
+          ],
+        },
       ],
     },
   ],

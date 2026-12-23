@@ -1,7 +1,11 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 //
-// The app holds a Caliptra firmware bundle, so the image has more code than
+// The Caliptra mailbox server and the test, which is its client. Only the
+// server has the Caliptra mailbox registers mapped. The server has a higher
+// priority than its client: see docs/src/design/thread-priorities.md.
+//
+// The test holds a Caliptra firmware bundle, so the image has more code than
 // fits before @KERNEL_RAM_START@.
 //
 // The "staging" mapping is the first 512 KiB of the staging memory, which
@@ -22,17 +26,20 @@
   },
   apps: [
     {
-      name: "test_caliptra_fw",
+      name: "caliptra_fw_app",
       flash_size_bytes: 262144,
       processes: [
         {
-          name: "test_caliptra_fw",
-          ram_size_bytes: 32768,
+          name: "mailbox_server",
+          ram_size_bytes: 0x4000,
           objects: [
+            { name: "wg", type: "wait_group" },
+            { name: "update", type: "channel_handler" },
             {
               type: "thread",
-              name: "main_thread",
+              name: "mailbox_server_thread",
               kernel_stack_size_bytes: 2048,
+              priority: "Level12",
             },
           ],
           memory_mappings: [
@@ -42,6 +49,32 @@
               start_address: @MBOX_BASE@,
               size_bytes: 0x1000,
             },
+            {
+              name: "soc_ifc",
+              type: "device",
+              start_address: @SOC_IFC_BASE@,
+              size_bytes: 0x1000,
+            },
+          ],
+        },
+        {
+          name: "test_caliptra_fw",
+          ram_size_bytes: 32768,
+          objects: [
+            {
+              name: "mailbox",
+              type: "channel_initiator",
+              handler_process: "mailbox_server",
+              handler_object_name: "update",
+            },
+            {
+              type: "thread",
+              name: "main_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level10",
+            },
+          ],
+          memory_mappings: [
             {
               name: "soc_ifc",
               type: "device",

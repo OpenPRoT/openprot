@@ -15,7 +15,7 @@
 
 mod update_ops;
 
-use kernel_config::{MBOX_BASE, MCI_BASE, SOC_IFC_BASE};
+use kernel_config::MCI_BASE;
 use mctp_i3c_ids::HOST_EID;
 use openprot_mctp_client_ipc::IpcMctpClient;
 use openprot_pldm_service::firmware_device::{FirmwareDevice, RunTerminusResult, FD_MAX_MSG};
@@ -26,7 +26,7 @@ use update_ops::UpdateOps;
 use userspace::process_entry;
 use userspace::syscall;
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
-use veer_caliptra_mailbox::Mailbox;
+use veer_caliptra_mailbox_client::MailboxClient;
 use veer_mci::Mci;
 
 /// A listener timeout of 0 blocks until a message arrives.
@@ -54,9 +54,8 @@ fn fail(reason: &'static str) -> ! {
 
 #[process_entry("pldm_fd")]
 fn entry() {
-    // SAFETY: the system config maps the registers for this process, and
-    // this image has no other user of the mailbox.
-    let mailbox = unsafe { Mailbox::new(MBOX_BASE, SOC_IFC_BASE) };
+    // The buffers of the mailbox server hold 512 bytes of data.
+    let mailbox = MailboxClient::new(handle::MAILBOX).with_max_cm_data_size(512);
     // SAFETY: the system config maps the MCI registers for this process. The
     // kernel uses only the timer registers of the MCI, which this driver
     // does not write.
