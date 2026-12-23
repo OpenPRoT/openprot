@@ -22,9 +22,10 @@ goes at the end of the file, and an ID is never reused or reassigned.
 | 4 | `mctp_control` |
 | 5 | `system_info_server` |
 | 6 | `partition_server` |
+| 7 | `mailbox_server` |
 
-The AST1080 has no flash layout, so its image has no `partition_server` and its
-table ends at ID 5.
+The AST1080 has no flash layout, so its image has no `partition_server`, and
+`mailbox_server` keeps ID 7 there.
 
 ## Thread codes
 
@@ -42,3 +43,4 @@ this table, and its code differs from every other code in it.
 | `mctp_control_thread` | `0xfb3e_1154` |
 | `system_info_server_thread` | `0xdfc9_a392` |
 | `partition_server_thread` | `0x00b8_c68a` |
+| `mailbox_server_thread` | `0x30fb_3150` |

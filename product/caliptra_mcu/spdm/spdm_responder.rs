@@ -12,15 +12,15 @@
 //! `GET_MEASUREMENTS` and `END_SESSION` in secured messages.
 //! `veer_spdm_platform` has the `SpdmPal` that the stack needs.
 //!
-//! The process maps the Caliptra mailbox and uses it directly, so it must be
-//! the only user of the mailbox in its image. When it cannot start or its
-//! transport fails, it logs the reason and exits; the other processes of the
-//! image keep running.
+//! The process reaches the Caliptra core through the mailbox service
+//! (`//product/caliptra_mcu/mailbox_service`), which sends the commands of
+//! the process if they are in the list of its channel. When the process
+//! cannot start or its transport fails, it logs the reason and exits; the
+//! other processes of the image keep running.
 
 #![no_main]
 #![no_std]
 
-use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use openprot_hal_blocking::certificate::Concat;
 use openprot_mctp_api::Stack;
 use openprot_mctp_client_ipc::IpcMctpClient;
@@ -29,7 +29,7 @@ use spdm_responder_codegen::handle;
 use spdm_stack::SpdmStack;
 use userspace::process_entry;
 use userspace::syscall;
-use veer_caliptra_mailbox::Mailbox;
+use veer_caliptra_mailbox_client::MailboxClient;
 use veer_dpe::CaliptraDpeChain;
 use veer_spdm_platform::{LeafKey, OneSlot, VeerPal};
 
@@ -47,9 +47,7 @@ fn fail(reason: &'static str) -> ! {
 
 #[process_entry("spdm_responder")]
 fn entry() {
-    // SAFETY: the system config maps the registers for this process, and
-    // no other process of the image uses the mailbox.
-    let mailbox = unsafe { Mailbox::new(MBOX_BASE, SOC_IFC_BASE) };
+    let mailbox = MailboxClient::new(handle::MAILBOX);
 
     let stack = Stack::new(IpcMctpClient::new(handle::MCTP));
     let Ok(transport) = MctpPalTransport::with_secured_messages(&stack) else {
