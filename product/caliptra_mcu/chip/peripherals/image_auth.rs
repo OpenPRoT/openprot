@@ -34,7 +34,7 @@
 //!
 //! The driver does not activate the MCU image ([`MCU_IMAGE`]): Caliptra
 //! resets the MCU to do that and completes the command after the reset. Use
-//! [`veer_caliptra_mailbox::Mailbox::start_mcu_activation`] for it.
+//! [`veer_caliptra_mailbox::CaliptraMailbox::start_mcu_activation`] for it.
 //!
 //! # Time
 //!

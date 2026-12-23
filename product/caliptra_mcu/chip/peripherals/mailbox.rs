@@ -30,7 +30,7 @@
 //! SoC manifest does not fit in the mailbox, so
 //! [`CaliptraMailbox::auth_manifest`] takes the address of the request, and
 //! [`auth_manifest_header`] returns the header that the caller stores in
-//! front of the manifest. [`Mailbox::start_mcu_activation`] sends
+//! front of the manifest. [`CaliptraMailbox::start_mcu_activation`] sends
 //! `ACTIVATE_FIRMWARE` for the MCU image.
 //!
 //! [`CaliptraMailbox::verify_caliptra_firmware`] and
@@ -244,8 +244,10 @@ pub fn auth_manifest_header(
 
 /// Sends commands to the Caliptra core.
 ///
-/// An implementation has [`execute`](Self::execute). The other methods send
-/// the commands whose request Caliptra reads over AXI, through it.
+/// An implementation has [`execute`](Self::execute) and
+/// [`send`](Self::send). The other methods send the commands whose request
+/// Caliptra reads over AXI and the command that replaces the running MCU
+/// image, through those two.
 pub trait CaliptraMailbox {
     /// Sends command `cmd` and waits for its response. The implementation
     /// says what bounds the wait.
@@ -269,6 +271,20 @@ pub trait CaliptraMailbox {
         body: &[RequestPart<'_>],
         response: &mut [ResponsePart<'_>],
     ) -> Result<usize, MailboxError>;
+
+    /// Sends command `cmd` without waiting for its response. `body` is as
+    /// for [`execute`](Self::execute).
+    ///
+    /// On success the mailbox stays locked, and every later command fails
+    /// with [`MailboxError::Busy`]. The trait has no method that receives the
+    /// response, so this is for a command whose response the MCU does not
+    /// receive, such as the one of
+    /// [`start_mcu_activation`](Self::start_mcu_activation).
+    ///
+    /// Caliptra has not received the command after
+    /// [`MailboxError::RequestTooLarge`], [`MailboxError::Busy`],
+    /// [`MailboxError::Unreadable`] and [`MailboxError::NotPermitted`].
+    fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError>;
 
     /// Sends command `cmd`, whose request is in memory that Caliptra reads
     /// over AXI, and waits for its response, as [`execute`](Self::execute)
@@ -366,6 +382,29 @@ pub trait CaliptraMailbox {
             Err(error) => Err(error),
         }
     }
+
+    /// Sends `ACTIVATE_FIRMWARE` for an MCU image of `image_size` bytes,
+    /// without waiting for the response. The image is at the staging
+    /// address that Caliptra's SoC manifest gives for the MCU image.
+    ///
+    /// Caliptra does not complete the command while the MCU runs. It raises
+    /// the reset request of the MCI and waits for the MCU to acknowledge it
+    /// and to ask the MCI for the MCU reset. It then copies the image to MCU
+    /// SRAM, authorizes it against the SoC manifest and releases the MCU.
+    /// The mailbox stays locked through the reset, and the caliptra-mcu-sw
+    /// ROM receives the response.
+    fn start_mcu_activation(&self, image_size: u32) -> Result<(), MailboxError> {
+        // The body of ActivateFirmwareReq: the number of image identifiers,
+        // the identifiers, the size of the MCU image and the flags.
+        self.send(
+            CommandId::ACTIVATE_FIRMWARE.0,
+            &[
+                RequestPart::Words(&[1, ActivateFirmwareReq::MCU_IMAGE_ID]),
+                RequestPart::Zeros(ActivateFirmwareReq::MAX_FW_ID_COUNT - 1),
+                RequestPart::Words(&[image_size, 0]),
+            ],
+        )
+    }
 }
 
 impl CaliptraMailbox for Mailbox {
@@ -376,6 +415,10 @@ impl CaliptraMailbox for Mailbox {
         response: &mut [ResponsePart<'_>],
     ) -> Result<usize, MailboxError> {
         Mailbox::execute(self, cmd, body, response)
+    }
+
+    fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError> {
+        Mailbox::send(self, cmd, body)
     }
 }
 
@@ -451,29 +494,6 @@ impl Mailbox {
     ) -> Result<usize, MailboxError> {
         self.send(cmd, body)?;
         self.receive_within(response, poll_limit(cmd, body))
-    }
-
-    /// Sends `ACTIVATE_FIRMWARE` for an MCU image of `image_size` bytes,
-    /// without waiting for the response. The image is at the staging
-    /// address that Caliptra's SoC manifest gives for the MCU image.
-    ///
-    /// Caliptra does not complete the command while the MCU runs. It raises
-    /// the reset request of the MCI and waits for the MCU to acknowledge it
-    /// and to ask the MCI for the MCU reset. It then copies the image to MCU
-    /// SRAM, authorizes it against the SoC manifest and releases the MCU.
-    /// The mailbox stays locked through the reset, and the caliptra-mcu-sw
-    /// ROM receives the response.
-    pub fn start_mcu_activation(&self, image_size: u32) -> Result<(), MailboxError> {
-        // The body of ActivateFirmwareReq: the number of image identifiers,
-        // the identifiers, the size of the MCU image and the flags.
-        self.send(
-            CommandId::ACTIVATE_FIRMWARE.0,
-            &[
-                RequestPart::Words(&[1, ActivateFirmwareReq::MCU_IMAGE_ID]),
-                RequestPart::Zeros(ActivateFirmwareReq::MAX_FW_ID_COUNT - 1),
-                RequestPart::Words(&[image_size, 0]),
-            ],
-        )
     }
 
     /// Sends command `cmd` without waiting for its response.
