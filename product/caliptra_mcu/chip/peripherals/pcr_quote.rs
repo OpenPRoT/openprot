@@ -29,7 +29,7 @@
 use caliptra_api::mailbox::{
     CommandId, MailboxReqHeader, MailboxRespHeader, QuotePcrsEcc384Req, QuotePcrsEcc384Resp,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 const QUOTE_PCRS_ECC384: u32 = CommandId::QUOTE_PCRS_ECC384.0;
@@ -125,11 +125,11 @@ impl From<MailboxError> for PcrQuoteError {
 
 /// Source of PCR quotes that uses the Caliptra core through its mailbox.
 pub struct CaliptraPcrQuote<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraPcrQuote<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 

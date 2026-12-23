@@ -24,7 +24,7 @@ use caliptra_api::mailbox::{
     CmRandomGenerateReq, CommandId, MailboxRespHeaderVarSize, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::rng::{CryptoRng, Error, ErrorKind, ErrorType};
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_RANDOM_GENERATE: u32 = CommandId::CM_RANDOM_GENERATE.0;
 
@@ -72,11 +72,11 @@ impl Error for CaliptraRngError {
 
 /// Random number generator that uses the Caliptra core through its mailbox.
 pub struct CaliptraRng<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraRng<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 }

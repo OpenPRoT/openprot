@@ -22,7 +22,7 @@ use caliptra_api::mailbox::{
     CmHashAlgorithm, CommandId, MailboxRespHeaderVarSize, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::digest::Digest;
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::Cmk;
 
 const CM_HMAC: u32 = CommandId::CM_HMAC.0;
@@ -57,11 +57,11 @@ impl From<MailboxError> for CaliptraHmacError {
 
 /// HMAC that uses the Caliptra core through its mailbox.
 pub struct CaliptraHmac<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraHmac<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 

@@ -51,7 +51,7 @@ use openprot_hal_blocking::mldsa::{
     Error, ErrorKind, ErrorType, Mldsa87, Mldsa87PublicKey, Mldsa87Signature, MldsaVerify,
     MAX_CONTEXT_LEN,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 const MLDSA87_SIGNATURE_VERIFY: u32 = CommandId::MLDSA87_SIGNATURE_VERIFY.0;
 
@@ -111,11 +111,11 @@ impl Error for CaliptraMldsaError {
 
 /// MLDSA-87 verifier that uses the Caliptra core through its mailbox.
 pub struct CaliptraMldsa<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraMldsa<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 }
