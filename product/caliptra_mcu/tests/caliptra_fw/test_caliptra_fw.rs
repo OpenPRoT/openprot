@@ -29,7 +29,7 @@ use caliptra_ss_registers::soc;
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use pw_status::Error;
 use userspace::{entry, syscall};
-use veer_caliptra_mailbox::{AxiAddr, Mailbox, MailboxError};
+use veer_caliptra_mailbox::{AxiAddr, CaliptraMailbox, Mailbox, MailboxError};
 use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Offset in the staging memory of the bundle. On the emulator, the MCU ROM
@@ -95,6 +95,8 @@ fn log_error(step: &'static str, error: MailboxError) {
         MailboxError::NoResponse => ("NoResponse", 0),
         MailboxError::UnknownStatus(status) => ("UnknownStatus", status),
         MailboxError::InvalidChecksum => ("InvalidChecksum", 0),
+        MailboxError::NotPermitted => ("NotPermitted", 0),
+        MailboxError::ServiceFailed => ("ServiceFailed", 0),
     };
     pw_log::error!("{}: {} {:#x}", step as &str, name as &str, code as u32);
 }

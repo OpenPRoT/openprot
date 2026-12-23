@@ -44,9 +44,9 @@
 //! it fits. A response with an error status means that the DPE has not
 //! replaced the handle. This holds for both profiles.
 //!
-//! The mailbox driver does not send the request when it reports
-//! `MailboxError::Busy`, `RequestTooLarge` or `Unreadable`, so the DPE has
-//! not run.
+//! The mailbox does not send the request when it reports
+//! `MailboxError::Busy`, `RequestTooLarge`, `Unreadable` or `NotPermitted`,
+//! so the DPE has not run.
 //!
 //! After every other mailbox error, and after
 //! `CaliptraDpeError::InvalidResponse`, the DPE may have replaced a handle
@@ -92,7 +92,7 @@ use openprot_hal_blocking::dpe::{
 };
 use openprot_hal_blocking::ecdsa::{P384PublicKey, P384Signature};
 use openprot_hal_blocking::mldsa::{Mldsa87PublicKey, Mldsa87Signature, Mu};
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::{Immutable, IntoBytes, TryFromBytes};
 
 /// The profile of a DPE command, which selects the mailbox command that
@@ -357,14 +357,17 @@ impl Error for CaliptraDpeError {
         match *self {
             Self::Mailbox(MailboxError::Busy) => ErrorKind::Busy,
             Self::Mailbox(MailboxError::Timeout) => ErrorKind::Timeout,
-            Self::Mailbox(MailboxError::RequestTooLarge | MailboxError::Unreadable) => {
-                ErrorKind::NotDelivered
-            }
+            Self::Mailbox(
+                MailboxError::RequestTooLarge
+                | MailboxError::Unreadable
+                | MailboxError::NotPermitted,
+            ) => ErrorKind::NotDelivered,
             Self::Mailbox(
                 MailboxError::CommandFailed(_)
                 | MailboxError::NoResponse
                 | MailboxError::UnknownStatus(_)
-                | MailboxError::InvalidChecksum,
+                | MailboxError::InvalidChecksum
+                | MailboxError::ServiceFailed,
             ) => ErrorKind::ResponseLost,
             Self::InvalidResponse => ErrorKind::InvalidResponse,
             Self::Dpe(status::INVALID_HANDLE) => ErrorKind::InvalidHandle,
@@ -390,11 +393,11 @@ impl certificate::Error for CaliptraDpeError {
 /// Client that reaches the P-384 profile of the DPE of the Caliptra core
 /// through the mailbox.
 pub struct CaliptraDpe<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraDpe<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 
@@ -635,7 +638,7 @@ pub struct CaliptraDpeMldsa87<'m> {
 }
 
 impl<'m> CaliptraDpeMldsa87<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self {
             dpe: CaliptraDpe::new(mailbox),
         }
@@ -777,7 +780,7 @@ impl<'m> CaliptraDpeChain<'m> {
     ///
     /// `CaliptraDpeError::InvalidResponse` when the chain is 64 KB or
     /// longer.
-    pub fn new(mailbox: &'m Mailbox) -> Result<Self, CaliptraDpeError> {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Result<Self, CaliptraDpeError> {
         Self::with_profile(mailbox, Profile::P384)
     }
 
@@ -789,11 +792,14 @@ impl<'m> CaliptraDpeChain<'m> {
     ///
     /// `CaliptraDpeError::InvalidResponse` when the chain is 64 KB or
     /// longer.
-    pub fn new_mldsa87(mailbox: &'m Mailbox) -> Result<Self, CaliptraDpeError> {
+    pub fn new_mldsa87(mailbox: &'m dyn CaliptraMailbox) -> Result<Self, CaliptraDpeError> {
         Self::with_profile(mailbox, Profile::Mldsa87)
     }
 
-    fn with_profile(mailbox: &'m Mailbox, profile: Profile) -> Result<Self, CaliptraDpeError> {
+    fn with_profile(
+        mailbox: &'m dyn CaliptraMailbox,
+        profile: Profile,
+    ) -> Result<Self, CaliptraDpeError> {
         let dpe = CaliptraDpe::new(mailbox);
         let mut len = 0usize;
         for _ in 0..MAX_CHAIN_PARTS {
