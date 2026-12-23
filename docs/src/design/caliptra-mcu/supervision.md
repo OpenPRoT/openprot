@@ -300,6 +300,7 @@ these points, each stated above:
       { name: "mctp_control_process", type: "process", linked_process: "mctp_control" },
       { name: "system_info_server_process", type: "process", linked_process: "system_info_server" },
       { name: "partition_server_process", type: "process", linked_process: "partition_server" },
+      { name: "mailbox_server_process", type: "process", linked_process: "mailbox_server" },
       { type: "thread", name: "supervisor_thread", kernel_stack_size_bytes: 2048, priority: "Level25" },
     ],
   },
@@ -313,6 +314,7 @@ these points, each stated above:
       Child { handle: handle::MCTP_CONTROL_PROCESS, name: "mctp_control", id: 4 },
       Child { handle: handle::SYSTEM_INFO_SERVER_PROCESS, name: "system_info_server", id: 5 },
       Child { handle: handle::PARTITION_SERVER_PROCESS, name: "partition_server", id: 6 },
+      Child { handle: handle::MAILBOX_SERVER_PROCESS, name: "mailbox_server", id: 7 },
   ];
   ```
 
