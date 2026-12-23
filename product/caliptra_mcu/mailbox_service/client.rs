@@ -11,7 +11,9 @@
 
 use util_ipc::{Instant, IpcHandle, IpcInitiator};
 use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
-use veer_caliptra_mailbox_service::{request_header, response_result, RESPONSE_HEADER_SIZE};
+use veer_caliptra_mailbox_service::{
+    request_header, response_result, Operation, RESPONSE_HEADER_SIZE,
+};
 use zerocopy::IntoBytes;
 
 /// Largest number of buffers that the client gives the kernel for a request
@@ -53,19 +55,68 @@ const fn padding(len: usize) -> usize {
     len.wrapping_neg() % 4
 }
 
+impl MailboxClient {
+    /// Sends the request for `operation` of command `cmd` with the body
+    /// `body` to the service and waits for its answer, with no deadline.
+    ///
+    /// `space` is the number of response bytes that `receive` has space for
+    /// after its first buffer, which takes the header of the response.
+    fn request(
+        &self,
+        operation: Operation,
+        cmd: u32,
+        space: u32,
+        body: &[RequestPart<'_>],
+        receive: &mut [&mut [u8]],
+    ) -> Result<(), MailboxError> {
+        // The header, then the parts as the words that the mailbox driver
+        // sends for them.
+        let full = MailboxError::RequestTooLarge;
+        let request_header = request_header(operation, cmd, space);
+        let mut send: [&[u8]; MAX_BUFFERS] = [&[]; MAX_BUFFERS];
+        let mut send_count = 0;
+        push(&mut send, &mut send_count, &request_header).ok_or(full)?;
+        for part in body {
+            match *part {
+                RequestPart::Words(words) => {
+                    push(&mut send, &mut send_count, words.as_bytes()).ok_or(full)?;
+                }
+                RequestPart::Bytes(bytes) => {
+                    push(&mut send, &mut send_count, bytes).ok_or(full)?;
+                    let zeros = ZEROS.get(..padding(bytes.len())).unwrap_or(&[]);
+                    push(&mut send, &mut send_count, zeros).ok_or(full)?;
+                }
+                RequestPart::Zeros(count) => {
+                    let mut left = count.checked_mul(4).ok_or(full)?;
+                    while left > 0 {
+                        let zeros = ZEROS.get(..left.min(ZEROS.len())).unwrap_or(&[]);
+                        push(&mut send, &mut send_count, zeros).ok_or(full)?;
+                        left = left.saturating_sub(zeros.len());
+                    }
+                }
+            }
+        }
+
+        let send = send.get(..send_count).unwrap_or(&[]);
+        match self.channel.transact(send, receive, Instant::MAX) {
+            Ok(len) if len >= RESPONSE_HEADER_SIZE => Ok(()),
+            _ => Err(MailboxError::ServiceFailed),
+        }
+    }
+}
+
+/// The service sends a command if the policy of the channel has it, after
+/// the commands that other clients sent before. The wait for the answer of
+/// the service has no deadline.
+///
+/// Both methods return [`MailboxError::RequestTooLarge`] without sending
+/// the command if `body` or `response` needs more than 16 buffers, counted
+/// as for `MAX_BUFFERS`: one for the header, one for each part that is not
+/// empty and one more for each part of bytes whose length is not a multiple
+/// of 4. A `RequestPart::Zeros` counts one for each 64 words.
 impl CaliptraMailbox for MailboxClient {
-    /// Sends the command to the mailbox service and waits for its answer.
-    ///
-    /// The service sends the command if the channel may send it, after the
-    /// commands that other clients sent before. The wait has no deadline:
-    /// the service answers when the mailbox driver has completed the command
+    /// The service answers when the mailbox driver has completed the command
     /// or reached its poll limit.
-    ///
-    /// Returns [`MailboxError::RequestTooLarge`] without sending the command
-    /// if `body` or `response` needs more than 16 buffers, counted as for
-    /// `MAX_BUFFERS`: one for the header, one for each part that is not
-    /// empty and one more for each part of bytes whose length is not a
-    /// multiple of 4. A `RequestPart::Zeros` counts one for each 64 words.
     fn execute(
         &self,
         cmd: u32,
@@ -97,43 +148,15 @@ impl CaliptraMailbox for MailboxClient {
             push(&mut receive, &mut receive_count, rest.ok_or(full)?).ok_or(full)?;
         }
         let space = u32::try_from(space).map_err(|_| full)?;
-
-        // The request: its header, then the parts as the words that the
-        // mailbox driver sends for them.
-        let request_header = request_header(cmd, space);
-        let mut send: [&[u8]; MAX_BUFFERS] = [&[]; MAX_BUFFERS];
-        let mut send_count = 0;
-        push(&mut send, &mut send_count, &request_header).ok_or(full)?;
-        for part in body {
-            match *part {
-                RequestPart::Words(words) => {
-                    push(&mut send, &mut send_count, words.as_bytes()).ok_or(full)?;
-                }
-                RequestPart::Bytes(bytes) => {
-                    push(&mut send, &mut send_count, bytes).ok_or(full)?;
-                    let zeros = ZEROS.get(..padding(bytes.len())).unwrap_or(&[]);
-                    push(&mut send, &mut send_count, zeros).ok_or(full)?;
-                }
-                RequestPart::Zeros(count) => {
-                    let mut left = count.checked_mul(4).ok_or(full)?;
-                    while left > 0 {
-                        let zeros = ZEROS.get(..left.min(ZEROS.len())).unwrap_or(&[]);
-                        push(&mut send, &mut send_count, zeros).ok_or(full)?;
-                        left = left.saturating_sub(zeros.len());
-                    }
-                }
-            }
-        }
-
-        let send = send.get(..send_count).unwrap_or(&[]);
         let receive = receive.get_mut(..receive_count).unwrap_or(&mut []);
-        let len = self
-            .channel
-            .transact(send, receive, Instant::MAX)
-            .map_err(|_| MailboxError::ServiceFailed)?;
-        if len < RESPONSE_HEADER_SIZE {
-            return Err(MailboxError::ServiceFailed);
-        }
+        self.request(Operation::Execute, cmd, space, body, receive)?;
         response_result(header)
+    }
+
+    /// The service answers when the mailbox driver has sent the command.
+    fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError> {
+        let mut header = [0u8; RESPONSE_HEADER_SIZE];
+        self.request(Operation::Send, cmd, 0, body, &mut [&mut header])?;
+        response_result(header).map(|_| ())
     }
 }

@@ -17,21 +17,26 @@
 //!
 //! Words are little-endian.
 //!
-//! A request is the command code, the number of response bytes that the
-//! client has space for, and the body of the Caliptra request: the request
-//! without its first word, the checksum, which the service computes. The
-//! length of the body is a multiple of 4.
+//! A request is the operation, the command code, the number of response
+//! bytes that the client has space for, and the body of the Caliptra
+//! request: the request without its first word, the checksum, which the
+//! service computes. The length of the body is a multiple of 4.
 //!
-//! A response is a result code, its detail and, when the result code is 0,
-//! the start of the Caliptra response, which begins with its checksum and
-//! FIPS status words. The service returns the Caliptra response to the end
-//! of its last word, or as many bytes as the client has space for if that is
-//! less. The FIPS status of the command is a different value: the second
-//! word of the Caliptra response.
+//! | Operation | The service |
+//! |---|---|
+//! | 0 | Sends the command and waits for its response. |
+//! | 1 | Sends the command without waiting for its response. The mailbox stays locked, and every later command fails with `Busy`. |
+//!
+//! A response is a result code, its detail and, when the result code is 0
+//! and the operation is 0, the start of the Caliptra response, which begins
+//! with its checksum and FIPS status words. The service returns the Caliptra
+//! response to the end of its last word, or as many bytes as the client has
+//! space for if that is less. The FIPS status of the command is a different
+//! value: the second word of the Caliptra response.
 //!
 //! | Result code | `MailboxError` | Detail |
 //! |---|---|---|
-//! | 0 | None: the command completed | The length of the Caliptra response in bytes |
+//! | 0 | None: the command completed, or was sent for operation 1 | The length of the Caliptra response in bytes, or 0 for operation 1 |
 //! | 1 | `RequestTooLarge` | 0 |
 //! | 2 | `Busy` | 0 |
 //! | 3 | `Unreadable` | 0 |
@@ -57,17 +62,28 @@ use core::ops::Range;
 use caliptra_api::mailbox::CommandId;
 use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
-/// Size in bytes of the header of a request: the command code and the
-/// number of response bytes that the client has space for.
-pub const REQUEST_HEADER_SIZE: usize = 8;
+/// Size in bytes of the header of a request: the operation, the command
+/// code and the number of response bytes that the client has space for.
+pub const REQUEST_HEADER_SIZE: usize = 12;
 
 /// Size in bytes of the header of a response: the result code and its detail.
 pub const RESPONSE_HEADER_SIZE: usize = 8;
 
-/// Returns the header of a request for command `cmd` from a client that has
-/// space for `space` bytes of the response.
-pub fn request_header(cmd: u32, space: u32) -> [u8; REQUEST_HEADER_SIZE] {
-    words(cmd, space)
+/// What a request asks the service to do with its command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// Send the command and wait for its response.
+    Execute = 0,
+    /// Send the command without waiting for its response.
+    Send = 1,
+}
+
+/// Returns the header of a request for `operation` of command `cmd`, from a
+/// client that has space for `space` bytes of the response.
+pub fn request_header(operation: Operation, cmd: u32, space: u32) -> [u8; REQUEST_HEADER_SIZE] {
+    let [o0, o1, o2, o3] = (operation as u32).to_le_bytes();
+    let [c0, c1, c2, c3, s0, s1, s2, s3] = words(cmd, space);
+    [o0, o1, o2, o3, c0, c1, c2, c3, s0, s1, s2, s3]
 }
 
 /// The commands that the client of a channel may send.
@@ -83,6 +99,10 @@ pub struct Policy<'a> {
     /// The addresses on Caliptra's AXI bus that the request of an external
     /// command may be in.
     pub external_memory: Range<u64>,
+    /// Commands that the client may send without waiting for the response.
+    /// The mailbox stays locked after such a command, for every client. The
+    /// external mailbox command in this list has no effect.
+    pub send: &'a [u32],
 }
 
 impl Policy<'_> {
@@ -91,14 +111,19 @@ impl Policy<'_> {
         execute: &[],
         external: &[],
         external_memory: 0..0,
+        send: &[],
     };
 
     /// Returns the command that the policy does not permit, if it does not
-    /// permit command `cmd` with the body `body`. For the external mailbox
-    /// command, that is the command in its body.
-    fn refused(&self, cmd: u32, body: &[u8]) -> Option<u32> {
+    /// permit `operation` for command `cmd` with the body `body`. For the
+    /// external mailbox command, that is the command in its body.
+    fn refused(&self, operation: Operation, cmd: u32, body: &[u8]) -> Option<u32> {
         if cmd != CommandId::EXTERNAL_MAILBOX_CMD.0 {
-            return (!self.execute.contains(&cmd)).then_some(cmd);
+            let commands = match operation {
+                Operation::Execute => self.execute,
+                Operation::Send => self.send,
+            };
+            return (!commands.contains(&cmd)).then_some(cmd);
         }
         // The body of ExternalMailboxCmdReq: the command, the size of its
         // request and the address of its request.
@@ -109,7 +134,8 @@ impl Policy<'_> {
         let size = u32::from_le_bytes([s0, s1, s2, s3]);
         let start = u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]);
         let memory = &self.external_memory;
-        let permitted = self.external.contains(&inner)
+        let permitted = operation == Operation::Execute
+            && self.external.contains(&inner)
             && start >= memory.start
             && start
                 .checked_add(size.into())
@@ -200,7 +226,8 @@ impl<'a, M: CaliptraMailbox> Server<'a, M> {
     /// reply is 0.
     ///
     /// The call returns when the mailbox has completed the command or
-    /// reported an error.
+    /// reported an error, or has sent a command that the request does not
+    /// wait for.
     pub fn handle(
         &mut self,
         channel: usize,
@@ -238,8 +265,13 @@ impl<'a, M: CaliptraMailbox> Server<'a, M> {
         let frame = request
             .get(..len)
             .and_then(|frame| frame.split_first_chunk::<REQUEST_HEADER_SIZE>());
-        let Some((&[c0, c1, c2, c3, s0, s1, s2, s3], body)) = frame else {
+        let Some((&[o0, o1, o2, o3, c0, c1, c2, c3, s0, s1, s2, s3], body)) = frame else {
             return (Err(MailboxError::ServiceFailed), 0, None);
+        };
+        let operation = match u32::from_le_bytes([o0, o1, o2, o3]) {
+            0 => Operation::Execute,
+            1 => Operation::Send,
+            _ => return (Err(MailboxError::ServiceFailed), 0, None),
         };
         if !body.len().is_multiple_of(4) {
             return (Err(MailboxError::ServiceFailed), 0, None);
@@ -247,20 +279,22 @@ impl<'a, M: CaliptraMailbox> Server<'a, M> {
         let cmd = u32::from_le_bytes([c0, c1, c2, c3]);
         let space = u32::from_le_bytes([s0, s1, s2, s3]) as usize;
         let refused = match self.policies.get(channel) {
-            Some(policy) => policy.refused(cmd, body),
+            Some(policy) => policy.refused(operation, cmd, body),
             None => Some(cmd),
         };
         if refused.is_some() {
             return (Err(MailboxError::NotPermitted), 0, refused);
         }
+        let body = [RequestPart::Bytes(body)];
+        if operation == Operation::Send {
+            return (self.mailbox.send(cmd, &body).map(|()| 0), 0, None);
+        }
         let Some(data) = data.get_mut(..space) else {
             return (Err(MailboxError::RequestTooLarge), 0, None);
         };
-        let result = self.mailbox.execute(
-            cmd,
-            &[RequestPart::Bytes(body)],
-            &mut [ResponsePart::Bytes(data)],
-        );
+        let result = self
+            .mailbox
+            .execute(cmd, &body, &mut [ResponsePart::Bytes(data)]);
         // The mailbox stores whole words, so the stored bytes end at the end
         // of the last word of the response or of the space.
         let stored = result.map_or(0, |len| len.div_ceil(4).saturating_mul(4).min(space));
@@ -276,14 +310,15 @@ mod tests {
     const VERSION: u32 = 0x4650_5652;
     const CAPABILITIES: u32 = 0x4341_5053;
     const SELF_TEST: u32 = 0x4650_4C54;
+    const ACTIVATE_FIRMWARE: u32 = 0x4143_5446;
     const FIRMWARE_VERIFY: u32 = 0x4657_5652;
     const EXTERNAL_MAILBOX_CMD: u32 = 0x4558_544D;
 
     /// A mailbox that records each request and answers with `result`.
     struct Fake {
         result: Result<Vec<u8>, MailboxError>,
-        /// The command and the body of each request.
-        requests: RefCell<Vec<(u32, Vec<u8>)>>,
+        /// The operation, the command and the body of each request.
+        requests: RefCell<Vec<(Operation, u32, Vec<u8>)>>,
     }
 
     impl Fake {
@@ -292,6 +327,15 @@ mod tests {
                 result,
                 requests: RefCell::new(Vec::new()),
             }
+        }
+
+        fn record(&self, operation: Operation, cmd: u32, body: &[RequestPart<'_>]) {
+            let [RequestPart::Bytes(body)] = body else {
+                panic!("the server sends the body as one part");
+            };
+            self.requests
+                .borrow_mut()
+                .push((operation, cmd, body.to_vec()));
         }
     }
 
@@ -302,10 +346,7 @@ mod tests {
             body: &[RequestPart<'_>],
             response: &mut [ResponsePart<'_>],
         ) -> Result<usize, MailboxError> {
-            let [RequestPart::Bytes(body)] = body else {
-                panic!("the server sends the body as one part");
-            };
-            self.requests.borrow_mut().push((cmd, body.to_vec()));
+            self.record(Operation::Execute, cmd, body);
             let data = self.result.clone()?;
             let [ResponsePart::Bytes(out)] = response else {
                 panic!("the server takes the response in one part");
@@ -317,14 +358,20 @@ mod tests {
             out[..stored].copy_from_slice(&padded[..stored]);
             Ok(data.len())
         }
+
+        fn send(&self, cmd: u32, body: &[RequestPart<'_>]) -> Result<(), MailboxError> {
+            self.record(Operation::Send, cmd, body);
+            self.result.clone().map(|_| ())
+        }
     }
 
-    /// Channel 0 has both kinds of command, and channel 1 has one command.
+    /// Channel 0 has every kind of command, and channel 1 has one command.
     const POLICIES: &[Policy<'_>] = &[
         Policy {
             execute: &[VERSION, CAPABILITIES],
             external: &[FIRMWARE_VERIFY],
             external_memory: 0x1_0000_1000..0x1_0000_2000,
+            send: &[ACTIVATE_FIRMWARE],
         },
         Policy {
             execute: &[SELF_TEST],
@@ -332,23 +379,35 @@ mod tests {
         },
     ];
 
-    /// A request buffer of 64 bytes that holds a request for `cmd` with
-    /// `body`, and the length of the request.
-    fn request(cmd: u32, space: u32, body: &[u8]) -> ([u8; 64], usize) {
+    /// A request buffer of 64 bytes that holds a request for `operation` of
+    /// `cmd` with `body`, and the length of the request.
+    fn request(operation: Operation, cmd: u32, space: u32, body: &[u8]) -> ([u8; 64], usize) {
         let mut buf = [0xee; 64];
         let len = REQUEST_HEADER_SIZE + body.len();
-        buf[..REQUEST_HEADER_SIZE].copy_from_slice(&request_header(cmd, space));
+        buf[..REQUEST_HEADER_SIZE].copy_from_slice(&request_header(operation, cmd, space));
         buf[REQUEST_HEADER_SIZE..len].copy_from_slice(body);
         (buf, len)
     }
 
     /// Sends the request to a server for `fake` and returns the reply and
     /// the response buffer.
-    fn handle(fake: &Fake, channel: usize, cmd: u32, space: u32, body: &[u8]) -> (Reply, [u8; 32]) {
-        let (buf, len) = request(cmd, space, body);
+    fn handle_operation(
+        fake: &Fake,
+        channel: usize,
+        operation: Operation,
+        cmd: u32,
+        space: u32,
+        body: &[u8],
+    ) -> (Reply, [u8; 32]) {
+        let (buf, len) = request(operation, cmd, space, body);
         let mut response = [0xaa; 32];
         let reply = Server::new(fake, POLICIES).handle(channel, &buf, len, &mut response);
         (reply, response)
+    }
+
+    /// [`handle_operation`] for a request that waits for the response.
+    fn handle(fake: &Fake, channel: usize, cmd: u32, space: u32, body: &[u8]) -> (Reply, [u8; 32]) {
+        handle_operation(fake, channel, Operation::Execute, cmd, space, body)
     }
 
     /// The body of the external mailbox command for `cmd` with a request of
@@ -372,7 +431,7 @@ mod tests {
         let (reply, response) = handle(&fake, 0, VERSION, 24, &[9, 8, 7, 6]);
         assert_eq!(
             *fake.requests.borrow(),
-            [(VERSION, vec![9, 8, 7, 6])],
+            [(Operation::Execute, VERSION, vec![9, 8, 7, 6])],
             "the command and the body reach the mailbox"
         );
         // 10 bytes end in the third word.
@@ -420,7 +479,7 @@ mod tests {
     #[test]
     fn refuses_a_request_that_fills_the_buffer() {
         let fake = Fake::new(Ok(vec![]));
-        let (buf, _) = request(VERSION, 0, &[0; 56]);
+        let (buf, _) = request(Operation::Execute, VERSION, 0, &[0; 52]);
         let mut response = [0; 32];
         let reply = Server::new(&fake, POLICIES).handle(0, &buf, buf.len(), &mut response);
         assert_eq!(reply.len, RESPONSE_HEADER_SIZE);
@@ -442,13 +501,63 @@ mod tests {
     #[test]
     fn refuses_a_malformed_request() {
         let fake = Fake::new(Ok(vec![]));
-        let (buf, _) = request(VERSION, 0, &[0; 8]);
+        let (buf, _) = request(Operation::Execute, VERSION, 0, &[0; 8]);
         // Shorter than the header, and a body that is not whole words.
-        for len in [0, 7, 9, 10, 11] {
+        for len in [0, 11, 13, 14, 15] {
             let mut response = [0; 32];
             let reply = Server::new(&fake, POLICIES).handle(0, &buf, len, &mut response);
             assert_eq!(reply.len, RESPONSE_HEADER_SIZE);
             assert_eq!(result(&response), Err(MailboxError::ServiceFailed));
+        }
+        assert!(fake.requests.borrow().is_empty());
+    }
+
+    #[test]
+    fn refuses_an_unknown_operation() {
+        let fake = Fake::new(Ok(vec![]));
+        let (mut buf, len) = request(Operation::Execute, VERSION, 0, &[]);
+        buf[0] = 2;
+        let mut response = [0; 32];
+        Server::new(&fake, POLICIES).handle(0, &buf, len, &mut response);
+        assert_eq!(result(&response), Err(MailboxError::ServiceFailed));
+        assert!(fake.requests.borrow().is_empty());
+    }
+
+    #[test]
+    fn sends_a_command_without_waiting() {
+        let fake = Fake::new(Ok(vec![1, 2, 3, 4]));
+        // More space than the response buffer has is not an error: the
+        // request takes no response.
+        let (reply, response) =
+            handle_operation(&fake, 0, Operation::Send, ACTIVATE_FIRMWARE, 100, &[5; 4]);
+        assert_eq!(
+            *fake.requests.borrow(),
+            [(Operation::Send, ACTIVATE_FIRMWARE, vec![5; 4])]
+        );
+        assert_eq!(
+            reply,
+            Reply {
+                len: RESPONSE_HEADER_SIZE,
+                refused: None
+            }
+        );
+        assert_eq!(result(&response), Ok(0));
+
+        let fake = Fake::new(Err(MailboxError::Busy));
+        let (_, response) = handle_operation(&fake, 0, Operation::Send, ACTIVATE_FIRMWARE, 0, &[]);
+        assert_eq!(result(&response), Err(MailboxError::Busy));
+    }
+
+    #[test]
+    fn keeps_the_two_lists_of_commands_apart() {
+        let fake = Fake::new(Ok(vec![]));
+        for (operation, cmd) in [
+            (Operation::Send, VERSION),
+            (Operation::Execute, ACTIVATE_FIRMWARE),
+        ] {
+            let (reply, response) = handle_operation(&fake, 0, operation, cmd, 0, &[]);
+            assert_eq!(reply.refused, Some(cmd));
+            assert_eq!(result(&response), Err(MailboxError::NotPermitted));
         }
         assert!(fake.requests.borrow().is_empty());
     }
@@ -462,7 +571,10 @@ mod tests {
             let (reply, response) = handle(&fake, 0, EXTERNAL_MAILBOX_CMD, 0, &body);
             assert_eq!(reply.refused, None);
             assert_eq!(result(&response), Ok(0));
-            assert_eq!(*fake.requests.borrow(), [(EXTERNAL_MAILBOX_CMD, body)]);
+            assert_eq!(
+                *fake.requests.borrow(),
+                [(Operation::Execute, EXTERNAL_MAILBOX_CMD, body)]
+            );
         }
     }
 
@@ -472,27 +584,47 @@ mod tests {
         let inside = 0x1_0000_1000;
         let cases = [
             // A command that the channel may only send in the mailbox.
-            (0, external(VERSION, 4, inside), VERSION),
+            (0, Operation::Execute, external(VERSION, 4, inside), VERSION),
             // A request that starts before the memory, ends after it, or
             // ends after the last address.
-            (0, external(FIRMWARE_VERIFY, 8, inside - 4), FIRMWARE_VERIFY),
             (
                 0,
+                Operation::Execute,
+                external(FIRMWARE_VERIFY, 8, inside - 4),
+                FIRMWARE_VERIFY,
+            ),
+            (
+                0,
+                Operation::Execute,
                 external(FIRMWARE_VERIFY, 0x1004, inside),
                 FIRMWARE_VERIFY,
             ),
             (
                 0,
+                Operation::Execute,
                 external(FIRMWARE_VERIFY, 8, u64::MAX - 3),
                 FIRMWARE_VERIFY,
             ),
+            // Without waiting for the response.
+            (
+                0,
+                Operation::Send,
+                external(FIRMWARE_VERIFY, 4, inside),
+                FIRMWARE_VERIFY,
+            ),
             // A body that is not the body of the external mailbox command.
-            (0, vec![0; 12], EXTERNAL_MAILBOX_CMD),
+            (0, Operation::Execute, vec![0; 12], EXTERNAL_MAILBOX_CMD),
             // A channel with no external command and no memory.
-            (1, external(FIRMWARE_VERIFY, 0, 0), FIRMWARE_VERIFY),
+            (
+                1,
+                Operation::Execute,
+                external(FIRMWARE_VERIFY, 0, 0),
+                FIRMWARE_VERIFY,
+            ),
         ];
-        for (channel, body, refused) in cases {
-            let (reply, response) = handle(&fake, channel, EXTERNAL_MAILBOX_CMD, 0, &body);
+        for (channel, operation, body, refused) in cases {
+            let (reply, response) =
+                handle_operation(&fake, channel, operation, EXTERNAL_MAILBOX_CMD, 0, &body);
             assert_eq!(reply.refused, Some(refused), "{body:?}");
             assert_eq!(result(&response), Err(MailboxError::NotPermitted));
         }
@@ -502,7 +634,7 @@ mod tests {
     #[test]
     fn writes_nothing_to_a_response_buffer_without_room_for_the_header() {
         let fake = Fake::new(Ok(vec![]));
-        let (buf, len) = request(VERSION, 0, &[]);
+        let (buf, len) = request(Operation::Execute, VERSION, 0, &[]);
         let mut response = [0xaa; RESPONSE_HEADER_SIZE - 1];
         let reply = Server::new(&fake, POLICIES).handle(0, &buf, len, &mut response);
         assert_eq!(
