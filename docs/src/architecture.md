@@ -2,7 +2,7 @@
 
 openprot is a `no_std` Rust firmware project for Platform Root-of-Trust
 devices, organized as a Bazel module so that HAL traits, OS-agnostic
-services, and target-specific glue can stay decoupled.
+services, and chip-specific code can stay decoupled.
 
 ## Terminology
 
@@ -55,10 +55,6 @@ chip directory.
 - The `:platform` target and the `platforms` package in
   `third_party/caliptra/`, which follow the naming in caliptra-mcu-sw.
 
-The sections below do not follow these rules yet.
-[#702](https://github.com/OpenPRoT/openprot/issues/702) tracks the work to
-apply them.
-
 ## Repository layout
 
 ```
@@ -69,19 +65,133 @@ openprot/
 ├── docs/                     # mdbook sources (this site)
 ├── hal/                      # Hardware abstraction trait crates
 ├── presubmit/                # Python presubmit scripts
-├── product/                  # AST1060 (ast1060/), Caliptra MCU (caliptra_mcu/), Earl Grey (earlgrey/) and Bazel files shared by all chips
+├── product/                  # A directory per product class, and shared Bazel files
 ├── services/                 # Protocol and service crates: APIs, clients, servers
 ├── third_party/              # External code and its Bazel integration
 ├── tools/                    # Host-side tools
 └── util/                     # Shared support crates
 ```
 
-The intent of the split is that hardware-facing contracts live under `hal/`
-or a service's public API, and reusable protocol and service logic lives under
-`services/`. Silicon-specific backends, peripherals, linker scripts, system
-images, and test runners belong under `product/`. For example,
-`services/internal/usart/` defines a target-agnostic interface while
-`product/ast1060/chip/backend/usart/` implements it for AST10x0.
+Hardware-facing contracts live under `hal/` or in a service's public API.
+Reusable protocol and service logic lives under `services/`. Code for one chip
+or product, such as register definitions, drivers, linker scripts, system images
+and test runners, lives under `product/`. For example,
+`services/internal/usart/` defines an interface that does not depend on the
+chip, and `product/ast1060/chip/backend/usart/` implements it for the AST1060.
+
+## Chips and products
+
+Each product class has a directory, `product/<class>/`. It holds the class's
+chip code, its products, and what the products share:
+
+```
+product/
+├── *.bzl                     # Shared by all classes
+├── ast1060/                  # ASPEED AST1060
+│   ├── chip/
+│   ├── qemu/                 # QEMU
+│   └── test_harness/         # The AST1060 test harness board
+├── caliptra_mcu/             # Caliptra MCU, a VeeR EL2 core
+│   ├── chip/
+│   ├── ast1080/              # The Caliptra MCU built into the ASPEED AST1080
+│   ├── emulator/             # The Caliptra MCU emulator
+│   └── fpga/                 # The test FPGA, a VCK190 board
+└── earlgrey/                 # OpenTitan Earl Grey
+    ├── chip/
+    ├── fpga/                 # The CW310 and CW340 boards
+    ├── qemu/                 # QEMU
+    ├── silicon/              # Earl Grey silicon
+    └── verilator/            # The Verilator simulation
+```
+
+The tree leaves out the other directories of each class, such as `tests/`. They
+hold what its products share.
+
+### Contents of a class directory
+
+- `product/<class>/chip/` holds the code for the chip:
+  - register definitions, peripheral drivers, and the backends of services
+  - the kernel entry code, console backend and linker script template
+  - the chip's value of Pigweed's `pw_kernel/target` constraint, and the Bazel
+    platform that the class's products have as their parent
+- `product/<class>/<product>/` holds what only that product uses:
+  - its Bazel platform
+  - its crate, `:product_crate`, which gives the chip code values such as clock
+    rates and, for Caliptra MCU, the memory map
+  - drivers for hardware that only this product has
+  - a test runner that only this product uses, and images that only this product
+    builds
+- `product/<class>/` holds what more than one product of the class uses, such as
+  tests, images and signing keys. Runner rules and the tools that build images
+  go in its `tooling/` directory, and other host tools that only this class uses
+  go in `tools/`.
+
+A directory in a class directory is a product if it defines a product's Bazel
+platform. A class with one product has the same layout, so every product is at
+`product/<class>/<product>/`.
+
+These stay outside the class directory, even when only one class uses them:
+
+- third-party code and its build files, in `third_party/`
+- design pages, in `docs/src/design/`
+- version pins in `MODULE.bazel`, `.bazelrc` configs, `workflows.json` builds and
+  GitHub workflows
+
+### Dependencies
+
+- A class may depend on `hal/`, `services/`, `util/`, `third_party/` and the
+  Bazel files directly in `product/`.
+- `hal/`, `services/`, `util/` and the Bazel files directly in `product/` do not
+  depend on a class.
+- A class does not depend on another class, with one exception. Caliptra MCU is
+  built into larger SoCs. A Caliptra MCU in such an SoC is a product of the
+  Caliptra MCU class, as `ast1080` is. If the SoC gets a class of its own, for
+  example to share drivers with firmware on its other cores, that class may
+  depend on `product/caliptra_mcu/`, except for its product directories.
+
+`./pw presubmit` checks the second and third rules on the Bazel labels in
+`BUILD.bazel` and `.bzl` files (`presubmit/class_deps.py`).
+
+### Building for a product
+
+Each product has a config in the root `.bazelrc` named `<class>_<product>`, such
+as `ast1060_qemu`. The `README.md` files of the
+[AST1060](https://github.com/OpenPRoT/openprot/blob/main/product/ast1060/README.md)
+and
+[Earl Grey](https://github.com/OpenPRoT/openprot/blob/main/product/earlgrey/README.md)
+classes and of the
+[Caliptra MCU test FPGA](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md)
+describe how to build and run their tests.
+
+These commands run the tests of a class:
+
+```bash
+# AST1060 on QEMU
+bazel test --config=ast1060_qemu //product/ast1060/...
+# Caliptra MCU on the emulator, then on the VCK190
+bazel test //product/caliptra_mcu/...
+bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/...
+# Earl Grey on QEMU
+bazel test --build_tag_filters=qemu --test_tag_filters=qemu //product/earlgrey/...
+```
+
+The VCK190 command also needs the board's host name, which the test FPGA's
+README describes. An Earl Grey test has one Bazel target for each product or
+board that it runs on, with a tag such as `qemu` or `verilator`. CI runs the
+QEMU and emulator tests of all three classes on pull requests to `main`.
+
+### Adding code to a class
+
+Use the helpers in the class's `defs.bzl`, and set `target_compatible_with` on
+each target that only builds for the chip to the `CHIP_COMPATIBLE_WITH` constant
+in that file. Wildcard builds for the build machine then skip it. For code
+outside the class directories that needs the kernel, use
+`KERNEL_COMPATIBLE_WITH` from `product/defs.bzl`.
+
+A new product is a directory whose `BUILD.bazel` calls the macro in the class's
+`product.bzl` and defines `:product_crate`. The comment at the top of
+`product.bzl` lists what the crate exports. Add the product's name to `PRODUCTS`
+in `defs.bzl` and its config to `.bazelrc`.
 
 ## Interfaces, implementations, and protocols
 
@@ -92,15 +202,15 @@ logic can be tested on a host without importing a device PAC or kernel:
   execution model. The blocking HAL includes interfaces for flash, GPIO, I2C,
   cryptography, key vaults, and system control.
 - `services/internal/usart/{api,client,server}/` separates the USART wire
-  contract, client facade, and server dispatcher from its target backend.
+  contract, client facade, and server dispatcher from the backend for the chip.
 - `services/i2c/` and `services/mctp/` follow the same pattern: public API,
-  platform-independent client/server logic, IPC adapters, and target-specific
-  backends where required.
-- `services/spdm/` builds requester and responder behavior on top of the MCTP
-  transport and shared cryptographic support crates.
+  client/server logic that does not depend on the chip, and IPC adapters. A
+  backend for a chip is in the chip's directory.
+- `services/spdm/` connects the `spdm-stack` crate to the MCTP service and
+  provides buffers for its allocator.
 
-The `README.md` files in each service directory document their public seams,
-invariants, and host-test targets.
+The `README.md` files under `services/` document public interfaces, invariants
+and host tests.
 
 ## Build system
 
@@ -110,19 +220,17 @@ Cargo workspace. The relevant pieces:
 - `MODULE.bazel` declares Bazel module dependencies (`bazel_skylib`,
   `pigweed`, `platforms`, `rules_rust`, `rules_rust_mdbook`, `rules_python`,
   plus `caliptra_deps` and `ureg` via overrides).
-- `git_override` pins Pigweed to a specific upstream commit
-  (`MODULE.bazel:23-27`), keeping the kernel/build/log/status/toolchain
-  pieces reproducible.
-- `pw_rust.toolchain` registers Pigweed's managed Rust toolchains
-  (`MODULE.bazel:35-37`); host C/C++ toolchains and the `rv32imc` RISC-V
-  C/C++ toolchain are registered via `register_toolchains`
-  (`MODULE.bazel:39-44`).
-- Three `crate_universe` workspaces govern Rust crate dependencies:
-  - `@rust_crates` — cross-platform crates declared in
+- `git_override` pins Pigweed to a specific upstream commit, keeping the
+  kernel/build/log/status/toolchain pieces reproducible.
+- `register_toolchains` registers Pigweed's Rust toolchains, and its C/C++
+  toolchains for the build machine, Cortex-M4 and `rv32imc`.
+- `crate_universe` workspaces govern Rust crate dependencies:
+  - `@rust_crates` — crates for firmware and the build machine, declared in
     `third_party/crates_io/Cargo.toml`.
   - `@rust_caliptra_crates` — embedded Caliptra crates (rv32imc, no
     std/alloc).
   - `@rust_caliptra_crates_host` — Caliptra host tools (need std).
+  - `@rust_mdbook_plugins` — host tools for building this book.
 - `./pw` is `bazelisk run //:pw -- "$@"` and dispatches to the named groups
   in `workflows.json` (`presubmit`, `default`, `ci`, `upstream_pigweed`).
 
@@ -132,73 +240,51 @@ for the authoritative workflow definitions.
 
 ## Pigweed integration
 
-The veer target builds on Pigweed's microkernel and runtime crates:
+The firmware of every product class builds on Pigweed's microkernel and runtime
+crates:
 
-- `@pigweed//pw_kernel` — the microkernel running on `product/caliptra_mcu/`.
-  Provides scheduling, IPC channels, interrupt objects, userspace
-  isolation, and the `#[entry]` / `#[process_entry]` macros. System images
-  are described declaratively in `system.json5` files (see `product/caliptra_mcu/`
-  for examples) and assembled by Pigweed's `system_image()` macro.
+- `@pigweed//pw_kernel` — the microkernel. Provides scheduling, IPC channels,
+  interrupt objects, userspace isolation, and the `#[entry]` /
+  `#[process_entry]` macros.
 - `@pigweed//pw_log/rust:pw_log` — structured logging used throughout
-  userspace and target code.
+  userspace and kernel code.
 - `@pigweed//pw_status/rust:pw_status` — `Result<T, pw_status::Error>` is
   the syscall and IPC return type.
-- `@pigweed//pw_toolchain/riscv_clang:riscv_clang_cc_toolchain_rv32imc` —
-  RISC-V C/C++ toolchain used by the veer target's mixed-language build.
+- `@pigweed//pw_toolchain` — the Rust and C/C++ toolchains for the build
+  machine and the chips.
 
 For a concrete cross-process example, see
 [`design/pw-kernel-ipc.md`](./design/pw-kernel-ipc.md) and
 [`product/caliptra_mcu/ipc/`](https://github.com/OpenPRoT/openprot/tree/main/product/caliptra_mcu/ipc).
 
-## Targets
-
-Each silicon/SoC target lives under `product/<name>/` and provides its own
-linker script, entry point, `defs.bzl` helpers, register definitions, and
-test/runner tooling.
-
-- `product/ast1060/` — ASPEED AST10x0. It contains the chip code (`chip/`),
-  board configuration, PFR building blocks, and a directory for each product:
-  QEMU (`qemu/`) and the test harness board (`test_harness/`). Run its
-  executable QEMU tests with
-  `bazel test --config=ast1060_qemu //product/ast1060/...`.
-- `product/earlgrey/` — OpenTitan Earl Grey. QEMU tests run on every PR;
-  Verilator-driven tests are gated behind the `verilator` tag and the
-  corresponding workflow group (see `workflows.json`).
-- `product/caliptra_mcu/` — Caliptra VeeR-EL2. Built on `pw_kernel`. Tests under
-  `product/caliptra_mcu/tests/` run on the Caliptra emulator with
-  `bazel test //product/caliptra_mcu/...` and on a VCK190 FPGA with
-  `bazel test --config=caliptra_mcu_fpga //product/caliptra_mcu/...`; see
-  [`product/caliptra_mcu/fpga/README.md`](https://github.com/OpenPRoT/openprot/blob/main/product/caliptra_mcu/fpga/README.md).
-
-When adding a new target, prefer the `defs.bzl` helpers in its directory over
-hand-rolled `rust_binary` rules, and always set `target_compatible_with` to the
-`CHIP_COMPATIBLE_WITH` constant in that `defs.bzl` so wildcard host builds skip
-target-only crates.
-
 ## Firmware images and tests
 
-Reference firmware is assembled close to the target that supplies its
-platform bindings. A target's `system.json5` declares the process topology,
-and Bazel `system_image()` rules combine that configuration with the kernel
-and application crates. Examples include the AST10x0 USART client/server image
-under `product/ast1060/tests/usart/` and the Earl Grey and VeeR syscall-latency
-images under `product/earlgrey/syscall_latency/` and
-`product/caliptra_mcu/syscall_latency/`.
+An image lives in the directory of the class or product that builds it. Its
+`system.json5` declares the processes, their memory and their IPC objects.
+Pigweed's `system_image` rule combines that file with the kernel and the
+applications. The `defs.bzl` of each class wraps the rule in a macro, such as
+`ast1060_system_image`, that defines one Bazel target per product, named
+`<image>_<product>`. `<image>` is the image of the product that the config
+selects, or of the class's default product without a config. In the Caliptra MCU
+class, products have different memory maps, so the file is a template,
+`system.json5.tmpl`, that the build fills in for each product.
 
-Host tests normally live next to the platform-independent API or service.
-Emulator, simulator, and hardware-backed tests live under
-`product/<name>/` alongside the runner and build configuration they require.
-This keeps host wildcard tests from accidentally depending on target-only
-toolchains while still exercising the same protocol codecs and dispatch logic
-used by firmware.
+Examples are the AST1060 USART client and server image in
+`product/ast1060/tests/usart/`, and the syscall latency images in
+`product/earlgrey/syscall_latency/` and `product/caliptra_mcu/syscall_latency/`.
+
+Host tests normally live next to the API or service that they test. Tests that
+need an emulator, a simulator or a board live under `product/<class>/`, with the
+runner and build configuration that they need. Host tests can then run without an
+emulator or a board, and still exercise the protocol codecs and dispatch logic
+that the firmware uses.
 
 ## Third-party integration
 
-- `third_party/pigweed/` — local Pigweed integration including a
-  `visibility.patch`.
+- `third_party/pigweed/` — local patches to Pigweed.
 - `third_party/caliptra/` — integration with `caliptra-sw` and
-  `caliptra-mcu-sw`. Version bumps go through `uprev.py`, which writes both
-  `versions.bzl` (commit pins) and the Caliptra `Cargo.lock` files.
+  `caliptra-mcu-sw`. Version bumps go through `uprev.py`, which writes the
+  commit pins in `versions.bzl` and both Caliptra `Cargo.toml` files.
 - `third_party/crates_io/` — pinned crates.io dependencies for the main
   workspace; `third_party/caliptra/crates_io/{embedded,host}/` for the two
   Caliptra crate hubs.
