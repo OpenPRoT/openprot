@@ -109,12 +109,11 @@ have.
 
 The service sends `VERSION` and `CAPABILITIES` to Caliptra through the
 Caliptra mailbox, which is the mailbox in which the MCU is the requester and
-Caliptra answers. It uses the `veer_caliptra_mailbox` driver, which polls for the
-response. The SPDM responder of the runtime image also maps the Caliptra
-mailbox and uses it directly, and nothing coordinates the two. Until a
-Caliptra mailbox service owns the mailbox
-([openprot#803](https://github.com/OpenPRoT/openprot/issues/803)), no image
-runs both, and the runtime image does not run the MCU mailbox service.
+Caliptra answers. It takes a `CaliptraMailbox`, which is the `veer_caliptra_mailbox`
+driver in a process that maps the Caliptra mailbox, and a client of the
+[Caliptra mailbox service](./caliptra-mailbox-service.md) in an image that
+has that service. The runtime image has that service and does not run the
+MCU mailbox service.
 
 ## Waiting for a command
 

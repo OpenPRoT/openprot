@@ -50,4 +50,5 @@
     * [Supervision](./design/caliptra-mcu/supervision.md)
     * [MCU Mailbox](./design/caliptra-mcu/mcu-mailbox.md)
     * [MCU Mailbox Service](./design/caliptra-mcu/mcu-mailbox-service.md)
+    * [Caliptra Mailbox Service](./design/caliptra-mcu/caliptra-mailbox-service.md)
     * [Flash Partition Service](./design/caliptra-mcu/flash-partition-service.md)

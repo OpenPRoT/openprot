@@ -35,8 +35,8 @@
 //! The nonces of `CHALLENGE_AUTH` and `MEASUREMENTS` come from the Caliptra
 //! random number generator.
 //!
-//! The platform uses the Caliptra mailbox directly, so it must be the only
-//! user of the mailbox in its image.
+//! The platform sends its commands through a `CaliptraMailbox`: the mailbox
+//! driver, or a client of the mailbox service.
 
 #![no_std]
 
