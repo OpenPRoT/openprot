@@ -49,6 +49,11 @@ const SERVICES: &[Child] = &[
         name: "partition_server",
         id: 6,
     },
+    Child {
+        handle: handle::MAILBOX_SERVER_PROCESS,
+        name: "mailbox_server",
+        id: 7,
+    },
 ];
 
 /// The deadline of each wait of the supervisor. The supervisor has nothing

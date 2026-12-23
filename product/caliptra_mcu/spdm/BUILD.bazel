@@ -38,9 +38,9 @@ rust_library(
 )
 
 # The SPDM responder process: a client of the MCTP server on the channel
-# "mctp", with the Caliptra mailbox and SoC interface registers mapped as
-# "mbox" and "soc_ifc". An image that has it declares these in its system
-# config, under the process name "spdm_responder".
+# "mctp" and of the Caliptra mailbox server on the channel "mailbox". An image
+# that has it declares these in its system config, under the process name
+# "spdm_responder".
 rust_process(
     name = "spdm_responder",
     srcs = ["spdm_responder.rs"],
@@ -50,9 +50,8 @@ rust_process(
     deps = [
         ":platform",
         "//hal/blocking",
-        "//product/caliptra_mcu/chip:config",
         "//product/caliptra_mcu/chip/peripherals:dpe",
-        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//product/caliptra_mcu/mailbox_service:client",
         "//services/mctp/api:mctp_api",
         "//services/mctp/client-ipc:mctp_client_ipc",
         "//services/spdm/transport-mctp:spdm_transport_mctp",

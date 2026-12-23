@@ -50,7 +50,7 @@ use caliptra_api::mailbox::{
 use openprot_hal_blocking::digest::{
     owned, scoped, Digest, Error, ErrorKind, ErrorType, Sha2_384, Sha2_512, Shake256_512,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_SHA_INIT: u32 = CommandId::CM_SHA_INIT.0;
 const CM_SHA_UPDATE: u32 = CommandId::CM_SHA_UPDATE.0;
@@ -123,24 +123,31 @@ impl Error for CaliptraShaError {
 /// SHA-2 and SHAKE256 driver that uses the Caliptra core through its
 /// mailbox.
 pub struct CaliptraSha<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraSha<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 
-    /// Receives the response to a command that returns a context: the
-    /// `INIT` or `UPDATE` command of `CM_SHA` or `CM_SHAKE256`.
-    fn receive_state(&mut self, state: &mut [u32]) -> Result<(), CaliptraShaError> {
-        let result = match self.mailbox.receive(&mut [ResponsePart::Words(state)]) {
+    /// Sends a command that returns a context, the `INIT` or `UPDATE`
+    /// command of `CM_SHA` or `CM_SHAKE256`, and stores its response in
+    /// `state`.
+    fn execute_state(
+        &mut self,
+        cmd: u32,
+        body: &[RequestPart<'_>],
+        state: &mut [u32],
+    ) -> Result<(), CaliptraShaError> {
+        let response = &mut [ResponsePart::Words(state)];
+        let result = match self.mailbox.execute(cmd, body, response) {
             Ok(len) if len == size_of_val(state) => Ok(()),
             Ok(_) => Err(CaliptraShaError::InvalidResponse),
             Err(error) => Err(error.into()),
         };
         if result.is_err() {
-            // A failed receive may have overwritten part of the context,
+            // A failed command may have overwritten part of the context,
             // so this clears it. Caliptra rejects a context of zeros, so
             // later commands of this computation fail. In a SHA-2 context
             // the hash algorithm field is then the reserved value 0. A
@@ -154,10 +161,12 @@ impl<'m> CaliptraSha<'m> {
     fn start(&mut self, algorithm: u32) -> Result<State, CaliptraShaError> {
         // The body of CmShaInitReq is the algorithm, the input size and the
         // input.
-        self.mailbox
-            .send(CM_SHA_INIT, &[RequestPart::Words(&[algorithm, 0])])?;
         let mut state = [0; HEADER_WORDS + CONTEXT_WORDS];
-        self.receive_state(&mut state)?;
+        self.execute_state(
+            CM_SHA_INIT,
+            &[RequestPart::Words(&[algorithm, 0])],
+            &mut state,
+        )?;
         Ok(state)
     }
 
@@ -167,16 +176,19 @@ impl<'m> CaliptraSha<'m> {
         for input in data.chunks(MAX_CMB_DATA_SIZE) {
             // The body of CmShaUpdateReq is the context, the input size and
             // the input. The mailbox driver pads the last word of the input
-            // with zeros, which the input size does not count.
-            self.mailbox.send(
+            // with zeros, which the input size does not count. The response
+            // replaces `state`, so the request takes the context from a
+            // copy.
+            let previous = *state;
+            self.execute_state(
                 CM_SHA_UPDATE,
                 &[
-                    RequestPart::Words(context(state)),
+                    RequestPart::Words(context(&previous)),
                     RequestPart::Words(&[input.len() as u32]),
                     RequestPart::Bytes(input),
                 ],
+                state,
             )?;
-            self.receive_state(state)?;
         }
         Ok(())
     }
@@ -213,10 +225,8 @@ impl CaliptraSha<'_> {
     /// Starts a SHAKE256 computation with no message bytes.
     fn shake_start(&mut self) -> Result<ShakeState, CaliptraShaError> {
         // The body of CmShake256InitReq is the input size and the input.
-        self.mailbox
-            .send(CM_SHAKE256_INIT, &[RequestPart::Words(&[0])])?;
         let mut state = [0; HEADER_WORDS + SHAKE_CONTEXT_WORDS];
-        self.receive_state(&mut state)?;
+        self.execute_state(CM_SHAKE256_INIT, &[RequestPart::Words(&[0])], &mut state)?;
         Ok(state)
     }
 
@@ -229,16 +239,18 @@ impl CaliptraSha<'_> {
         // One command takes at most `MAX_CMB_DATA_SIZE` message bytes.
         for input in data.chunks(MAX_CMB_DATA_SIZE) {
             // The body of CmShake256UpdateReq is the context, the input size
-            // and the input.
-            self.mailbox.send(
+            // and the input. The request takes the context from a copy,
+            // as for `CM_SHA_UPDATE`.
+            let previous = *state;
+            self.execute_state(
                 CM_SHAKE256_UPDATE,
                 &[
-                    RequestPart::Words(context(state)),
+                    RequestPart::Words(context(&previous)),
                     RequestPart::Words(&[input.len() as u32]),
                     RequestPart::Bytes(input),
                 ],
+                state,
             )?;
-            self.receive_state(state)?;
         }
         Ok(())
     }

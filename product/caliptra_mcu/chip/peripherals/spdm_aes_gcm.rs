@@ -37,7 +37,7 @@ use caliptra_api::mailbox::{
     CmAesGcmSpdmEncryptInitResp, CommandId, MailboxReqHeader, MailboxRespHeader,
     CMB_AES_GCM_ENCRYPTED_CONTEXT_SIZE, MAX_CMB_DATA_SIZE,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::{Cmk, CMK_WORDS};
 
 const CM_AES_GCM_SPDM_ENCRYPT_INIT: u32 = CommandId::CM_AES_GCM_SPDM_ENCRYPT_INIT.0;
@@ -132,11 +132,11 @@ pub struct MessageKey<'a> {
 /// AES-256-GCM for SPDM secured messages that uses the Caliptra core through
 /// its mailbox.
 pub struct CaliptraSpdmAesGcm<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraSpdmAesGcm<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 
