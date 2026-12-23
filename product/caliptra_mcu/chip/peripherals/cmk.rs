@@ -20,7 +20,7 @@
 use caliptra_api::mailbox::{
     CmImportResp, CmKeyUsage, CommandId, MailboxRespHeader, CMK_SIZE_BYTES,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_IMPORT: u32 = CommandId::CM_IMPORT.0;
 
@@ -76,11 +76,11 @@ impl From<MailboxError> for CmkError {
 
 /// Source of keys that uses the Caliptra core through its mailbox.
 pub struct CaliptraKeys<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraKeys<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 

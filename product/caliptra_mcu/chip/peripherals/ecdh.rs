@@ -27,7 +27,7 @@ use caliptra_api::mailbox::{
     CmEcdhFinishReq, CmEcdhFinishResp, CmEcdhGenerateResp, CmKeyUsage, CommandId, MailboxReqHeader,
     MailboxRespHeader, CMB_ECDH_ENCRYPTED_CONTEXT_SIZE, CMB_ECDH_EXCHANGE_DATA_MAX_SIZE,
 };
-use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::{Cmk, CMK_WORDS};
 
 const CM_ECDH_GENERATE: u32 = CommandId::CM_ECDH_GENERATE.0;
@@ -94,11 +94,11 @@ impl From<MailboxError> for CaliptraEcdhError {
 /// Diffie-Hellman key exchange that uses the Caliptra core through its
 /// mailbox.
 pub struct CaliptraEcdh<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
 }
 
 impl<'m> CaliptraEcdh<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self { mailbox }
     }
 

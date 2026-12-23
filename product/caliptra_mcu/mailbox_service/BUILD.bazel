@@ -1,0 +1,23 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# The wire format and the server of the Caliptra mailbox service. It builds
+# and tests on the host.
+rust_library(
+    name = "mailbox_service",
+    srcs = ["lib.rs"],
+    crate_name = "veer_caliptra_mailbox_service",
+    edition = "2024",
+    deps = [
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+    ],
+)
+
+rust_test(
+    name = "mailbox_service_test",
+    crate = ":mailbox_service",
+)
