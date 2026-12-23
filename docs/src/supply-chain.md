@@ -13,7 +13,7 @@ releases. They are being agreed with the maintainers and tracked in
 [OpenPRoT/openprot#676](https://github.com/OpenPRoT/openprot/issues/676).
 
 The repository also has a release workflow, `.github/workflows/release.yml`,
-that builds the AST10x0 eRoT image and attests its provenance. It is a
+that builds the AST1060 eRoT image and attests its provenance. It is a
 reference build. When a `v*` tag is pushed it also publishes the image to a
 GitHub release, which does not match a source-only release, and it is being
 reworked. The rest of this page describes what the workflow does today.
@@ -41,14 +41,15 @@ the image it builds:
 
 Each release publishes, together with its provenance:
 
-- the firmware images produced by the release targets, and
+- the firmware images produced by the Bazel targets being released, and
 - `SHA256SUMS.txt` listing the digest of each image.
 
-The default release target is the AST10x0 eRoT image,
-`//product/ast1060/erot:erot`, built for the `//product/ast1060/test_harness`
-platform. Its files are `erot_test_harness.bin` and `erot_test_harness.elf`.
-The workflow accepts other targets and platforms through `workflow_dispatch`
-inputs. Earlgrey and VeeR have no production images yet, only test images.
+The default release target is the AST1060 eRoT image,
+`//product/ast1060/erot:erot`, built for the AST1060 test harness, whose Bazel
+platform is `//product/ast1060/test_harness`. Its files are
+`erot_test_harness.bin` and `erot_test_harness.elf`. The workflow accepts other
+Bazel targets and Bazel platforms through `workflow_dispatch` inputs. No Earl
+Grey or Caliptra MCU image is released.
 
 ## The SBOM
 
@@ -60,8 +61,8 @@ interpreter and Pigweed's CIPD packages are not listed.
 
 The SBOM is a superset of what any one firmware image links. It includes
 host-only tooling, such as the crates of the documentation tools, and crates for
-platforms the firmware does not target. A scanner can therefore report findings
-against components that do not ship.
+operating systems and processors that the firmware does not run on. A scanner can
+therefore report findings against components that do not ship.
 
 Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
 about the license of a component. It does not mean that the component has no
@@ -134,10 +135,10 @@ All workflows follow these rules:
   - Some crates in `third_party/crates_io/Cargo.toml` use floating git refs
     (pinned only by `Cargo.lock`).
   - Bazel itself is downloaded by Bazelisk without a hash check.
-- **Reproducibility.** In testing, the AST10x0 eRoT build reproduced
+- **Reproducibility.** In testing, the AST1060 eRoT build reproduced
   bit-for-bit (the `.bin` and the `.elf`) across two checkouts at different
   paths and against the published release artifacts. That is one commit, one
-  platform and one runner image, so it is not a guarantee.
+  product and one runner image, so it is not a guarantee.
   `.github/workflows/reproducibility.yml` re-checks it weekly and on release
   tags: it builds the release target twice in checkouts at different paths
   and compares the outputs. `.bin` images must be identical; differences in
