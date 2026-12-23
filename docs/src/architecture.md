@@ -43,8 +43,8 @@ chip directory.
   `target_common`, `declare_target!`, `target_codegen` and
   `target_linker_script`.
 - Bazel's vocabulary: build target, `target_compatible_with`, `platform()`,
-  `--platforms`, and the `platform` input of `release.yml`, which takes a
-  Bazel platform label.
+  `--platforms`, and the `platform` input of `reproducibility.yml`, which takes
+  a Bazel platform label.
 - Rust target triples and Cargo's `target/` output directory.
 - "Target" as the I2C and I3C bus role.
 - "Platform" as the system the PRoT protects: Platform Root of Trust, Platform
