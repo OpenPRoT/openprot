@@ -27,8 +27,18 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     comments, strings and `load()` statements, and a rule imported under
     another name is reported. A tracked pip requirements file that is not read
     here fails too. Not detected: a fetch made by running another program from
-    a repository rule, a rule whose name the patterns do not match, and the
-    repos that other modules generate.
+    a repository rule, and a rule whose name the patterns do not match.
+  * The repos that module extensions generated, which MODULE.bazel.lock lists
+    with their rules, including the repos of other modules. Each one that
+    fetches code (a git, http or CIPD repo, by its attributes) must have an SBOM
+    package with its commit, sha256 or URL, or be on the reviewed list
+    _EXCLUDED_REPOS, which gives a reason per entry. A repo with no fetch
+    attribute passes only if its rule is in _INERT_RULES (read in the module's
+    sources: it neither downloads nor runs a program); any other rule may
+    download by running `curl`, `git`, `pip` or `cargo`, so its repos have to
+    be on _EXCLUDED_REPOS as well. An entry that excuses no repo fails too, so
+    the list cannot go stale. Repos made with `use_repo_rule` are not in the
+    lockfile; the scan of MODULE.bazel above covers them.
 
 `--check` runs all of these checks without writing an SBOM; presubmit uses it.
 
@@ -754,6 +764,241 @@ def collect_packages(
     return [unique[key] for key in sorted(unique)]
 
 
+@dataclasses.dataclass(frozen=True)
+class ExcludedRepo:
+    """Generated repos that the SBOM leaves out on purpose."""
+
+    extension: str  # The module extension that generates them, as in the lockfile.
+    name: str  # A regular expression that matches the whole repo name.
+    reason: str
+
+
+# The repos that module extensions generate and that fetch code, but that no
+# SBOM package accounts for. Each entry says why, so the exclusions are a
+# reviewed list. An entry that matches no such repo is stale and fails the
+# check, so the list cannot outlive what it excuses.
+_EXCLUDED_REPOS = (
+    ExcludedRepo(
+        "@@pigweed+//pw_toolchain/rust:extensions.bzl%pw_rust",
+        r"rust_(toolchain|analyzer|bindgen)_.*",
+        "The Rust toolchain, rust-analyzer and bindgen from Pigweed's CIPD "
+        "packages. The SBOM lists no toolchains.",
+    ),
+    ExcludedRepo(
+        "@@rules_probe_rs+//probe_rs:extensions.bzl%probe_rs",
+        r"probe_rs_tools_.*",
+        "probe-rs release binaries, a flashing tool that comes with a module "
+        "dependency. No file of this repository refers to it.",
+    ),
+    ExcludedRepo(
+        "@@rules_libusb+//:extensions.bzl%libusb",
+        r"libusb",
+        "libusb sources that come with a module dependency. No file of this "
+        "repository refers to them.",
+    ),
+    ExcludedRepo(
+        "@@rules_rust+//crate_universe:extensions.bzl%crate",
+        r"crates__.*",
+        "Crates of the protobuf module's own `crates` universe that no "
+        "Cargo.lock of this repository lists (googletest, linkme and a newer "
+        "syn). No file of this repository refers to them.",
+    ),
+    ExcludedRepo(
+        "@@rules_rust+//crate_universe:extensions.bzl%crate",
+        r"crates_(no_)?std__.*",
+        "Crates of Pigweed's crates_std and crates_no_std universes that no "
+        "Cargo.lock of this repository lists. No file of this repository "
+        "refers to them; MODULE.bazel overrides Pigweed's rust_crates with "
+        "its own. Whether to list them is open (see #1129).",
+    ),
+    # These repos run a program, which is how a repo can download without a url
+    # attribute, so a rule that is not in _INERT_RULES has to be listed here.
+    ExcludedRepo(
+        "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr",
+        r"cargo_bazel_bootstrap",
+        "Builds rules_rust's crate_universe tool with `cargo build --locked`. "
+        "Cargo downloads the crates of that tool from crates.io, pinned by the "
+        "Cargo.lock that the build uses. A build tool that no firmware links.",
+    ),
+    ExcludedRepo(
+        "@@protobuf+//python/dist:system_python.bzl%system_python_extension",
+        r"system_python",
+        "Runs the host's `python3` to read its version and include path. "
+        "Downloads nothing; the Python interpreter is not listed.",
+    ),
+    ExcludedRepo(
+        "//third_party/qemu:extensions.bzl%qemu",
+        r"qemu_opentitan",
+        "Builds QEMU with third_party/qemu/build_qemu.sh, which has no network "
+        "command, from the qemu_opentitan_src archive that the SBOM lists.",
+    ),
+)
+
+# A generated repo fetches code if its rule is a CIPD rule or it has one of
+# these attributes, whatever the rule is called.
+_FETCH_ATTRIBUTES = ("url", "urls", "remote", "commit", "sha256", "integrity")
+
+# Rules whose repos neither download nor run a program, so that a repo of one
+# of them needs no SBOM package. These were read in the sources of their
+# modules (Pigweed, rules_rust, rules_python, rules_probe_rs). A repo of any
+# other rule that has no fetch attribute is not known to be harmless: a rule
+# can download by running `curl`, `git`, `pip` or `cargo` and show none, so
+# the repo has to be on _EXCLUDED_REPOS.
+_INERT_RULES = {
+    "_toolchain_repository_hub": "Pigweed's hub that selects the toolchain repos.",
+    "_crates_io_hub": "Pigweed's hub of crate aliases.",
+    "probe_rs_repo": "A hub that selects the probe-rs archive repos.",
+    "uv_toolchains_repo": "A hub of toolchain declarations.",
+    "crates_vendor_remote_repository": "Holds the files that crate_universe "
+    "generated. The crates are separate http_archive and git_repository repos.",
+}
+
+
+def generated_repos(lock_text: str) -> dict[tuple[str, str], list[dict]]:
+    """The repos generated by module extensions, as their specs by platform."""
+    try:
+        extensions = json.loads(lock_text).get("moduleExtensions") or {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"MODULE.bazel.lock is not valid JSON: {exc}") from exc
+    repos: dict[tuple[str, str], list[dict]] = {}
+    for extension, platforms in extensions.items():
+        for platform in platforms.values():
+            for name, spec in (platform.get("generatedRepoSpecs") or {}).items():
+                repos.setdefault((extension, name), []).append(spec)
+    if not repos:
+        raise ValueError(
+            "no generated repos found in MODULE.bazel.lock; has the lockfile "
+            "format changed?"
+        )
+    return repos
+
+
+def _repo_evidence(spec: dict) -> dict | None:
+    """The attributes that say what a repo fetches, or None if it fetches nothing."""
+    attributes = spec.get("attributes") or {}
+    rule = spec.get("repoRuleId", "")
+    if rule.endswith("cipd_repository") or any(
+        key in attributes for key in _FETCH_ATTRIBUTES
+    ):
+        return attributes
+    return None
+
+
+def _repo_sha256(attributes: dict) -> str | None:
+    if attributes.get("sha256"):
+        return attributes["sha256"]
+    algorithm, _, encoded = (attributes.get("integrity") or "").partition("-")
+    if algorithm == "sha256" and encoded:
+        return base64.b64decode(encoded).hex()
+    return None
+
+
+def _repo_in_sbom(attributes: dict, packages: list[Package]) -> bool:
+    """Whether a package has the commit, the sha256 or the URL of the repo."""
+    if attributes.get("commit"):
+        return any(
+            attributes["commit"] in (p.version, p.download_location.rpartition("@")[2])
+            for p in packages
+        )
+    sha256 = _repo_sha256(attributes)
+    if sha256 and any(sha256 == p.sha256 for p in packages):
+        return True
+    urls = set(attributes.get("urls") or []) | {attributes.get("url")}
+    return any(p.download_location in urls for p in packages)
+
+
+def _rule_name(spec: dict) -> str:
+    """The name of the repository rule of a spec, without its module and file."""
+    return spec.get("repoRuleId", "").rpartition("%")[2]
+
+
+def _describe_repo(attributes: dict) -> str:
+    keys = ("remote", "commit", "url", "urls", "sha256", "integrity", "path", "tag")
+    return ", ".join(f"{k}={attributes[k]}" for k in keys if k in attributes)
+
+
+def _describe_unknown_rule(spec: dict) -> str:
+    attributes = ", ".join(sorted(spec.get("attributes") or {})) or "none"
+    return f"rule {_rule_name(spec) or 'unknown'}, attributes: {attributes}"
+
+
+def check_generated_repos(
+    module_lock_text: str,
+    packages: list[Package],
+    excluded: tuple[ExcludedRepo, ...] | None = None,
+) -> None:
+    """Fails if a generated repo may fetch code that the SBOM does not account for.
+
+    Every repo that a module extension generated, including those of other
+    modules, must be one of these:
+
+    * a repo with a fetch attribute (or a CIPD repo) that a package matches by
+      commit, sha256 or URL;
+    * a repo of a rule in _INERT_RULES, which neither downloads nor runs a
+      program;
+    * a repo on the list of excluded repos.
+
+    A repo of any other rule that has no fetch attribute may download by
+    running a program, so it fails too. An entry of the list that excuses
+    nothing fails.
+    """
+    if excluded is None:
+        excluded = _EXCLUDED_REPOS
+    unaccounted = []
+    unknown = []
+    used: set[ExcludedRepo] = set()
+    for (extension, name), specs in sorted(generated_repos(module_lock_text).items()):
+        for spec in specs:
+            attributes = _repo_evidence(spec)
+            if attributes is not None and _repo_in_sbom(attributes, packages):
+                continue
+            if attributes is None and _rule_name(spec) in _INERT_RULES:
+                continue
+            entry = next(
+                (
+                    e
+                    for e in excluded
+                    if e.extension == extension and re.fullmatch(e.name, name)
+                ),
+                None,
+            )
+            if entry:
+                used.add(entry)
+            elif attributes is None:
+                unknown.append(f"{name} ({_describe_unknown_rule(spec)})")
+                break
+            else:
+                unaccounted.append(f"{name} ({_describe_repo(attributes)})")
+                break
+    problems = []
+    if unaccounted:
+        shown = "; ".join(unaccounted[:10])
+        more = f"; and {len(unaccounted) - 10} more" if len(unaccounted) > 10 else ""
+        problems.append(
+            f"{len(unaccounted)} repos generated in MODULE.bazel.lock fetch code "
+            f"that the SBOM does not list: {shown}{more}. List them in "
+            "gen_sbom.py, or add them to _EXCLUDED_REPOS with a reason"
+        )
+    if unknown:
+        shown = "; ".join(unknown[:10])
+        more = f"; and {len(unknown) - 10} more" if len(unknown) > 10 else ""
+        problems.append(
+            f"{len(unknown)} repos generated in MODULE.bazel.lock use a rule that "
+            "this script does not know, and a rule can download by running a "
+            f"program: {shown}{more}. Read the rule, then add the rule to "
+            "_INERT_RULES if it neither downloads nor runs a program, or the "
+            "repos to _EXCLUDED_REPOS with a reason"
+        )
+    stale = [f"{e.extension} {e.name}" for e in excluded if e not in used]
+    if stale:
+        problems.append(
+            "_EXCLUDED_REPOS has entries that no longer excuse a repo, remove "
+            f"them: {'; '.join(stale)}"
+        )
+    if problems:
+        raise ValueError(". ".join(problems))
+
+
 def list_tracked_files(repo_root: Path) -> list[str]:
     """The files that git tracks under `repo_root`, as posix paths."""
     try:
@@ -985,11 +1230,14 @@ def main(argv: list[str] | None = None) -> int:
                     f"gen_sbom.py, so their packages would be missing: {unread}; "
                     "read them in pin_packages and add them to _REQUIREMENTS_FILES"
                 )
+        module_lock = args.module_lock.read_text(encoding="utf-8")
         packages = collect_packages(
             [path.read_text(encoding="utf-8") for path in args.cargo_lock],
-            args.module_lock.read_text(encoding="utf-8"),
+            module_lock,
             pin_packages(args.repo_root),
         )
+        if not args.skip_drift_check:
+            check_generated_repos(module_lock, packages)
         if args.check:
             print(f"SBOM check passed: {len(packages)} packages")
             return 0
