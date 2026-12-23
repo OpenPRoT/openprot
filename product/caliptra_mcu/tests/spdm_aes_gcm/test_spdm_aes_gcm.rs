@@ -29,9 +29,9 @@
 use kernel_config::{MBOX_BASE, SOC_IFC_BASE};
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_cmk::{CaliptraKeys, Cmk};
 use veer_hkdf::CaliptraHkdf;
-use veer_mailbox::{Mailbox, MailboxError};
 use veer_spdm_aes_gcm::{
     CaliptraSpdmAesGcm, CaliptraSpdmAesGcmError, MessageKey, MAX_DATA_SIZE, TAG_SIZE,
 };

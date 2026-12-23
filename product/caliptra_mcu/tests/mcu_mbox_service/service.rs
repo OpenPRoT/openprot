@@ -15,8 +15,8 @@ use openprot_mcu_mbox_server::{Error, MailboxId, Mailboxes, Requesters, Route, S
 use userspace::process_entry;
 use userspace::syscall;
 use userspace::time::Instant;
+use veer_caliptra_mailbox::Mailbox;
 use veer_handoff::Handoff;
-use veer_mailbox::Mailbox;
 use veer_mci::{Mci, Milestones, MmioBlock, Reg, Register};
 use veer_mcu_mbox::McuMailbox;
 use veer_mcu_mbox_service::{error_name, serve_pending, Caliptra, Commands};

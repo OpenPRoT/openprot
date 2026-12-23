@@ -48,7 +48,7 @@ use core::marker::PhantomData;
 use core::mem::offset_of;
 
 use caliptra_ss_registers::axicdma;
-use veer_mailbox::AxiAddr;
+use veer_caliptra_mailbox::AxiAddr;
 pub use veer_mmio::{Mmio, MmioBlock, Register};
 
 /// Address of the CDMA's registers on the MCU's bus, on the FPGA and on the

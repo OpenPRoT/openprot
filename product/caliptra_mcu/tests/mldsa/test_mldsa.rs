@@ -34,8 +34,8 @@ use openprot_hal_blocking::mldsa::{
 };
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_dpe::{CaliptraDpeChain, CaliptraDpeError, CaliptraDpeMldsa87};
-use veer_mailbox::{Mailbox, MailboxError};
 use veer_mldsa::{CaliptraMldsa, CaliptraMldsaError};
 use veer_sha::CaliptraSha;
 

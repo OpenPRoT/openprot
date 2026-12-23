@@ -29,8 +29,8 @@ use spdm_responder_codegen::handle;
 use spdm_stack::SpdmStack;
 use userspace::process_entry;
 use userspace::syscall;
+use veer_caliptra_mailbox::Mailbox;
 use veer_dpe::CaliptraDpeChain;
-use veer_mailbox::Mailbox;
 use veer_spdm_platform::{LeafKey, OneSlot, VeerPal};
 
 /// Size in bytes of the buffer for the leaf certificate.

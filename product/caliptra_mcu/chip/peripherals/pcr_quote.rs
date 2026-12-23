@@ -29,7 +29,7 @@
 use caliptra_api::mailbox::{
     CommandId, MailboxReqHeader, MailboxRespHeader, QuotePcrsEcc384Req, QuotePcrsEcc384Resp,
 };
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 const QUOTE_PCRS_ECC384: u32 = CommandId::QUOTE_PCRS_ECC384.0;

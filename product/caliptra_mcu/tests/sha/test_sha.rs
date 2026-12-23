@@ -21,7 +21,7 @@ use openprot_hal_blocking::digest::{DigestAlgorithm, Sha2_384, Sha2_512, Shake25
 use pw_status::Error;
 use userspace::{entry, syscall};
 use vectors::Digests;
-use veer_mailbox::Mailbox;
+use veer_caliptra_mailbox::Mailbox;
 use veer_sha::CaliptraSha;
 
 mod vectors;

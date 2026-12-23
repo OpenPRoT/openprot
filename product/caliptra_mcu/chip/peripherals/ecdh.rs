@@ -27,8 +27,8 @@ use caliptra_api::mailbox::{
     CmEcdhFinishReq, CmEcdhFinishResp, CmEcdhGenerateResp, CmKeyUsage, CommandId, MailboxReqHeader,
     MailboxRespHeader, CMB_ECDH_ENCRYPTED_CONTEXT_SIZE, CMB_ECDH_EXCHANGE_DATA_MAX_SIZE,
 };
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::{Cmk, CMK_WORDS};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_ECDH_GENERATE: u32 = CommandId::CM_ECDH_GENERATE.0;
 const CM_ECDH_FINISH: u32 = CommandId::CM_ECDH_FINISH.0;

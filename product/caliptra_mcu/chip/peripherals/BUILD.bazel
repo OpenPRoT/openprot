@@ -179,7 +179,7 @@ rust_test(
 rust_library(
     name = "mailbox",
     srcs = ["mailbox.rs"],
-    crate_name = "veer_mailbox",
+    crate_name = "veer_caliptra_mailbox",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [

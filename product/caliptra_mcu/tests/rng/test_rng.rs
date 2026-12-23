@@ -23,7 +23,7 @@ use openprot_hal_blocking::rng::{CryptoRng, RandCore};
 use pw_status::Error;
 use rand_core::TryRngCore;
 use userspace::{entry, syscall};
-use veer_mailbox::Mailbox;
+use veer_caliptra_mailbox::Mailbox;
 use veer_rng::CaliptraRng;
 use veer_sha::CaliptraSha;
 

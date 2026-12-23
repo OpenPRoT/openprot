@@ -24,7 +24,7 @@ use caliptra_api::mailbox::{
     CmRandomGenerateReq, CommandId, MailboxRespHeaderVarSize, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::rng::{CryptoRng, Error, ErrorKind, ErrorType};
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_RANDOM_GENERATE: u32 = CommandId::CM_RANDOM_GENERATE.0;
 

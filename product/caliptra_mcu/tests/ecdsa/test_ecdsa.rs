@@ -24,8 +24,8 @@ use openprot_hal_blocking::ecdsa::{
 };
 use pw_status::Error;
 use userspace::{entry, syscall};
+use veer_caliptra_mailbox::{Mailbox, MailboxError};
 use veer_ecdsa::{CaliptraEcdsa, CaliptraEcdsaError};
-use veer_mailbox::{Mailbox, MailboxError};
 use veer_sha::CaliptraSha;
 
 // The vector is from RFC 6979, appendix A.2.6: the signature of the message

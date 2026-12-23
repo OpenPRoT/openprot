@@ -22,8 +22,8 @@ use caliptra_api::mailbox::{
     CmHashAlgorithm, CommandId, MailboxRespHeaderVarSize, MAX_CMB_DATA_SIZE,
 };
 use openprot_hal_blocking::digest::Digest;
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 use veer_cmk::Cmk;
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_HMAC: u32 = CommandId::CM_HMAC.0;
 

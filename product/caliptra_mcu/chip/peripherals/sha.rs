@@ -50,7 +50,7 @@ use caliptra_api::mailbox::{
 use openprot_hal_blocking::digest::{
     owned, scoped, Digest, Error, ErrorKind, ErrorType, Sha2_384, Sha2_512, Shake256_512,
 };
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const CM_SHA_INIT: u32 = CommandId::CM_SHA_INIT.0;
 const CM_SHA_UPDATE: u32 = CommandId::CM_SHA_UPDATE.0;

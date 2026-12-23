@@ -51,7 +51,7 @@ use openprot_hal_blocking::mldsa::{
     Error, ErrorKind, ErrorType, Mldsa87, Mldsa87PublicKey, Mldsa87Signature, MldsaVerify,
     MAX_CONTEXT_LEN,
 };
-use veer_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
+use veer_caliptra_mailbox::{Mailbox, MailboxError, RequestPart, ResponsePart};
 
 const MLDSA87_SIGNATURE_VERIFY: u32 = CommandId::MLDSA87_SIGNATURE_VERIFY.0;
 
