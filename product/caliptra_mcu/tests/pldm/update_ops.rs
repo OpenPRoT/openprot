@@ -62,8 +62,8 @@ use pldm_update_ids::{
 };
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
 use veer_caliptra_mailbox::{
-    auth_manifest_header, AuthManifestCommand, AxiAddr, Mailbox, AUTH_MANIFEST_HEADER_SIZE,
-    MAX_AUTH_MANIFEST_SIZE,
+    auth_manifest_header, AuthManifestCommand, AxiAddr, CaliptraMailbox, Mailbox,
+    AUTH_MANIFEST_HEADER_SIZE, MAX_AUTH_MANIFEST_SIZE,
 };
 use veer_mci::{Mci, Notifications};
 use veer_sha::CaliptraSha;
