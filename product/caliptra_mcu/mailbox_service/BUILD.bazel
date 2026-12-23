@@ -1,6 +1,7 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
+load("@pigweed//pw_kernel/tooling:rust_app.bzl", "rust_process")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -20,4 +21,66 @@ rust_library(
 rust_test(
     name = "mailbox_service_test",
     crate = ":mailbox_service",
+)
+
+# The client: the Caliptra mailbox for a process that has a channel to the
+# service.
+rust_library(
+    name = "client",
+    srcs = ["client.rs"],
+    crate_name = "veer_caliptra_mailbox_client",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = select({
+        "@platforms//os:none": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":mailbox_service",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//util/ipc",
+        "@rust_crates//:zerocopy",
+    ],
+)
+
+# The loop of a server process.
+rust_library(
+    name = "server",
+    srcs = ["server.rs"],
+    crate_name = "veer_caliptra_mailbox_server",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = select({
+        "@platforms//os:none": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":mailbox_service",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "//util/service",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
+)
+
+# The server process of the runtime image, whose client is the SPDM
+# responder. Its system config maps the Caliptra mailbox and SoC interface
+# registers and gives it a wait group `wg` and the channel handler `spdm`.
+rust_process(
+    name = "mailbox_server",
+    srcs = ["server_main.rs"],
+    codegen_crate_name = "mailbox_server_codegen",
+    edition = "2024",
+    tags = ["kernel"],
+    deps = [
+        ":mailbox_service",
+        ":server",
+        "//product/caliptra_mcu/chip:config",
+        "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "@pigweed//pw_kernel/userspace",
+        "@pigweed//pw_status/rust:pw_status",
+        "@rust_caliptra_crates//:caliptra-api",
+    ],
 )
