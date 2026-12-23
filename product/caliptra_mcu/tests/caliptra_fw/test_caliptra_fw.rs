@@ -95,6 +95,8 @@ fn log_error(step: &'static str, error: MailboxError) {
         MailboxError::NoResponse => ("NoResponse", 0),
         MailboxError::UnknownStatus(status) => ("UnknownStatus", status),
         MailboxError::InvalidChecksum => ("InvalidChecksum", 0),
+        MailboxError::NotPermitted => ("NotPermitted", 0),
+        MailboxError::ServiceFailed => ("ServiceFailed", 0),
     };
     pw_log::error!("{}: {} {:#x}", step as &str, name as &str, code as u32);
 }

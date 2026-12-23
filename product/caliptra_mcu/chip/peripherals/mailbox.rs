@@ -37,6 +37,10 @@
 //! `FIRMWARE_LOAD` for a Caliptra firmware bundle, which Caliptra also reads
 //! over AXI. Caliptra accepts the external mailbox command only from a
 //! caller of its privilege level 0 (PL0).
+//!
+//! The drivers of the commands take a [`CaliptraMailbox`], which a process
+//! that has the mailbox registers implements with [`Mailbox`] and a client
+//! of the mailbox service implements over IPC.
 
 #![no_std]
 
@@ -78,7 +82,9 @@ const FIRMWARE_LOAD_POLL_LIMIT: u32 = 8 * POLL_LIMIT;
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum MailboxError {
     /// The request does not fit in the mailbox, or a manifest is larger
-    /// than [`MAX_AUTH_MANIFEST_SIZE`].
+    /// than [`MAX_AUTH_MANIFEST_SIZE`]. From a client of the mailbox service:
+    /// the request, or the space that the client has for the response, does
+    /// not fit in the buffers of the service.
     RequestTooLarge,
     /// The mailbox lock is held, by another user of the mailbox or by a
     /// command that was sent and whose response was not received.
@@ -101,6 +107,13 @@ pub enum MailboxError {
     UnknownStatus(u32),
     /// The checksum of the response is wrong.
     InvalidChecksum,
+    /// The mailbox service does not let this client send the command. Only
+    /// a client of the service returns this error.
+    NotPermitted,
+    /// The request did not reach the mailbox service, or the answer of the
+    /// service does not follow its protocol. Caliptra may have run the
+    /// command. Only a client of the service returns this error.
+    ServiceFailed,
 }
 
 /// A part of the body of a request.
@@ -226,6 +239,43 @@ pub fn auth_manifest_header(
     let [c0, c1, c2, c3] = 0u32.wrapping_sub(sum).to_le_bytes();
     let [s0, s1, s2, s3] = size.to_le_bytes();
     Some([c0, c1, c2, c3, s0, s1, s2, s3])
+}
+
+/// Sends commands to the Caliptra core.
+pub trait CaliptraMailbox {
+    /// Sends command `cmd` and waits for its response. The implementation
+    /// says what bounds the wait.
+    ///
+    /// `body` is the request without its first word, the checksum, as for
+    /// [`Mailbox::send`]. The words of the response, including its checksum
+    /// and FIPS status words, are stored in the buffers of `response`, in
+    /// order. Words that do not fit are discarded. A buffer that the
+    /// response does not reach is left as it is.
+    ///
+    /// Returns the length of the response in bytes, which can be more than
+    /// `response` holds.
+    ///
+    /// After an error the buffers of `response` can hold part of a response.
+    /// Caliptra has not run the command after
+    /// [`MailboxError::RequestTooLarge`], [`MailboxError::Busy`],
+    /// [`MailboxError::Unreadable`] and [`MailboxError::NotPermitted`].
+    fn execute(
+        &self,
+        cmd: u32,
+        body: &[RequestPart<'_>],
+        response: &mut [ResponsePart<'_>],
+    ) -> Result<usize, MailboxError>;
+}
+
+impl CaliptraMailbox for Mailbox {
+    fn execute(
+        &self,
+        cmd: u32,
+        body: &[RequestPart<'_>],
+        response: &mut [ResponsePart<'_>],
+    ) -> Result<usize, MailboxError> {
+        Mailbox::execute(self, cmd, body, response)
+    }
 }
 
 /// The Caliptra mailbox.
