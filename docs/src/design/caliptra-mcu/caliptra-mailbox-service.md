@@ -27,9 +27,16 @@ its buffers.
 
 ## Clients
 
-`CaliptraMailbox` has one method, `execute`, which sends a command and
-waits for its response. `Mailbox` implements it over the registers and
-`MailboxClient` over a channel to the service.
+`CaliptraMailbox` has one method that an implementation provides,
+`execute`, which sends a command and waits for its response. `Mailbox`
+implements it over the registers and `MailboxClient` over a channel to the
+service.
+
+The trait has more methods, which call `execute` for a command whose
+request does not fit in the mailbox: `execute_external`, `auth_manifest`,
+`verify_caliptra_firmware` and `load_caliptra_firmware`. The request is in
+memory that Caliptra reads over its AXI bus, and the mailbox carries its
+address in the external mailbox command.
 
 A process makes one `Mailbox` or one `MailboxClient`, and each of its
 drivers of Caliptra commands holds a `&dyn CaliptraMailbox`, a shared
@@ -54,13 +61,26 @@ In the runtime image, the SPDM responder is the client of the channel
 ## Policy of a channel
 
 Caliptra cannot tell the clients apart, so the service decides what each
-may send. A channel has a `Policy`, whose list `execute` has the commands
-that the client may send. The service refuses a command that is not in the
-list of its channel, does not send it, and logs the channel and the
-command. The client gets `MailboxError::NotPermitted`.
+may send. A channel has a `Policy` with three fields:
 
-The list of `spdm` has the commands of the drivers that the SPDM responder
-uses. These are the SHA, HMAC, HKDF, ECDH, key import,
+| Field | Contents |
+|---|---|
+| `execute` | The commands that the client may send and wait for, with the request in the mailbox. |
+| `external` | The commands that the client may send in the external mailbox command (`EXTERNAL_MAILBOX_CMD`), for which Caliptra reads the request over AXI. |
+| `external_memory` | The addresses on Caliptra's AXI bus that the request of an external command may be in, such as the memory in which an update is staged. |
+
+The service refuses a command that the policy of its channel does not have,
+does not send it, and logs the channel and the command. The client gets
+`MailboxError::NotPermitted`.
+
+For the external mailbox command the service reads the body, which has the
+command, the size of its request and the address of its request. The
+command has to be in `external` and the whole request in `external_memory`.
+Without this check a client could have Caliptra read any address on its AXI
+bus. The list `execute` does not apply to the external mailbox command.
+
+The policy of `spdm` has only `execute`: the commands of the drivers that
+the SPDM responder uses. These are the SHA, HMAC, HKDF, ECDH, key import,
 random number and SPDM AES-GCM commands of Caliptra's cryptographic mailbox
 (the `CM_` commands), `INVOKE_DPE_ECC384` and `QUOTE_PCRS_ECC384`. It has no
 command that replaces firmware, authorizes an image or makes Caliptra read
@@ -158,14 +178,15 @@ that needs more fails with `RequestTooLarge`.
 
 ## Waiting and priority
 
-The mailbox driver polls for the response, so the thread of
-`mailbox_server` uses the processor while Caliptra executes a command. The
-driver reads the mailbox status at most 400,000 times for a command.
+The mailbox driver polls for the response, so the thread of `mailbox_server`
+uses the processor while Caliptra executes a command. The driver reads the
+mailbox status at most 400,000 times for a command, and 8 times as many for
+`FIRMWARE_LOAD`, for which Caliptra resets its core.
 [openprot#873](https://github.com/OpenPRoT/openprot/issues/873) is the issue
-for a driver that waits for an interrupt. The thread runs at `Level12`: above
-its clients, and below the I3C and MCTP servers, so that polling does not
-delay a server that an interrupt wakes (see
-[Thread priorities](../thread-priorities.md)).
+for a driver that waits for an interrupt. The thread runs at `Level12`:
+above its clients, and below the I3C and MCTP servers, so that polling does
+not delay a server that an interrupt wakes (see [Thread
+priorities](../thread-priorities.md)).
 
 The service answers one request before it reads the next. A client waits
 for the commands that other clients sent before its own, and its wait has no
@@ -174,11 +195,12 @@ poll limit.
 
 ## Not covered
 
-- The commands whose request Caliptra reads over AXI, and the command that
-  replaces the running MCU image, are methods of `Mailbox`. A process that
-  uses them maps the registers.
-- The runtime image does not run the
-  [MCU mailbox service](./mcu-mailbox-service.md).
+- `ACTIVATE_FIRMWARE` for the MCU image is sent without waiting for its
+  response, which Caliptra gives after it has reset the MCU. The service
+  always waits, so `start_mcu_activation` is a method of `Mailbox`, and a
+  process that uses it maps the registers.
+- In the runtime image no process sends the commands of a firmware update,
+  and the [MCU mailbox service](./mcu-mailbox-service.md) does not run.
 - A server process also maps Caliptra's SoC interface registers, from which
   the driver reads Caliptra's error code after a failed command. The service
   gives its clients no other register of that block, such as the reset

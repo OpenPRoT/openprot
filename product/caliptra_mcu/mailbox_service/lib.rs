@@ -52,6 +52,9 @@
 
 #![cfg_attr(not(test), no_std)]
 
+use core::ops::Range;
+
+use caliptra_api::mailbox::CommandId;
 use veer_caliptra_mailbox::{CaliptraMailbox, MailboxError, RequestPart, ResponsePart};
 
 /// Size in bytes of the header of a request: the command code and the
@@ -70,8 +73,49 @@ pub fn request_header(cmd: u32, space: u32) -> [u8; REQUEST_HEADER_SIZE] {
 /// The commands that the client of a channel may send.
 #[derive(Debug, Clone)]
 pub struct Policy<'a> {
-    /// Commands that the client may send and wait for.
+    /// Commands that the client may send and wait for, with the request in
+    /// the mailbox. The external mailbox command in this list has no
+    /// effect: `external` decides what the client may send in it.
     pub execute: &'a [u32],
+    /// Commands that the client may send and wait for in the external
+    /// mailbox command, with the request in `external_memory`.
+    pub external: &'a [u32],
+    /// The addresses on Caliptra's AXI bus that the request of an external
+    /// command may be in.
+    pub external_memory: Range<u64>,
+}
+
+impl Policy<'_> {
+    /// The policy that permits no command.
+    pub const NONE: Self = Self {
+        execute: &[],
+        external: &[],
+        external_memory: 0..0,
+    };
+
+    /// Returns the command that the policy does not permit, if it does not
+    /// permit command `cmd` with the body `body`. For the external mailbox
+    /// command, that is the command in its body.
+    fn refused(&self, cmd: u32, body: &[u8]) -> Option<u32> {
+        if cmd != CommandId::EXTERNAL_MAILBOX_CMD.0 {
+            return (!self.execute.contains(&cmd)).then_some(cmd);
+        }
+        // The body of ExternalMailboxCmdReq: the command, the size of its
+        // request and the address of its request.
+        let [c0, c1, c2, c3, s0, s1, s2, s3, a0, a1, a2, a3, a4, a5, a6, a7] = *body else {
+            return Some(cmd);
+        };
+        let inner = u32::from_le_bytes([c0, c1, c2, c3]);
+        let size = u32::from_le_bytes([s0, s1, s2, s3]);
+        let start = u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]);
+        let memory = &self.external_memory;
+        let permitted = self.external.contains(&inner)
+            && start >= memory.start
+            && start
+                .checked_add(size.into())
+                .is_some_and(|end| end <= memory.end);
+        (!permitted).then_some(inner)
+    }
 }
 
 /// Returns the result that the header of a response holds. A result code
@@ -124,8 +168,9 @@ fn words(first: u32, second: u32) -> [u8; 8] {
 pub struct Reply {
     /// Length in bytes of the response in the response buffer.
     pub len: usize,
-    /// The command of the request, if the service refused it because the
-    /// policy of its channel does not have it.
+    /// The command that the policy of the channel does not permit, if the
+    /// service refused the request for that reason. For the external mailbox
+    /// command, it is the command in its body.
     pub refused: Option<u32>,
 }
 
@@ -179,7 +224,7 @@ impl<'a, M: CaliptraMailbox> Server<'a, M> {
 
     /// Checks the request and sends its command. Returns the result, the
     /// number of bytes of the Caliptra response stored in `data`, and the
-    /// command if the policy of the channel does not have it.
+    /// command that the policy of the channel does not permit.
     fn run(
         &mut self,
         channel: usize,
@@ -201,12 +246,12 @@ impl<'a, M: CaliptraMailbox> Server<'a, M> {
         }
         let cmd = u32::from_le_bytes([c0, c1, c2, c3]);
         let space = u32::from_le_bytes([s0, s1, s2, s3]) as usize;
-        let permitted = self
-            .policies
-            .get(channel)
-            .is_some_and(|policy| policy.execute.contains(&cmd));
-        if !permitted {
-            return (Err(MailboxError::NotPermitted), 0, Some(cmd));
+        let refused = match self.policies.get(channel) {
+            Some(policy) => policy.refused(cmd, body),
+            None => Some(cmd),
+        };
+        if refused.is_some() {
+            return (Err(MailboxError::NotPermitted), 0, refused);
         }
         let Some(data) = data.get_mut(..space) else {
             return (Err(MailboxError::RequestTooLarge), 0, None);
@@ -231,6 +276,8 @@ mod tests {
     const VERSION: u32 = 0x4650_5652;
     const CAPABILITIES: u32 = 0x4341_5053;
     const SELF_TEST: u32 = 0x4650_4C54;
+    const FIRMWARE_VERIFY: u32 = 0x4657_5652;
+    const EXTERNAL_MAILBOX_CMD: u32 = 0x4558_544D;
 
     /// A mailbox that records each request and answers with `result`.
     struct Fake {
@@ -272,12 +319,16 @@ mod tests {
         }
     }
 
+    /// Channel 0 has both kinds of command, and channel 1 has one command.
     const POLICIES: &[Policy<'_>] = &[
         Policy {
             execute: &[VERSION, CAPABILITIES],
+            external: &[FIRMWARE_VERIFY],
+            external_memory: 0x1_0000_1000..0x1_0000_2000,
         },
         Policy {
             execute: &[SELF_TEST],
+            ..Policy::NONE
         },
     ];
 
@@ -298,6 +349,17 @@ mod tests {
         let mut response = [0xaa; 32];
         let reply = Server::new(fake, POLICIES).handle(channel, &buf, len, &mut response);
         (reply, response)
+    }
+
+    /// The body of the external mailbox command for `cmd` with a request of
+    /// `size` bytes at `address`.
+    fn external(cmd: u32, size: u32, address: u64) -> Vec<u8> {
+        [
+            cmd.to_le_bytes().as_slice(),
+            &size.to_le_bytes(),
+            &address.to_le_bytes(),
+        ]
+        .concat()
     }
 
     fn result(response: &[u8]) -> Result<usize, MailboxError> {
@@ -387,6 +449,52 @@ mod tests {
             let reply = Server::new(&fake, POLICIES).handle(0, &buf, len, &mut response);
             assert_eq!(reply.len, RESPONSE_HEADER_SIZE);
             assert_eq!(result(&response), Err(MailboxError::ServiceFailed));
+        }
+        assert!(fake.requests.borrow().is_empty());
+    }
+
+    #[test]
+    fn sends_an_external_command_for_a_request_in_the_memory() {
+        // The first and the last request that fit in the memory.
+        for (size, address) in [(0x1000, 0x1_0000_1000), (4, 0x1_0000_1ffc)] {
+            let fake = Fake::new(Ok(vec![]));
+            let body = external(FIRMWARE_VERIFY, size, address);
+            let (reply, response) = handle(&fake, 0, EXTERNAL_MAILBOX_CMD, 0, &body);
+            assert_eq!(reply.refused, None);
+            assert_eq!(result(&response), Ok(0));
+            assert_eq!(*fake.requests.borrow(), [(EXTERNAL_MAILBOX_CMD, body)]);
+        }
+    }
+
+    #[test]
+    fn refuses_an_external_command_that_the_policy_does_not_have() {
+        let fake = Fake::new(Ok(vec![]));
+        let inside = 0x1_0000_1000;
+        let cases = [
+            // A command that the channel may only send in the mailbox.
+            (0, external(VERSION, 4, inside), VERSION),
+            // A request that starts before the memory, ends after it, or
+            // ends after the last address.
+            (0, external(FIRMWARE_VERIFY, 8, inside - 4), FIRMWARE_VERIFY),
+            (
+                0,
+                external(FIRMWARE_VERIFY, 0x1004, inside),
+                FIRMWARE_VERIFY,
+            ),
+            (
+                0,
+                external(FIRMWARE_VERIFY, 8, u64::MAX - 3),
+                FIRMWARE_VERIFY,
+            ),
+            // A body that is not the body of the external mailbox command.
+            (0, vec![0; 12], EXTERNAL_MAILBOX_CMD),
+            // A channel with no external command and no memory.
+            (1, external(FIRMWARE_VERIFY, 0, 0), FIRMWARE_VERIFY),
+        ];
+        for (channel, body, refused) in cases {
+            let (reply, response) = handle(&fake, channel, EXTERNAL_MAILBOX_CMD, 0, &body);
+            assert_eq!(reply.refused, Some(refused), "{body:?}");
+            assert_eq!(result(&response), Err(MailboxError::NotPermitted));
         }
         assert!(fake.requests.borrow().is_empty());
     }

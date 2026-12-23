@@ -40,6 +40,7 @@ const SPDM: Policy<'_> = Policy {
         CommandId::INVOKE_DPE_ECC384.0,
         CommandId::QUOTE_PCRS_ECC384.0,
     ],
+    ..Policy::NONE
 };
 
 #[process_entry("mailbox_server")]
