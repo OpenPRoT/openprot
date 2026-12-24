@@ -1,0 +1,28 @@
+i3c: Add openprot-i3c-xfer, private transfers from user space
+
+The kernel has no I3C character device and the OpenBMC kernel has no module
+support, so the OpenPRoT test driver is built in.
+
+Upstream-Status: Inappropriate [OpenPRoT test aid]
+---
+--- a/drivers/i3c/Makefile	2026-12-23 18:41:22.447690909 -0400
++++ b/drivers/i3c/Makefile	2026-12-23 18:41:22.449041913 -0400
+@@ -2,3 +2,4 @@
+ i3c-y				:= device.o master.o
+ obj-$(CONFIG_I3C)		+= i3c.o
+ obj-$(CONFIG_I3C)		+= master/
++obj-$(CONFIG_OPENPROT_I3C_XFER)	+= openprot-i3c-xfer.o
+--- a/drivers/i3c/Kconfig	2026-12-23 18:41:22.447728544 -0400
++++ b/drivers/i3c/Kconfig	2026-12-23 18:41:22.456751398 -0400
+@@ -21,4 +21,11 @@
+ 
+ if I3C
+ source "drivers/i3c/master/Kconfig"
++
++config OPENPROT_I3C_XFER
++	bool "Private I3C transfers from user space (OpenPRoT tests)"
++	help
++	  Adds a misc device that sends one SDR private transfer to the I3C
++	  device that matches the manuf_id and part_id parameters. This is a
++	  test aid: it has no access control beyond the device node.
+ endif # I3C
