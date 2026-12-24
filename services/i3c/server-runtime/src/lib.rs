@@ -386,7 +386,7 @@ pub fn run<T: I3cTarget, const RING: usize>(
                 let is_recv = op == Some(I3cOp::Recv);
                 trace.record(
                     match op {
-                        Some(I3cOp::Send) => kind::SEND,
+                        Some(I3cOp::Send | I3cOp::Stage) => kind::SEND,
                         Some(I3cOp::Recv) => kind::RECV,
                         _ => kind::OTHER_REQUEST,
                     },
@@ -401,6 +401,10 @@ pub fn run<T: I3cTarget, const RING: usize>(
                             .checked_add_duration(STAGED_TIMEOUT)
                             .unwrap_or(Instant::MAX),
                     );
+                }
+                if was_pending && !srv.tx_pending() {
+                    // A `Discard` released the response: stop its clock.
+                    staged_deadline = None;
                 }
                 // A Recv pops one frame from the ring. Keep USER asserted while
                 // frames remain so the client drains the rest; clear it only when

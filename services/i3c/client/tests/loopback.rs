@@ -18,6 +18,10 @@ struct FakeTarget {
     inbound: Option<([u8; MAX_PAYLOAD], usize)>,
     sent: [u8; MAX_PAYLOAD],
     sent_len: usize,
+    /// How many staged responses raised an IBI (`send`, not `stage_read`).
+    ibis: u32,
+    /// Whether the target can stage a response without an IBI.
+    can_stage_read: bool,
 }
 
 impl FakeTarget {
@@ -27,6 +31,8 @@ impl FakeTarget {
             inbound: None,
             sent: [0u8; MAX_PAYLOAD],
             sent_len: 0,
+            ibis: 0,
+            can_stage_read: true,
         }
     }
 
@@ -75,7 +81,18 @@ impl I3cTarget for FakeTarget {
         let n = data.len().min(MAX_PAYLOAD);
         self.sent[..n].copy_from_slice(&data[..n]);
         self.sent_len = n;
+        self.ibis += 1;
         Ok(())
+    }
+
+    fn stage_read(&mut self, data: &[u8]) -> Result<bool, Self::Error> {
+        if !self.can_stage_read {
+            return Ok(false);
+        }
+        let n = data.len().min(MAX_PAYLOAD);
+        self.sent[..n].copy_from_slice(&data[..n]);
+        self.sent_len = n;
+        Ok(true)
     }
 
     fn cancel_response(&mut self) -> Result<(), Self::Error> {
@@ -137,6 +154,51 @@ fn second_send_is_busy_until_the_controller_reads_the_first() {
     c.send(b"second").expect("send after the read");
     let target = &c.transport().server().target;
     assert_eq!(&target.sent[..target.sent_len], b"second");
+}
+
+#[test]
+fn stage_reaches_the_target_without_an_ibi() {
+    let mut c = client(Some(0x08));
+    c.stage(b"pong").expect("stage");
+
+    let target = &c.transport().server().target;
+    assert_eq!(&target.sent[..target.sent_len], b"pong");
+    assert_eq!(target.ibis, 0);
+}
+
+#[test]
+fn a_staged_frame_is_replaced_by_discarding_it_first() {
+    let mut c = client(Some(0x08));
+    c.stage(b"first").expect("stage");
+    assert_eq!(c.stage(b"second"), Err(ClientError::Busy));
+
+    c.discard().expect("discard");
+    c.stage(b"second").expect("stage after the discard");
+    let target = &c.transport().server().target;
+    assert_eq!(&target.sent[..target.sent_len], b"second");
+}
+
+#[test]
+fn discard_with_nothing_staged_succeeds() {
+    let mut c = client(Some(0x08));
+    c.discard().expect("discard");
+}
+
+#[test]
+fn stage_on_a_target_that_cannot_says_so() {
+    let mut c = client(Some(0x08));
+    c.transport().server().target.can_stage_read = false;
+    assert_eq!(
+        c.stage(b"x"),
+        Err(ClientError::Server(I3cStatus::Unsupported))
+    );
+}
+
+#[test]
+fn stage_for_a_moved_address_is_refused() {
+    let mut c = client(Some(0x08));
+    assert_eq!(c.stage_for(0x09, b"x"), Err(ClientError::AddressChanged));
+    c.stage_for(0x08, b"x").expect("stage for the live address");
 }
 
 #[test]

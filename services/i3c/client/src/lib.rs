@@ -27,16 +27,17 @@ pub enum ClientError {
     /// The transport round-trip itself failed.
     Transport(TransportError),
     /// The previous response is still staged: the controller has not read it, so
-    /// nothing was staged for this `Send`. Try again later. Only `send` returns
-    /// this.
+    /// nothing was staged for this `Send`. Try again later. Only `send` and
+    /// `stage` return this.
     Busy,
     /// An earlier staged response was discarded unread, so a message in
     /// progress has lost a fragment. Nothing was staged for this `Send`; it is
-    /// reported once, and the next `send` is accepted. Only `send` returns this.
+    /// reported once, and the next `send` is accepted. Only `send` and `stage`
+    /// return this.
     Discarded,
     /// The target no longer has the address the frame was built for, so nothing
     /// was staged: read the address again, rebuild the frame, send again. Only
-    /// `send_for` returns this.
+    /// `send_for` and `stage_for` return this.
     AddressChanged,
     /// The server returned a status this call does not treat as success.
     ///
@@ -124,7 +125,7 @@ impl<T: Transport> I3cClient<T> {
     ///
     /// See [`send_for`](Self::send_for), which this is with no address.
     pub fn send(&mut self, frame: &[u8]) -> Result<(), ClientError> {
-        self.send_with(0, frame)
+        self.stage_or_send(I3cOp::Send, 0, frame)
     }
 
     /// Stage a frame built for the dynamic address `addr`.
@@ -149,10 +150,12 @@ impl<T: Transport> I3cClient<T> {
             // 0 means "no address" on the wire, so it cannot name one.
             return Err(ClientError::Server(I3cStatus::InvalidOp));
         }
-        self.send_with(addr, frame)
+        self.stage_or_send(I3cOp::Send, addr, frame)
     }
 
-    fn send_with(&mut self, addr: u8, frame: &[u8]) -> Result<(), ClientError> {
+    /// `Send` and `Stage` differ only in the op: the payload and the replies are
+    /// the same.
+    fn stage_or_send(&mut self, op: I3cOp, addr: u8, frame: &[u8]) -> Result<(), ClientError> {
         if frame.len() > MAX_SEND {
             return Err(ClientError::BufferTooSmall);
         }
@@ -168,10 +171,44 @@ impl<T: Transport> I3cClient<T> {
 
         let mut resp = [0u8; MAX_FRAME];
         let sent = payload.get(..len).ok_or(ClientError::BufferTooSmall)?;
-        match self.transact(I3cOp::Send, sent, &mut resp)? {
+        match self.transact(op, sent, &mut resp)? {
             (I3cStatus::Ok, _) => Ok(()),
             (I3cStatus::Discarded, _) => Err(ClientError::Discarded),
             (I3cStatus::AddressChanged, _) => Err(ClientError::AddressChanged),
+            (status, _) => Err(ClientError::Server(status)),
+        }
+    }
+
+    /// Stage a frame that does not depend on the target's address, and raise no
+    /// IBI.
+    ///
+    /// For a protocol where the controller reads right after the write that
+    /// selects the data, such as OCP Recovery over I3C. Otherwise this is
+    /// [`send`](Self::send): one response is staged at a time, and the errors
+    /// are those of `send`. A target that cannot stage without an IBI returns
+    /// `Err(ClientError::Server(I3cStatus::Unsupported))`, with nothing staged.
+    pub fn stage(&mut self, frame: &[u8]) -> Result<(), ClientError> {
+        self.stage_or_send(I3cOp::Stage, 0, frame)
+    }
+
+    /// Stage a frame built for the dynamic address `addr`, and raise no IBI.
+    ///
+    /// The no-IBI form of [`send_for`](Self::send_for).
+    pub fn stage_for(&mut self, addr: u8, frame: &[u8]) -> Result<(), ClientError> {
+        if addr == 0 {
+            return Err(ClientError::Server(I3cStatus::InvalidOp));
+        }
+        self.stage_or_send(I3cOp::Stage, addr, frame)
+    }
+
+    /// Discard the staged response the controller has not read.
+    ///
+    /// Succeeds when nothing is staged. The next `send` or `stage` is not
+    /// answered `Discarded`: the call asked for the discard.
+    pub fn discard(&mut self) -> Result<(), ClientError> {
+        let mut resp = [0u8; MAX_FRAME];
+        match self.transact(I3cOp::Discard, &[], &mut resp)? {
+            (I3cStatus::Ok, _) => Ok(()),
             (status, _) => Err(ClientError::Server(status)),
         }
     }
