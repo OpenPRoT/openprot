@@ -429,6 +429,40 @@
         }
       }
     },
+    "//third_party/qemu:arm_i3c.bzl%qemu_arm_i3c": {
+      "general": {
+        "bzlTransitiveDigest": "HVi0fIAHrWjLsv0598m9UwapFIsYISqV9Z4G98rAaRo=",
+        "usagesDigest": "HQQwgXIftlIYjEwULC2Z+chuJW//WpU5Bg1b+DxLHNQ=",
+        "recordedInputs": [
+          "REPO_MAPPING:,bazel_tools bazel_tools"
+        ],
+        "generatedRepoSpecs": {
+          "qemu_arm_i3c_src": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:git.bzl%git_repository",
+            "attributes": {
+              "remote": "https://github.com/qemu/qemu.git",
+              "commit": "7d4a0db378a08964c9926612835471bc32e33b29",
+              "patches": [
+                "@@//third_party/qemu/patches:0001-hw-i3c-add-a-target-mode-to-the-DW-I3C-core-and-an-I.patch",
+                "@@//third_party/qemu/patches:0002-hw-i3c-match-the-Caliptra-socket-and-the-DW-databook.patch",
+                "@@//third_party/qemu/patches:0003-hw-i3c-dw-i3c-ignore-the-parity-bit-of-a-dynamic-add.patch",
+                "@@//third_party/qemu/patches:0004-hw-i3c-add-a-target-that-forwards-to-another-QEMU-pr.patch"
+              ],
+              "patch_args": [
+                "-p1"
+              ],
+              "build_file_content": "exports_files([\"configure\"])"
+            }
+          },
+          "qemu_arm_i3c": {
+            "repoRuleId": "@@//third_party/qemu:arm_i3c.bzl%_qemu_arm_i3c_build",
+            "attributes": {
+              "src": "@@+qemu_arm_i3c+qemu_arm_i3c_src//:configure"
+            }
+          }
+        }
+      }
+    },
     "//third_party/qemu:extensions.bzl%qemu": {
       "general": {
         "bzlTransitiveDigest": "1fO3TrsHZiuJ6u3zDjlKDDUVjXkL0PDyApgKVTF1Ai4=",

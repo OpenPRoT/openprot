@@ -255,6 +255,11 @@ _KNOWN_FETCH_CALLS = {
         "module_extension": 1,
     },
     "third_party/hsm/extensions.bzl": {"http_archive": 1, "module_extension": 1},
+    "third_party/qemu/arm_i3c.bzl": {
+        "git_repository": 1,
+        "module_extension": 1,
+        "repository_rule": 1,
+    },
     "third_party/qemu/extensions.bzl": {
         "http_archive": 1,
         "module_extension": 1,
@@ -630,6 +635,20 @@ def caliptra_pins(
     return packages
 
 
+def git_repository_pins(bzl_text: str, where: str) -> list[Package]:
+    """The `git_repository` calls of a file, each at its pinned commit."""
+    packages = []
+    for body in _call_bodies(bzl_text, "git_repository"):
+        fields = _fields(body)
+        _require(fields, "name", "remote", "commit", where=where)
+        packages.append(
+            _git_package(fields["name"], fields["remote"], fields["commit"])
+        )
+    if not packages:
+        raise ValueError(f"{where} has no git_repository")
+    return packages
+
+
 def hsm_pin(bzl_text: str) -> list[Package]:
     """The Cloud KMS PKCS#11 library."""
     packages = []
@@ -726,6 +745,9 @@ def pin_packages(repo_root: Path) -> list[Package]:
         )
         + hsm_pin(read("third_party/hsm/extensions.bzl"))
         + qemu_pin(read("third_party/qemu/extensions.bzl"))
+        + git_repository_pins(
+            read("third_party/qemu/arm_i3c.bzl"), "qemu_arm_i3c git_repository"
+        )
         + [pkg for path in _REQUIREMENTS_FILES for pkg in python_pins(read(path))]
         + vendored_opentitan(read("third_party/opentitan_rtl/VENDORED_FROM.md"))
     )
