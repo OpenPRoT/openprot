@@ -6,6 +6,12 @@
 use crate::{ErrorCode, ErrorModule};
 use pw_status::Error;
 
+/// The length in bytes of the status word that opens each IPC response
+/// frame. [`ErrorCode::check_status`] converts the status word: 0 means the
+/// server completed the request, and any other value is the [`ErrorCode`]
+/// that says why the server did not complete the request.
+pub const IPC_STATUS_LEN: usize = core::mem::size_of::<u32>();
+
 /// The IPC error module.
 pub const IPC_ERROR: ErrorModule = ErrorModule::new(0x4943); // ascii `IC`
 /// The IPC response has a bad length.
