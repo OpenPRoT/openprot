@@ -85,6 +85,8 @@ _EXCLUDE_FROM_LICENSE_CHECK: Sequence[str] = (
     r"\bthird_party/.*\.bazelrc$",
     r"\bthird_party/qemu/.*",
     # keep-sorted: end
+    # Linux kernel code, which is GPL-2.0
+    r"\bthird_party/openbmc/meta-openprot/recipes-kernel/linux/linux-aspeed/openprot-i3c-xfer\.[ch]$",
     # Diff/Patch files
     # keep-sorted: start
     r"\.diff$",

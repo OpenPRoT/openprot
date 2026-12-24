@@ -1,0 +1,17 @@
+ARM: dts: aspeed: evb-ast2600: Enable I3C bus 0
+
+The I3C controllers are defined in aspeed-g6.dtsi but disabled. Enable bus 0 so
+that the OpenPRoT QEMU test can reach an I3C target from the BMC.
+
+Upstream-Status: Inappropriate [OpenPRoT test configuration]
+---
+--- a/arch/arm/boot/dts/aspeed/aspeed-ast2600-evb.dts	2026-12-23 18:19:27.129739494 -0400
++++ b/arch/arm/boot/dts/aspeed/aspeed-ast2600-evb.dts	2026-12-23 18:19:27.131983773 -0400
+@@ -351,3 +351,7 @@
+ 	status = "okay";
+ 	memory-region = <&gfx_memory>;
+ };
++
++&i3c0 {
++	status = "okay";
++};
