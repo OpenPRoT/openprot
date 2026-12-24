@@ -85,6 +85,21 @@ pub enum I3cOp {
     DynamicAddress = 2,
     /// Return the target's addresses and transfer limits as a [`DeviceInfo`].
     DeviceInfo = 3,
+    /// Stage a frame like [`Send`](Self::Send), but raise no IBI.
+    ///
+    /// For a protocol where the controller reads right after the write that
+    /// selects the data, such as OCP Recovery over I3C. The payload, the limits
+    /// and the replies are those of `Send`, and a target that cannot stage
+    /// without an IBI answers [`I3cStatus::Unsupported`], with nothing staged.
+    Stage = 4,
+    /// Discard the staged response the controller has not read, so the next
+    /// `Send` or `Stage` starts from an empty transmit queue. The reply is `Ok`
+    /// when nothing was staged.
+    ///
+    /// The client asked for it, so the next `Send` or `Stage` is not answered
+    /// [`I3cStatus::Discarded`], which reports a discard the client did not ask
+    /// for. That holds for an earlier discard that is still unreported too.
+    Discard = 5,
 }
 
 impl I3cOp {
@@ -95,6 +110,8 @@ impl I3cOp {
             1 => Some(Self::Recv),
             2 => Some(Self::DynamicAddress),
             3 => Some(Self::DeviceInfo),
+            4 => Some(Self::Stage),
+            5 => Some(Self::Discard),
             _ => None,
         }
     }
@@ -185,6 +202,8 @@ pub enum I3cStatus {
     /// controller re-ran ENTDAA, or revoked it). Nothing was staged. The client
     /// reads the address again, builds the frame for it, and sends again.
     AddressChanged = 8,
+    /// `Stage` on a target that cannot stage a response without an IBI.
+    Unsupported = 9,
 }
 
 impl I3cStatus {
@@ -200,6 +219,7 @@ impl I3cStatus {
             6 => Some(Self::Busy),
             7 => Some(Self::Discarded),
             8 => Some(Self::AddressChanged),
+            9 => Some(Self::Unsupported),
             _ => None,
         }
     }
@@ -254,10 +274,12 @@ mod tests {
             I3cOp::Recv,
             I3cOp::DynamicAddress,
             I3cOp::DeviceInfo,
+            I3cOp::Stage,
+            I3cOp::Discard,
         ] {
             assert_eq!(I3cOp::from_u8(op as u8), Some(op));
         }
-        assert_eq!(I3cOp::from_u8(4), None);
+        assert_eq!(I3cOp::from_u8(6), None);
     }
 
     #[test]
@@ -272,10 +294,11 @@ mod tests {
             I3cStatus::Busy,
             I3cStatus::Discarded,
             I3cStatus::AddressChanged,
+            I3cStatus::Unsupported,
         ] {
             assert_eq!(I3cStatus::from_u8(st as u8), Some(st));
         }
-        assert_eq!(I3cStatus::from_u8(9), None);
+        assert_eq!(I3cStatus::from_u8(10), None);
     }
 
     #[test]

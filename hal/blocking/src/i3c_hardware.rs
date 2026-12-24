@@ -222,6 +222,24 @@ pub trait I3cTarget {
     /// caller's buffer.
     fn send(&mut self, data: &[u8]) -> Result<(), Self::Error>;
 
+    /// Stage `data` as the response to the controller's next private read, and
+    /// raise no IBI.
+    ///
+    /// For a protocol where the controller reads right after the write that
+    /// selects the data, such as OCP Recovery over I3C: the controller already
+    /// knows a response is coming, so an IBI would only add traffic. Otherwise
+    /// it behaves like [`send`](Self::send): the response is staged, the
+    /// controller reading it is reported as [`TargetEvent::ResponseRead`], and
+    /// [`cancel_response`](Self::cancel_response) discards it.
+    ///
+    /// Returns `Ok(true)` if the response was staged and `Ok(false)` if this
+    /// target cannot stage without an IBI, with nothing staged. The default
+    /// supports nothing.
+    fn stage_read(&mut self, data: &[u8]) -> Result<bool, Self::Error> {
+        let _ = data;
+        Ok(false)
+    }
+
     /// Discard the staged response, and any IBI still being raised for it, so
     /// the next [`send`](Self::send) starts from an empty transmit queue.
     ///

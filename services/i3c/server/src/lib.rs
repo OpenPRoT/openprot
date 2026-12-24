@@ -180,6 +180,28 @@ impl<T: I3cTarget, const RING: usize> Server<T, RING> {
         self.target.cancel_response().map(|()| true)
     }
 
+    /// Discard a staged response because the client asked for it
+    /// ([`I3cOp::Discard`]).
+    ///
+    /// Like [`cancel_staged`](Self::cancel_staged), but the next `Send` is not
+    /// answered `Discarded`: that status reports a response lost without the
+    /// client's knowledge, and a client that discards says it starts from an
+    /// empty transmit queue. That holds also for a discard that happened
+    /// earlier and is still unreported, and when nothing is staged. Returns
+    /// whether anything was discarded.
+    ///
+    /// # Errors
+    ///
+    /// The target's error from `cancel_response`, after the flag is released.
+    pub fn discard_staged(&mut self) -> Result<bool, T::Error> {
+        self.discarded = false;
+        if !self.tx_pending {
+            return Ok(false);
+        }
+        self.tx_pending = false;
+        self.target.cancel_response().map(|()| true)
+    }
+
     /// The target's dynamic address, if it has one.
     fn current_addr(&self) -> Option<u8> {
         self.target.dynamic_address().map(u8::from)
@@ -292,7 +314,9 @@ pub fn dispatch<T: I3cTarget, const RING: usize>(
         return status_only(resp, I3cStatus::InvalidOp);
     };
     match op {
-        I3cOp::Send => {
+        I3cOp::Send | I3cOp::Stage => {
+            // `Stage` is `Send` without the IBI.
+            let ibi = op == I3cOp::Send;
             // `[framed_for][frame...]`: see `I3cOp::Send`.
             let Some((&framed_for, frame)) = payload.split_first() else {
                 return status_only(resp, I3cStatus::InvalidOp);
@@ -332,8 +356,13 @@ pub fn dispatch<T: I3cTarget, const RING: usize>(
             {
                 return status_only(resp, I3cStatus::AddressChanged);
             }
-            match srv.target.send(frame) {
-                Ok(()) => {
+            let staged = if ibi {
+                srv.target.send(frame).map(|()| true)
+            } else {
+                srv.target.stage_read(frame)
+            };
+            match staged {
+                Ok(true) => {
                     // Staged for the controller's next private read; further
                     // sends are `Busy` until it has been read (cleared by the
                     // runtime on ResponseRead).
@@ -341,9 +370,15 @@ pub fn dispatch<T: I3cTarget, const RING: usize>(
                     srv.staged_addr = framed_for;
                     status_only(resp, I3cStatus::Ok)
                 }
+                // The target cannot stage without an IBI; nothing is staged.
+                Ok(false) => status_only(resp, I3cStatus::Unsupported),
                 Err(_) => status_only(resp, I3cStatus::Internal),
             }
         }
+        I3cOp::Discard => match srv.discard_staged() {
+            Ok(_) => status_only(resp, I3cStatus::Ok),
+            Err(_) => status_only(resp, I3cStatus::Internal),
+        },
         I3cOp::Recv => {
             if srv.rx_count == 0 {
                 return status_only(resp, I3cStatus::NoData);
@@ -418,6 +453,12 @@ mod tests {
         recv_limit: usize,
         /// What the fake reports from `static_address`.
         static_addr: Option<u8>,
+        /// Whether `stage_read` stages (a target that cannot, answers `false`).
+        can_stage_read: bool,
+        /// How many times `stage_read` staged a response.
+        stage_reads: u32,
+        /// How many times `send` staged a response.
+        sends: u32,
     }
 
     impl Default for FakeTarget {
@@ -434,6 +475,9 @@ mod tests {
                 send_limit: MAX_PAYLOAD,
                 recv_limit: MAX_PAYLOAD,
                 static_addr: None,
+                can_stage_read: true,
+                stage_reads: 0,
+                sends: 0,
             }
         }
     }
@@ -490,7 +534,18 @@ mod tests {
             let n = data.len().min(MAX_PAYLOAD);
             self.sent[..n].copy_from_slice(&data[..n]);
             self.sent_len = n;
+            self.sends += 1;
             Ok(())
+        }
+        fn stage_read(&mut self, data: &[u8]) -> Result<bool, Self::Error> {
+            if !self.can_stage_read {
+                return Ok(false);
+            }
+            let n = data.len().min(MAX_PAYLOAD);
+            self.sent[..n].copy_from_slice(&data[..n]);
+            self.sent_len = n;
+            self.stage_reads += 1;
+            Ok(true)
         }
         fn cancel_response(&mut self) -> Result<(), Self::Error> {
             self.cancels += 1;
@@ -702,6 +757,98 @@ mod tests {
     /// `Send` a frame that does not depend on the target's address.
     fn send(s: &mut Server<FakeTarget>, frame: &[u8]) -> I3cStatus {
         send_for(s, 0, frame)
+    }
+
+    /// `Stage` a frame that does not depend on the target's address.
+    fn stage(s: &mut Server<FakeTarget>, frame: &[u8]) -> I3cStatus {
+        let mut payload = [0u8; MAX_PAYLOAD + 1];
+        payload[1..=frame.len()].copy_from_slice(frame);
+        let mut req = [0u8; MAX_FRAME + 1];
+        let mut resp = [0u8; MAX_FRAME];
+        let n = encode_request(I3cOp::Stage, &payload[..=frame.len()], &mut req).unwrap();
+        let rn = dispatch(s, &req[..n], &mut resp);
+        decode_response(&resp[..rn]).unwrap().0
+    }
+
+    /// `Discard` the staged response.
+    fn discard(s: &mut Server<FakeTarget>) -> I3cStatus {
+        let mut req = [0u8; MAX_FRAME + 1];
+        let mut resp = [0u8; MAX_FRAME];
+        let n = encode_request(I3cOp::Discard, &[], &mut req).unwrap();
+        let rn = dispatch(s, &req[..n], &mut resp);
+        decode_response(&resp[..rn]).unwrap().0
+    }
+
+    #[test]
+    fn stage_stages_through_stage_read_and_not_send() {
+        let mut s = srv();
+        assert_eq!(stage(&mut s, b"frame"), I3cStatus::Ok);
+        assert_eq!(&s.target.sent[..s.target.sent_len], b"frame");
+        assert_eq!(s.target.stage_reads, 1);
+        assert_eq!(s.target.sends, 0, "no IBI-raising send");
+        assert!(s.tx_pending());
+    }
+
+    #[test]
+    fn a_staged_frame_makes_the_next_send_or_stage_busy_until_it_is_read() {
+        let mut s = srv();
+        assert_eq!(stage(&mut s, b"first"), I3cStatus::Ok);
+        assert_eq!(stage(&mut s, b"second"), I3cStatus::Busy);
+        assert_eq!(send(&mut s, b"second"), I3cStatus::Busy);
+        assert_eq!(&s.target.sent[..s.target.sent_len], b"first", "untouched");
+
+        s.notify_response_read();
+        assert_eq!(stage(&mut s, b"second"), I3cStatus::Ok);
+    }
+
+    #[test]
+    fn stage_on_a_target_that_cannot_is_unsupported_and_stages_nothing() {
+        let mut s = srv();
+        s.target.can_stage_read = false;
+        assert_eq!(stage(&mut s, b"frame"), I3cStatus::Unsupported);
+        assert_eq!(s.target.sent_len, 0);
+        assert!(!s.tx_pending());
+        // Nothing is stuck: a `Send` still goes through.
+        assert_eq!(send(&mut s, b"frame"), I3cStatus::Ok);
+    }
+
+    #[test]
+    fn stage_is_too_long_above_what_the_target_stages() {
+        let mut s = srv();
+        s.target.send_limit = 8;
+        assert_eq!(stage(&mut s, &[0u8; 9]), I3cStatus::TooLong);
+        assert_eq!(stage(&mut s, &[0u8; 8]), I3cStatus::Ok);
+    }
+
+    #[test]
+    fn discard_releases_the_staged_frame_and_is_not_reported_back() {
+        let mut s = srv();
+        assert_eq!(stage(&mut s, b"first"), I3cStatus::Ok);
+        assert_eq!(discard(&mut s), I3cStatus::Ok);
+        assert_eq!(s.target.cancels, 1, "the target discarded it");
+        assert!(!s.tx_pending());
+
+        // The client asked for the discard, so the next stage is not `Discarded`.
+        assert_eq!(stage(&mut s, b"second"), I3cStatus::Ok);
+        assert_eq!(&s.target.sent[..s.target.sent_len], b"second");
+    }
+
+    #[test]
+    fn discard_with_nothing_staged_succeeds_and_does_not_touch_the_target() {
+        let mut s = srv();
+        assert_eq!(discard(&mut s), I3cStatus::Ok);
+        assert_eq!(s.target.cancels, 0);
+    }
+
+    #[test]
+    fn a_client_discard_clears_the_report_of_an_earlier_timeout_discard() {
+        let mut s = srv();
+        assert_eq!(stage(&mut s, b"first"), I3cStatus::Ok);
+        assert_eq!(s.cancel_staged(), Ok(true));
+        // The client starts from an empty queue, so it needs no `Discarded`.
+        assert_eq!(discard(&mut s), I3cStatus::Ok, "nothing left to discard");
+        assert_eq!(s.target.cancels, 1, "the target was not touched again");
+        assert_eq!(stage(&mut s, b"second"), I3cStatus::Ok);
     }
 
     #[test]
