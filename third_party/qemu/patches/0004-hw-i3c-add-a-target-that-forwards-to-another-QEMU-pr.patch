@@ -1,0 +1,424 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Enmanuel Parache <eparache@amd.com>
+Date: Thu, 24 Dec 2026 10:38:51 -0400
+Subject: [PATCH] hw/i3c: add a target that forwards to another QEMU process
+
+i3c-proxy-target sits on the I3C bus of a controller, for example the
+AST2600 running Linux, and sends each private write and private read to
+the i3c-socket device of another QEMU process, which drives the real
+target, for example an AST1060 image in the target role. It takes part
+in ENTDAA with a configured PID and gets its dynamic address from the
+controller. The socket is blocking, because the bus model has to answer
+a read header at once; a timeout NACKs the read.
+
+IBIs of the real target are not forwarded, and a private write is posted
+and always ACKed.
+
+AI-used-for: code
+---
+ hw/i3c/Kconfig            |   5 +
+ hw/i3c/i3c-proxy-target.c | 370 ++++++++++++++++++++++++++++++++++++++
+ hw/i3c/meson.build        |   1 +
+ 3 files changed, 376 insertions(+)
+ create mode 100644 hw/i3c/i3c-proxy-target.c
+
+diff --git a/hw/i3c/Kconfig b/hw/i3c/Kconfig
+index c59bfc9cee..e2c2cc1068 100644
+--- a/hw/i3c/Kconfig
++++ b/hw/i3c/Kconfig
+@@ -18,3 +18,8 @@ config I3C_SOCKET
+     bool
+     select I3C
+     default y if DW_I3C
++
++config I3C_PROXY_TARGET
++    bool
++    select I3C
++    default y if DW_I3C
+diff --git a/hw/i3c/i3c-proxy-target.c b/hw/i3c/i3c-proxy-target.c
+new file mode 100644
+index 0000000000..11feb1417f
+--- /dev/null
++++ b/hw/i3c/i3c-proxy-target.c
+@@ -0,0 +1,370 @@
++/*
++ * I3C target that stands in for an I3C target of another QEMU process.
++ *
++ * The device sits on the I3C bus of a controller (for example an AST2600
++ * running Linux) and forwards what the controller does to a private write or a
++ * private read to the `i3c-socket` device of another QEMU process, which
++ * drives the real target (for example an AST1060 image in the target role).
++ * The frames are the ones of the `i3c-socket` device, see i3c-socket.c.
++ *
++ * The device takes part in ENTDAA with the `provisional-id` (the 48-bit PID in
++ * its natural order) and the `bcr` and `dcr` properties of I3CTarget, and gets
++ * its dynamic address from the controller. The frames use the dynamic address
++ * that the other process gave to the real target (`remote-address`, the
++ * `assign-address` of the i3c-socket), whatever address the controller
++ * assigned here.
++ *
++ * Limits of this first version:
++ *  - The device talks to the other process with a blocking socket, because the
++ *    bus model has to answer a read header at once. The wait is bounded by
++ *    `reply-timeout-ms`. A timeout NACKs the read and drops the connection.
++ *  - A private write is posted: it is sent at the STOP and always ACKed. The
++ *    other process answers a write only when it fails, and that answer is
++ *    dropped.
++ *  - A private read asks the other process for everything the target offers,
++ *    so a controller that reads fewer bytes loses the rest.
++ *  - CCCs other than the ones the I3C core handles are acknowledged and not
++ *    forwarded, and IBIs of the real target are not forwarded.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++#include "qemu/bswap.h"
++#include "qemu/bitops.h"
++#include "qemu/sockets.h"
++#include "qemu/timer.h"
++#include <poll.h>
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/i3c/i3c.h"
++
++#define TYPE_I3C_PROXY_TARGET "i3c-proxy-target"
++OBJECT_DECLARE_SIMPLE_TYPE(I3CProxyTarget, I3C_PROXY_TARGET)
++
++#define HDR_LEN 9
++#define MAX_DATA 4096
++#define RESP_ERR_NONE 0
++
++struct I3CProxyTarget {
++    I3CTarget parent_obj;
++
++    char *remote;
++    uint8_t remote_address;
++    uint32_t reply_timeout_ms;
++    uint64_t cfg_pid;
++    int fd;
++    uint8_t tid;
++
++    /* A private write, sent at the STOP. */
++    uint8_t wbuf[MAX_DATA];
++    uint32_t wlen;
++    bool in_write;
++
++    /* The data of the last private read. */
++    uint8_t rbuf[MAX_DATA];
++    uint32_t rlen;
++    uint32_t rpos;
++};
++
++static void proxy_close(I3CProxyTarget *s)
++{
++    if (s->fd >= 0) {
++        close(s->fd);
++        s->fd = -1;
++    }
++}
++
++static bool proxy_connect(I3CProxyTarget *s)
++{
++    Error *err = NULL;
++    SocketAddress *addr;
++
++    if (s->fd >= 0) {
++        return true;
++    }
++    addr = socket_parse(s->remote, &err);
++    if (!addr) {
++        error_free(err);
++        return false;
++    }
++    s->fd = socket_connect(addr, &err);
++    qapi_free_SocketAddress(addr);
++    if (s->fd < 0) {
++        /* The other process may not be up yet; the next transfer retries. */
++        error_free(err);
++        return false;
++    }
++    socket_set_nodelay(s->fd);
++    return true;
++}
++
++static bool proxy_send_all(I3CProxyTarget *s, const uint8_t *buf, size_t len)
++{
++    if (qemu_send_full(s->fd, buf, len) != (ssize_t)len) {
++        proxy_close(s);
++        return false;
++    }
++    return true;
++}
++
++/* Reads exactly len bytes within the deadline. */
++static bool proxy_recv_all(I3CProxyTarget *s, uint8_t *buf, size_t len,
++                           int64_t deadline_ms)
++{
++    size_t got = 0;
++
++    while (got < len) {
++        int64_t left = deadline_ms - qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++        struct pollfd pfd = { .fd = s->fd, .events = POLLIN };
++        ssize_t n;
++
++        if (left <= 0 || poll(&pfd, 1, left) <= 0) {
++            proxy_close(s);
++            return false;
++        }
++        n = recv(s->fd, buf + got, len - got, 0);
++        if (n <= 0) {
++            proxy_close(s);
++            return false;
++        }
++        got += n;
++    }
++    return true;
++}
++
++/* A regular TCRI command: tid [6:3], rnw [29], toc [31], length [63:48]. */
++static bool proxy_send_cmd(I3CProxyTarget *s, uint8_t tid, bool rnw, bool toc,
++                           const uint8_t *data, uint32_t len)
++{
++    uint8_t hdr[HDR_LEN];
++    uint64_t raw = 0;
++
++    raw = deposit64(raw, 3, 4, tid);
++    raw = deposit64(raw, 29, 1, rnw);
++    raw = deposit64(raw, 31, 1, toc);
++    raw = deposit64(raw, 48, 16, rnw ? 0 : len);
++    hdr[0] = s->remote_address;
++    stq_le_p(hdr + 1, raw);
++    return proxy_send_all(s, hdr, sizeof(hdr)) &&
++           (!len || rnw || proxy_send_all(s, data, len));
++}
++
++/*
++ * Waits for the reply to the command with this tid. Replies to other commands
++ * (the failure of a posted write) and IBIs are dropped. Returns the error code
++ * of the response, or -1 when the connection failed.
++ */
++static int proxy_wait_reply(I3CProxyTarget *s, uint8_t tid, uint8_t *data,
++                            uint32_t *num)
++{
++    int64_t deadline = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
++                       s->reply_timeout_ms;
++
++    for (;;) {
++        uint8_t hdr[6];
++        uint32_t desc, len;
++
++        if (!proxy_recv_all(s, hdr, sizeof(hdr), deadline)) {
++            return -1;
++        }
++        desc = ldl_le_p(hdr + 2);
++        len = desc & 0xffff;
++        if (len > MAX_DATA) {
++            proxy_close(s);
++            return -1;
++        }
++        if (len) {
++            uint8_t sink[MAX_DATA];
++            bool keep = hdr[0] == 0 && extract32(desc, 24, 4) == tid;
++
++            if (!proxy_recv_all(s, keep ? data : sink, len, deadline)) {
++                return -1;
++            }
++        }
++        if (hdr[0] == 0 && extract32(desc, 24, 4) == tid) {
++            *num = len;
++            return extract32(desc, 28, 4);
++        }
++    }
++}
++
++static void proxy_flush_write(I3CProxyTarget *s, bool toc)
++{
++    if (s->wlen && proxy_connect(s)) {
++        proxy_send_cmd(s, s->tid++ & 0xf, false, toc, s->wbuf, s->wlen);
++    }
++    s->wlen = 0;
++}
++
++static int proxy_event(I3CTarget *t, enum I3CEvent event)
++{
++    I3CProxyTarget *s = I3C_PROXY_TARGET(t);
++
++    switch (event) {
++    case I3C_START_SEND:
++        if (!t->in_ccc) {
++            s->in_write = true;
++            s->wlen = 0;
++        }
++        break;
++    case I3C_START_RECV: {
++        uint8_t tid;
++        uint32_t num = 0;
++        int err;
++
++        if (t->in_ccc) {
++            /* A direct CCC read, answered by the I3C core. */
++            break;
++        }
++        /* A repeated start after a write sends the write first. */
++        proxy_flush_write(s, false);
++        s->in_write = false;
++        s->rlen = s->rpos = 0;
++        if (!proxy_connect(s)) {
++            return -1;
++        }
++        tid = s->tid++ & 0xf;
++        if (!proxy_send_cmd(s, tid, true, true, NULL, 0)) {
++            return -1;
++        }
++        err = proxy_wait_reply(s, tid, s->rbuf, &num);
++        if (err != RESP_ERR_NONE) {
++            /* Error 5 is the address NACK of the real target. */
++            return -1;
++        }
++        s->rlen = num;
++        break;
++    }
++    case I3C_STOP:
++        if (s->in_write) {
++            proxy_flush_write(s, true);
++            s->in_write = false;
++        }
++        break;
++    default:
++        break;
++    }
++    return 0;
++}
++
++static int proxy_send(I3CTarget *t, const uint8_t *data, uint32_t num_to_send,
++                      uint32_t *num_sent)
++{
++    I3CProxyTarget *s = I3C_PROXY_TARGET(t);
++    uint32_t n = MIN(num_to_send, MAX_DATA - s->wlen);
++
++    memcpy(s->wbuf + s->wlen, data, n);
++    s->wlen += n;
++    *num_sent = n;
++    return n == num_to_send ? 0 : -1;
++}
++
++static uint32_t proxy_recv(I3CTarget *t, uint8_t *data, uint32_t num_to_read)
++{
++    I3CProxyTarget *s = I3C_PROXY_TARGET(t);
++    uint32_t n = MIN(num_to_read, s->rlen - s->rpos);
++
++    memcpy(data, s->rbuf + s->rpos, n);
++    s->rpos += n;
++    return n;
++}
++
++static int proxy_handle_ccc_read(I3CTarget *t, uint8_t *data,
++                                 uint32_t num_to_read, uint32_t *num_read)
++{
++    /* The answers a controller asks for when it adds the device. */
++    static const uint8_t zero2[2] = { 0x00, 0x00 };
++    static const uint8_t caps[2] = { 0x00, 0x01 };
++    /* MWL and MRL are 2 bytes, MSB first: 256. */
++    static const uint8_t len256[2] = { 0x01, 0x00 };
++    const uint8_t *tbl;
++
++    switch (t->curr_ccc) {
++    case I3C_CCC_ENTDAA:
++    case I3C_CCCD_GETPID:
++    case I3C_CCCD_GETBCR:
++    case I3C_CCCD_GETDCR:
++        /* Answered by the I3C core. */
++        return 0;
++    case I3C_CCCD_GETMXDS:
++        tbl = zero2;
++        break;
++    case I3C_CCCD_GETCAPS:
++        tbl = caps;
++        break;
++    case I3C_CCCD_GETMWL:
++    case I3C_CCCD_GETMRL:
++        tbl = len256;
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "i3c-proxy-target: CCC 0x%02x read\n",
++                      t->curr_ccc);
++        return -1;
++    }
++    *num_read = 0;
++    while (t->ccc_byte_offset < 2 && *num_read < num_to_read) {
++        data[(*num_read)++] = tbl[t->ccc_byte_offset++];
++    }
++    return 0;
++}
++
++static int proxy_handle_ccc_write(I3CTarget *t, const uint8_t *data,
++                                  uint32_t num_to_send, uint32_t *num_sent)
++{
++    *num_sent = num_to_send;
++    return 0;
++}
++
++static void proxy_realize(DeviceState *dev, Error **errp)
++{
++    I3CProxyTarget *s = I3C_PROXY_TARGET(dev);
++    I3CTarget *t = I3C_TARGET(dev);
++
++    if (!s->remote) {
++        error_setg(errp, "i3c-proxy-target needs 'remote' (host:port)");
++        return;
++    }
++    /* The core sends the PID LSB first, so it is stored byte-reversed. */
++    t->pid = 0;
++    for (int i = 0; i < 6; i++) {
++        t->pid |= ((s->cfg_pid >> (8 * i)) & 0xff) << (8 * (5 - i));
++    }
++    s->fd = -1;
++}
++
++static const Property proxy_props[] = {
++    DEFINE_PROP_STRING("remote", I3CProxyTarget, remote),
++    DEFINE_PROP_UINT8("remote-address", I3CProxyTarget, remote_address, 0x20),
++    DEFINE_PROP_UINT32("reply-timeout-ms", I3CProxyTarget, reply_timeout_ms,
++                       1000),
++    DEFINE_PROP_UINT64("provisional-id", I3CProxyTarget, cfg_pid, 0),
++};
++
++static void proxy_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    I3CTargetClass *k = I3C_TARGET_CLASS(klass);
++
++    dc->realize = proxy_realize;
++    dc->desc = "I3C target forwarded to another QEMU process";
++    device_class_set_props(dc, proxy_props);
++    k->event = proxy_event;
++    k->send = proxy_send;
++    k->recv = proxy_recv;
++    k->handle_ccc_read = proxy_handle_ccc_read;
++    k->handle_ccc_write = proxy_handle_ccc_write;
++}
++
++static const TypeInfo proxy_types[] = {
++    {
++        .name = TYPE_I3C_PROXY_TARGET,
++        .parent = TYPE_I3C_TARGET,
++        .instance_size = sizeof(I3CProxyTarget),
++        .class_init = proxy_class_init,
++    },
++};
++
++DEFINE_TYPES(proxy_types)
+diff --git a/hw/i3c/meson.build b/hw/i3c/meson.build
+index 8e1c7bf766..09fed9e089 100644
+--- a/hw/i3c/meson.build
++++ b/hw/i3c/meson.build
+@@ -3,5 +3,6 @@ i3c_ss.add(when: 'CONFIG_I3C', if_true: files('core.c'))
+ i3c_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_i3c.c'))
+ i3c_ss.add(when: 'CONFIG_DW_I3C', if_true: files('dw-i3c.c'))
+ i3c_ss.add(when: 'CONFIG_I3C_SOCKET', if_true: files('i3c-socket.c'))
++i3c_ss.add(when: 'CONFIG_I3C_PROXY_TARGET', if_true: files('i3c-proxy-target.c'))
+ i3c_ss.add(when: 'CONFIG_MOCK_I3C_TARGET', if_true: files('mock-i3c-target.c'))
+ system_ss.add_all(when: 'CONFIG_I3C', if_true: i3c_ss)

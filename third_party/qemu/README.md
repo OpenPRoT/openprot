@@ -69,3 +69,26 @@ These files were ported from `opentitan/third_party/qemu/` at the same upstream 
 as the pinned QEMU tag above. When upgrading the QEMU version, re-port `extensions.bzl`
 (update the tag + sha256), update `requirements.txt` if script deps changed, and re-verify
 `cfggen`/`flashgen`/`otptool` still work against the new scripts.
+
+## QEMU with an I3C target mode for the AST1060
+
+Stock QEMU has no I3C target mode for the DesignWare I3C core of the AST1060, so an AST1060 image that runs as an I3C target cannot run on it. `arm_i3c.bzl` fetches upstream QEMU at a pinned commit and applies the patches in `patches/`:
+
+| Patch | What it adds |
+|---|---|
+| 0001 | A target mode for the DesignWare I3C core, and `i3c-socket`, an I3C controller on a TCP socket, with the frames of the I3C socket of the Caliptra MCU emulator |
+| 0002 | Fixes so that the socket matches the Caliptra emulator and the DesignWare databook |
+| 0003 | The DesignWare controller model ignores the parity bit that Linux sets in a dynamic address (without it, a Linux controller never finds a target after ENTDAA) |
+| 0004 | `i3c-proxy-target`, an I3C target that forwards to the `i3c-socket` of another QEMU process, so that Linux on `ast2600-evb` can drive an I3C target on `ast1030-evb` |
+
+The patches are the commits of branch `i3c-target-mode` of [`EnmanuelParache/qemu`](https://github.com/EnmanuelParache/qemu) on top of the pinned commit; `git format-patch <pinned commit>..i3c-target-mode` regenerates them. To move to a newer QEMU, rebase the branch, regenerate the patches and change the commit in `arm_i3c.bzl`.
+
+The target `@qemu_arm_i3c//:qemu-system-arm` is the binary, built from source in a repository rule with the target list `arm-softmmu`. Only the targets that name it build QEMU, which took about 2 minutes on a 16-core machine.
+
+The build needs these host packages:
+
+```
+sudo apt install ninja-build pkgconf libglib2.0-dev libpixman-1-dev libslirp-dev flex bison
+```
+
+AI assistance wrote large parts of the patches. QEMU does not accept large, heavily LLM-assisted contributions (`docs/devel/llm-usage.rst` in the QEMU tree), so the patches are carried here and are not for upstream QEMU. Their commits carry an `AI-used-for: code` trailer, as that policy asks.

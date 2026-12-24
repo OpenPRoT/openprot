@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Enmanuel Parache <eparache@amd.com>
+Date: Thu, 24 Dec 2026 10:38:51 -0400
+Subject: [PATCH] hw/i3c/dw-i3c: ignore the parity bit of a dynamic address in
+ the table
+
+Linux sets the odd parity of the address in bit 23 of the dynamic
+address field of a device address table entry, and the field is 8 bits
+wide. The bus model works with the 7-bit address, so a target that took
+the address from ENTDAA kept 0x89 for 0x09 and no later transfer found
+it. Mask the address to 7 bits where it leaves the table.
+
+AI-used-for: code
+---
+ hw/i3c/dw-i3c.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/hw/i3c/dw-i3c.c b/hw/i3c/dw-i3c.c
+index 3bb10a66a2..1b06c5e5db 100644
+--- a/hw/i3c/dw-i3c.c
++++ b/hw/i3c/dw-i3c.c
+@@ -567,8 +567,12 @@ static uint8_t dw_i3c_target_addr(DWI3C *s, uint16_t offset)
+         return FIELD_EX32(s->regs[dev_index], DEVICE_ADDR_TABLE_LOC1,
+                           DEV_STATIC_ADDR);
+     }
++    /*
++     * Bit 23 of the field is the odd parity of the address, which Linux sets;
++     * the bus model works with the 7-bit address.
++     */
+     return FIELD_EX32(s->regs[dev_index], DEVICE_ADDR_TABLE_LOC1,
+-                      DEV_DYNAMIC_ADDR);
++                      DEV_DYNAMIC_ADDR) & 0x7f;
+ }
+ 
+ static int dw_i3c_addr_table_index_from_addr(DWI3C *s, uint8_t addr)
