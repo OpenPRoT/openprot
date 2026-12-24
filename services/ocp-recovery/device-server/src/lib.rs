@@ -7,7 +7,7 @@
 //! The crate follows OCP Secure Firmware Recovery, version 1.2, and holds the
 //! register values the Recovery Agent addresses ([`RecoveryInterface`]), the
 //! staging memory that receives the pushed image ([`FifoSink`],
-//! [`RamStaging`]) and the functions that serve 1 read or 1 write of the
+//! [`RamStaging`], [`SliceStaging`]) and the functions that serve 1 read or 1 write of the
 //! Recovery Agent ([`dispatch_read`], [`dispatch_write`]). The firmware builds
 //! a [`RecoveryDeviceServer`], which holds the interface and the FIFO sink,
 //! from a [`RecoveryDeviceConfig`]. For each access it receives, a transport
@@ -38,7 +38,7 @@ mod registers;
 mod staging;
 
 pub use dispatch::{dispatch_read, dispatch_write};
-pub use ram_staging::RamStaging;
+pub use ram_staging::{RamStaging, SliceStaging};
 pub use recovery_device_server::RecoveryDeviceServer;
 pub use registers::{ActivationRequest, RecoveryDeviceConfig, RecoveryInterface};
 pub use staging::{FifoSink, StagingError};

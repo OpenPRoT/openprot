@@ -1,8 +1,8 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! [`RamStaging`], a staging memory in RAM that receives the image the
-//! Recovery Agent pushes.
+//! [`RamStaging`] and [`SliceStaging`], staging memories in RAM that receive
+//! the image the Recovery Agent pushes.
 
 use util_io::{ByteReadError, ByteSource};
 
@@ -80,6 +80,97 @@ impl<const N: usize> ByteSource for RamStaging<N> {
         }
         let staged = self.buf.get(offset..end).ok_or(ByteReadError::OutOfRange)?;
         buf.copy_from_slice(staged);
+        Ok(())
+    }
+}
+
+/// A staging memory over a region the board hands over.
+///
+/// The same behavior as [`RamStaging`], for a board that places the staging
+/// region itself (a `static`, a linker section) and for a firmware whose stack
+/// cannot hold the `[u8; N]` that `RamStaging` keeps by value.
+pub struct SliceStaging<'a> {
+    region: &'a mut [u8],
+    len: usize,
+    announced: Option<u64>,
+}
+
+impl<'a> SliceStaging<'a> {
+    /// A memory over `region`, with no image announced. The region size is the
+    /// capacity.
+    pub fn new(region: &'a mut [u8]) -> Self {
+        Self {
+            region,
+            len: 0,
+            announced: None,
+        }
+    }
+
+    /// The bytes staged since the last `begin_image`.
+    pub fn staged(&self) -> &[u8] {
+        self.region.get(..self.len).unwrap_or(&[])
+    }
+
+    /// Whether the staged bytes amount to the size the Recovery Agent
+    /// announced. Returns `false` before `begin_image`. An announced size of 0
+    /// is complete with no byte staged.
+    pub fn is_complete(&self) -> bool {
+        self.announced
+            .is_some_and(|announced| announced == self.len as u64)
+    }
+}
+
+impl ByteSource for SliceStaging<'_> {
+    fn len(&self) -> u64 {
+        self.len as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ByteReadError> {
+        let Ok(offset) = usize::try_from(offset) else {
+            return Err(ByteReadError::OutOfRange);
+        };
+        let end = offset
+            .checked_add(buf.len())
+            .ok_or(ByteReadError::OutOfRange)?;
+        if end > self.len {
+            return Err(ByteReadError::OutOfRange);
+        }
+        let staged = self
+            .region
+            .get(offset..end)
+            .ok_or(ByteReadError::OutOfRange)?;
+        buf.copy_from_slice(staged);
+        Ok(())
+    }
+}
+
+impl FifoSink for SliceStaging<'_> {
+    fn begin_image(&mut self, size_bytes: u64) -> Result<(), StagingError> {
+        if size_bytes > self.region.len() as u64 {
+            return Err(StagingError::ImageTooLarge);
+        }
+        self.len = 0;
+        self.announced = Some(size_bytes);
+        Ok(())
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), StagingError> {
+        let announced = self.announced.ok_or(StagingError::NoImageAnnounced)?;
+        let end = self
+            .len
+            .checked_add(bytes.len())
+            .ok_or(StagingError::PastAnnouncedSize)?;
+        if end as u64 > announced {
+            return Err(StagingError::PastAnnouncedSize);
+        }
+        // `begin_image` bounds `announced` by the region length, so `end` fits
+        // the region.
+        let dst = self
+            .region
+            .get_mut(self.len..end)
+            .ok_or(StagingError::PastAnnouncedSize)?;
+        dst.copy_from_slice(bytes);
+        self.len = end;
         Ok(())
     }
 }
@@ -233,5 +324,63 @@ mod tests {
 
         let mut out = [0u8; 1];
         assert_eq!(staging.read_at(0, &mut out), Err(ByteReadError::OutOfRange));
+    }
+
+    // `SliceStaging` has the behavior of `RamStaging`; these cover the
+    // differences in how the memory is held and the checks that matter.
+
+    #[test]
+    fn slice_staging_stages_an_image_in_the_region() {
+        let mut region = [0u8; CAPACITY];
+        let mut staging = SliceStaging::new(&mut region);
+        assert!(!staging.is_complete(), "no image announced");
+
+        staging.begin_image(4).expect("within the region");
+        staging.append(&[1, 2]).expect("fits");
+        assert!(!staging.is_complete());
+        staging.append(&[3, 4]).expect("fits");
+        assert!(staging.is_complete());
+        assert_eq!(staging.staged(), [1, 2, 3, 4]);
+
+        let mut back = [0u8; 4];
+        staging.read_at(0, &mut back).expect("inside the image");
+        assert_eq!(back, [1, 2, 3, 4]);
+        assert_eq!(
+            staging.read_at(2, &mut [0u8; 4]),
+            Err(ByteReadError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn slice_staging_refuses_what_the_region_cannot_hold() {
+        let mut region = [0u8; CAPACITY];
+        let mut staging = SliceStaging::new(&mut region);
+        assert_eq!(
+            staging.begin_image(ABOVE_CAPACITY),
+            Err(StagingError::ImageTooLarge)
+        );
+        assert_eq!(staging.append(&[1]), Err(StagingError::NoImageAnnounced));
+
+        staging.begin_image(2).expect("within the region");
+        assert_eq!(
+            staging.append(&[1, 2, 3]),
+            Err(StagingError::PastAnnouncedSize)
+        );
+        assert!(
+            staging.staged().is_empty(),
+            "a refused payload stages nothing"
+        );
+    }
+
+    #[test]
+    fn slice_staging_begin_image_discards_the_staged_image() {
+        let mut region = [0u8; CAPACITY];
+        let mut staging = SliceStaging::new(&mut region);
+        staging.begin_image(2).expect("within the region");
+        staging.append(&[1, 2]).expect("fits");
+
+        staging.begin_image(3).expect("within the region");
+        assert!(staging.staged().is_empty());
+        assert!(!staging.is_complete());
     }
 }
