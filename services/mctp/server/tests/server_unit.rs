@@ -441,6 +441,42 @@ fn recv_any_prefers_the_earlier_handle_and_leaves_the_other_queued() {
     assert_eq!(&recv_buf[..meta.payload_size], b"for-first");
 }
 
+/// List order stays the priority when removing another receive has moved the
+/// members around in the outstanding table.
+#[test]
+fn recv_any_keeps_list_order_after_the_table_is_reordered() {
+    let buf_out = RefCell::new(Vec::new());
+    let mut server: Server<_, 16> = Server::new(Eid(8), 0, BufferSender { packets: &buf_out });
+    let other = server.listener(1).unwrap();
+    let first = server.listener(2).unwrap();
+    let second = server.listener(3).unwrap();
+
+    // The table fills the slot of a removed entry with its last entry, so
+    // cancelling `other` puts `second` in front of `first`.
+    server.register_recv(other, 0, 0).unwrap();
+    server.register_recv_any(&[first, second], 1000, 0).unwrap();
+    server.cancel_recv(other);
+
+    deliver_to(42, 8, 2, b"for-first", &mut server);
+    deliver_to(43, 8, 3, b"for-second", &mut server);
+
+    let mut recv_buf = [0u8; 255];
+    let ready = collect_ready(&mut server, 10, &mut recv_buf);
+    assert_eq!(ready.len(), 1);
+    match ready[0] {
+        (key, RecvResult::MessageOn { handle, .. }) => {
+            assert_eq!(key, first);
+            assert_eq!(handle, first, "list order is the priority");
+        }
+        other => panic!("expected MessageOn, got {other:?}"),
+    }
+    // The lower-priority message was not consumed.
+    let meta = server
+        .try_recv(second, &mut recv_buf)
+        .expect("still queued");
+    assert_eq!(&recv_buf[..meta.payload_size], b"for-second");
+}
+
 /// A message already waiting is returned at once by `try_recv_any`, earliest
 /// handle first, taking only one.
 #[test]

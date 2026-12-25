@@ -24,7 +24,7 @@
 //!
 //! Derived from the Hubris `mctp-server`, with its IPC primitives removed.
 
-use heapless::LinearMap;
+use heapless::linear_map::{Entry, LinearMap};
 use mctp::{Eid, MsgIC, MsgType, Tag, TagValue};
 use mctp_lib::{config, AppCookie, MctpMessage, Router, Sender};
 use openprot_mctp_api::{Handle, MctpError, RecvMetadata, ResponseCode};
@@ -255,7 +255,7 @@ impl<S: Sender, const OUTSTANDING: usize> Server<S, OUTSTANDING> {
     /// member of that group.
     fn remove_pending(&mut self, handle: Handle) {
         let group = self.outstanding.get(&handle.0).and_then(|p| p.group);
-        self.outstanding.remove(&handle.0);
+        self.remove_outstanding(handle.0);
         if let Some(group) = group {
             let mut members: heapless::Vec<u32, MAX_RECV_ANY> = heapless::Vec::new();
             for (handle_val, pending) in self.outstanding.iter() {
@@ -264,8 +264,18 @@ impl<S: Sender, const OUTSTANDING: usize> Server<S, OUTSTANDING> {
                 }
             }
             for member in members {
-                self.outstanding.remove(&member);
+                self.remove_outstanding(member);
             }
+        }
+    }
+
+    /// Remove one entry of the outstanding table, if it is there.
+    ///
+    /// `LinearMap::remove` asserts that the index it found is in bounds, and
+    /// the compiler keeps that panic path. Removing through the entry has none.
+    fn remove_outstanding(&mut self, handle_val: u32) {
+        if let Entry::Occupied(entry) = self.outstanding.entry(handle_val) {
+            entry.remove();
         }
     }
 
@@ -408,17 +418,19 @@ impl<S: Sender, const OUTSTANDING: usize> Server<S, OUTSTANDING> {
             }
         }
         for key in keys {
-            let mut members: heapless::Vec<(u8, u32, Option<u64>), MAX_RECV_ANY> =
-                heapless::Vec::new();
+            // Indexed by priority, which is the member's position in the
+            // caller's list, so iterating visits the members in that order.
+            let mut members: [Option<(u32, Option<u64>)>; MAX_RECV_ANY] = [None; MAX_RECV_ANY];
             for (handle_val, pending) in self.outstanding.iter() {
-                if let Some(group) = pending.group.filter(|g| g.key == key) {
-                    let _ = members.push((group.priority, *handle_val, pending.deadline));
+                if let Some(group) = pending.group.filter(|g| g.key == key)
+                    && let Some(slot) = members.get_mut(usize::from(group.priority))
+                {
+                    *slot = Some((*handle_val, pending.deadline));
                 }
             }
-            members.sort_unstable_by_key(|&(priority, _, _)| priority);
 
             let mut result = None;
-            for &(_, handle_val, _) in members.iter() {
+            for &(handle_val, _) in members.iter().flatten() {
                 if let Some(meta) = self.try_recv(Handle(handle_val), recv_buf) {
                     result = Some(RecvResult::MessageOn {
                         handle: Handle(handle_val),
@@ -429,8 +441,10 @@ impl<S: Sender, const OUTSTANDING: usize> Server<S, OUTSTANDING> {
             }
             if result.is_none() {
                 let due = members
-                    .first()
-                    .and_then(|&(_, _, deadline)| deadline)
+                    .iter()
+                    .flatten()
+                    .next()
+                    .and_then(|&(_, deadline)| deadline)
                     .is_some_and(|d| now_millis >= d);
                 if due {
                     result = Some(RecvResult::TimedOut);
@@ -446,15 +460,15 @@ impl<S: Sender, const OUTSTANDING: usize> Server<S, OUTSTANDING> {
                     recv_buf
                 };
                 on_ready(Handle(key), result, payload);
-                for &(_, handle_val, _) in members.iter() {
-                    self.outstanding.remove(&handle_val);
+                for &(handle_val, _) in members.iter().flatten() {
+                    self.remove_outstanding(handle_val);
                 }
             }
         }
 
         // Remove fulfilled/timed-out entries
-        for handle_val in &resolved {
-            self.outstanding.remove(handle_val);
+        for handle_val in resolved {
+            self.remove_outstanding(handle_val);
         }
 
         stack_timeout
