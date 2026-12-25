@@ -127,7 +127,9 @@ impl<C: MctpClient> SpdmPalIo for MctpPalIo<'_, '_, C> {
     }
 
     fn request(&self) -> &[u8] {
-        &self.rx[..self.len]
+        // `len` is the length of a slice of `rx`, so this is never the empty
+        // default.
+        self.rx.get(..self.len).unwrap_or(&[])
     }
 }
 

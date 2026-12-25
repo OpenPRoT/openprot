@@ -229,29 +229,29 @@ impl MctpClient for IpcMctpClient {
         buf: &mut [u8],
     ) -> Result<(Handle, RecvMetadata), MctpError> {
         let mut raw = [0u32; wire::MAX_RECV_ANY_HANDLES];
-        if handles.len() > raw.len() {
-            return Err(MctpError::from_code(ResponseCode::BadArgument));
-        }
+        let raw = raw
+            .get_mut(..handles.len())
+            .ok_or(MctpError::from_code(ResponseCode::BadArgument))?;
         for (slot, handle) in raw.iter_mut().zip(handles) {
             *slot = handle.0;
         }
         let req_len = {
-            let mut inner = self.inner.borrow_mut();
-            wire::encode_recv_any(
-                &mut inner.request_buf,
-                &raw[..handles.len()],
-                timeout_millis,
-            )
-            .map_err(|_| MctpError::from_code(ResponseCode::BadArgument))?
+            let mut inner = self.buffers_mut()?;
+            wire::encode_recv_any(&mut inner.request_buf, raw, timeout_millis)
+                .map_err(|_| MctpError::from_code(ResponseCode::BadArgument))?
         };
         let (header, resp_len) = self.transact(req_len)?;
 
-        let inner = self.inner.borrow();
-        let payload = wire::get_response_payload(&inner.response_buf[..resp_len], &header)
-            .map_err(|_| MctpError::from_code(ResponseCode::InternalError))?;
+        let inner = self.buffers()?;
+        let response = inner
+            .response_buf
+            .get(..resp_len)
+            .ok_or_else(internal_error)?;
+        let payload =
+            wire::get_response_payload(response, &header).map_err(|_| internal_error())?;
 
-        let copy_len = core::cmp::min(payload.len(), buf.len());
-        buf[..copy_len].copy_from_slice(&payload[..copy_len]);
+        // Cut to fit, as in `recv`.
+        copy_prefix(buf, payload);
 
         Ok((
             Handle(header.handle),
