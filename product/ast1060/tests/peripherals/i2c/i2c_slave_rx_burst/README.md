@@ -1,7 +1,7 @@
 # I2C Slave RX Burst Test
 
 This test reproduces, in isolation, the I2C receive-drop defect first found in
-the PLDM firmware-update flow: `services/i2c/server-runtime` keeps only one
+the PLDM firmware-update flow: `services/internal/i2c/server-runtime` keeps only one
 received frame per bus, so a frame that arrives before the previous one has
 been drained is silently overwritten.
 

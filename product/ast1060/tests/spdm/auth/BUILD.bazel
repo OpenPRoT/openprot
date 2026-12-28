@@ -65,7 +65,7 @@ rust_app(
     deps = [
         "//product/ast1060/chip/backend/i2c:i2c_backend_ast1060",
         "//product/ast1060/chip/peripherals",
-        "//services/i2c/server-runtime:i2c_server_runtime",
+        "//services/internal/i2c/server-runtime:i2c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
@@ -81,7 +81,7 @@ rust_app(
     deps = [
         "//product/ast1060/chip/backend/i2c:i2c_backend_ast1060",
         "//product/ast1060/chip/peripherals",
-        "//services/i2c/server-runtime:i2c_server_runtime",
+        "//services/internal/i2c/server-runtime:i2c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
@@ -95,9 +95,9 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//services/i2c/api:i2c_api",
-        "//services/i2c/client:i2c_client",
-        "//services/i2c/client-ipc:i2c_client_ipc",
+        "//services/internal/i2c/api:i2c_api",
+        "//services/internal/i2c/client:i2c_client",
+        "//services/internal/i2c/client-ipc:i2c_client_ipc",
         "//services/mctp/api:mctp_api",
         "//services/mctp/server:mctp_server_lib",
         "//services/mctp/server-runtime:mctp_server_runtime",
@@ -119,9 +119,9 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//services/i2c/api:i2c_api",
-        "//services/i2c/client:i2c_client",
-        "//services/i2c/client-ipc:i2c_client_ipc",
+        "//services/internal/i2c/api:i2c_api",
+        "//services/internal/i2c/client:i2c_client",
+        "//services/internal/i2c/client-ipc:i2c_client_ipc",
         "//services/mctp/api:mctp_api",
         "//services/mctp/server:mctp_server_lib",
         "//services/mctp/server-runtime:mctp_server_runtime",

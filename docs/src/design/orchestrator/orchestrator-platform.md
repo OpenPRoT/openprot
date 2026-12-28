@@ -126,7 +126,7 @@ The six green boxes outside the orchestrator box are platform services — each
 one its own task, reached the way a syscall is: the orchestrator issues an IPC
 call, the service performs the hardware interaction on its behalf, and the data
 comes back via IPC. Each service follows the crate layering established by
-[`services/i2c`](https://github.com/OpenPRoT/openprot/tree/main/services/i2c)
+[`services/internal/i2c`](https://github.com/OpenPRoT/openprot/tree/main/services/internal/i2c)
 and
 [`services/mctp`](https://github.com/OpenPRoT/openprot/tree/main/services/mctp):
 `api` (wire protocol), `client` (marshalling, host-buildable), `client-ipc`

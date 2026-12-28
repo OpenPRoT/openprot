@@ -40,11 +40,11 @@ chip-specific backend is the **only** crate that does, so it lives under
 
 | Crate | Bazel target | Host? | Role |
 |-------|--------------|-------|------|
-| `api` | `//services/i2c/api:i2c_api` | ✅ | Wire protocol + `embedded_hal::i2c::I2c` seam + the `Transport` seam. **Slave ops:** `ConfigureSlave`, `EnableSlave`, `DisableSlave`, `EnableSlaveNotification`, `SlaveReceive`, `SlaveSetResponse`. **Event kinds:** `DataReceived`, `ReadRequest`, `Stop` (for responder state machines). Host wire-codec tests. |
-| `client` | `//services/i2c/client:i2c_client` | ✅ | `I2cClient<T: Transport>` implements `I2c` (master); also exposes slave methods (`configure_slave()`, `enable_slave()`, `slave_receive()`, etc.). All marshalling, no kernel/IPC dep. |
-| `client-ipc` | `//services/i2c/client-ipc:i2c_client_ipc` | ❌ embedded | `IpcTransport` (`channel_transact`). The one IPC-coupled client piece. |
-| `server` | `//services/i2c/server:i2c_server` | ✅ | Pure `dispatch()` + `dispatch_slave()` + `LoopbackTransport`. Host dispatch + e2e tests (master + slave RX). |
-| `server-runtime` | `//services/i2c/server-runtime:i2c_server_runtime` | ❌ embedded | The Pigweed WaitGroup wait/respond loop. One channel per bus. On slave-RX IRQ, latches buffer + metadata (event kind) and raises `Signals::USER`. |
+| `api` | `//services/internal/i2c/api:i2c_api` | ✅ | Wire protocol + `embedded_hal::i2c::I2c` seam + the `Transport` seam. **Slave ops:** `ConfigureSlave`, `EnableSlave`, `DisableSlave`, `EnableSlaveNotification`, `SlaveReceive`, `SlaveSetResponse`. **Event kinds:** `DataReceived`, `ReadRequest`, `Stop` (for responder state machines). Host wire-codec tests. |
+| `client` | `//services/internal/i2c/client:i2c_client` | ✅ | `I2cClient<T: Transport>` implements `I2c` (master); also exposes slave methods (`configure_slave()`, `enable_slave()`, `slave_receive()`, etc.). All marshalling, no kernel/IPC dep. |
+| `client-ipc` | `//services/internal/i2c/client-ipc:i2c_client_ipc` | ❌ embedded | `IpcTransport` (`channel_transact`). The one IPC-coupled client piece. |
+| `server` | `//services/internal/i2c/server:i2c_server` | ✅ | Pure `dispatch()` + `dispatch_slave()` + `LoopbackTransport`. Host dispatch + e2e tests (master + slave RX). |
+| `server-runtime` | `//services/internal/i2c/server-runtime:i2c_server_runtime` | ❌ embedded | The Pigweed WaitGroup wait/respond loop. One channel per bus. On slave-RX IRQ, latches buffer + metadata (event kind) and raises `Signals::USER`. |
 | `backend` (ast1060) | `//product/ast1060/chip/backend/i2c:i2c_backend_ast1060` (crate `i2c_backend`) | ❌ embedded | bus → reg-ptr map, `init_bus`, `open_bus`/`open_bus_dma`. Under `product/`. |
 
 ## Key invariants
@@ -52,7 +52,7 @@ chip-specific backend is the **only** crate that does, so it lives under
 - **Host-testable protocol (the structural-template property).** The client
   is generic over `i2c_api::Transport`; the *same* encoders/decoders run in
   production (`IpcTransport`) and in host tests (`LoopbackTransport` →
-  `dispatch` → mock bus). Verified by `//services/i2c/tests:i2c_loopback_test`
+  `dispatch` → mock bus). Verified by `//services/internal/i2c/tests:i2c_loopback_test`
   — consumer → client → loopback → dispatch → mock, **no kernel/QEMU**.
 - **Atomicity preserved across the process boundary.** One client
   `I2c::transaction` ⇒ one `Transport::transact` ⇒ one server-side
@@ -159,26 +159,26 @@ product needs it — not fabricated speculatively.
 
 | Test target | Tags | What it covers |
 |-------------|------|----------------|
-| `//services/i2c/api:i2c_api_test` | `host` | Wire-codec unit tests: `I2cRequestHeader`/`I2cResponseHeader` round-trips, `I2cOpDesc` encode/decode, error + opcode byte mapping stability, slave opcode round-trips (`ConfigureSlave`…`SlaveReceive`), `SlaveReceive` max-len in `op_count`, `NoData` status round-trip |
-| `//services/i2c/server:i2c_server_test` | `host` | `dispatch()`: write+read round-trip through a mock bus, bus error → wire error-code mapping, short/malformed request rejected without panic. `dispatch_slave()`: configure/enable/disable apply to device, runtime-owned ops (`SlaveReceive`) and malformed requests rejected |
-| `//services/i2c/tests:i2c_loopback_test` | `host` | End-to-end: consumer drives `I2cClient` purely through the `embedded_hal::i2c::I2c` seam; `LoopbackTransport` routes the **real** client encoders/decoders into `i2c_server::dispatch` onto an `EchoBus` mock. Verifies address, write payload, op ordering, read scatter — the exact marshalling path used in production |
+| `//services/internal/i2c/api:i2c_api_test` | `host` | Wire-codec unit tests: `I2cRequestHeader`/`I2cResponseHeader` round-trips, `I2cOpDesc` encode/decode, error + opcode byte mapping stability, slave opcode round-trips (`ConfigureSlave`…`SlaveReceive`), `SlaveReceive` max-len in `op_count`, `NoData` status round-trip |
+| `//services/internal/i2c/server:i2c_server_test` | `host` | `dispatch()`: write+read round-trip through a mock bus, bus error → wire error-code mapping, short/malformed request rejected without panic. `dispatch_slave()`: configure/enable/disable apply to device, runtime-owned ops (`SlaveReceive`) and malformed requests rejected |
+| `//services/internal/i2c/tests:i2c_loopback_test` | `host` | End-to-end: consumer drives `I2cClient` purely through the `embedded_hal::i2c::I2c` seam; `LoopbackTransport` routes the **real** client encoders/decoders into `i2c_server::dispatch` onto an `EchoBus` mock. Verifies address, write payload, op ordering, read scatter — the exact marshalling path used in production |
 
 ## Status
 
-Host tests (`bazel test`, no kernel/QEMU): `//services/i2c/api:i2c_api_test`
-(wire codec incl. slave ops), `//services/i2c/server:i2c_server_test`
+Host tests (`bazel test`, no kernel/QEMU): `//services/internal/i2c/api:i2c_api_test`
+(wire codec incl. slave ops), `//services/internal/i2c/server:i2c_server_test`
 (`dispatch` + `dispatch_slave` + error map),
-`//services/i2c/tests:i2c_loopback_test` (end-to-end client↔server marshalling).
+`//services/internal/i2c/tests:i2c_loopback_test` (end-to-end client↔server marshalling).
 Full kernel/ARM stack incl. the slave/notification path under
 `--config=ast1060_qemu`.
 
 ```bash
 # Host only:
-bazelisk test //services/i2c/api:i2c_api_test \
-              //services/i2c/server:i2c_server_test \
-              //services/i2c/tests:i2c_loopback_test
+bazelisk test //services/internal/i2c/api:i2c_api_test \
+              //services/internal/i2c/server:i2c_server_test \
+              //services/internal/i2c/tests:i2c_loopback_test
 
 # Kernel/ARM (requires --config=ast1060_qemu):
-bazelisk build --config=ast1060_qemu //services/i2c/... \
+bazelisk build --config=ast1060_qemu //services/internal/i2c/... \
                //product/ast1060/chip/backend/i2c/...
 ```

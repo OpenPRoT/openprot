@@ -63,8 +63,8 @@ rust_app(
     deps = [
         "//product/ast1060/chip/backend/i3c:i3c_backend_ast1060",
         "//product/ast1060/chip/peripherals",
-        "//services/i3c/server:i3c_server",
-        "//services/i3c/server-runtime:i3c_server_runtime",
+        "//services/internal/i3c/server:i3c_server",
+        "//services/internal/i3c/server-runtime:i3c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
@@ -79,9 +79,9 @@ rust_app(
     tags = ["kernel"],
     target_compatible_with = CHIP_COMPATIBLE_WITH,
     deps = [
-        "//services/i3c/api:i3c_api",
-        "//services/i3c/client:i3c_client",
-        "//services/i3c/client-ipc:i3c_client_ipc",
+        "//services/internal/i3c/api:i3c_api",
+        "//services/internal/i3c/client:i3c_client",
+        "//services/internal/i3c/client-ipc:i3c_client_ipc",
         "//services/mctp/server:mctp_server_lib",
         "//services/mctp/server-runtime:mctp_server_runtime",
         "//services/mctp/transport-i3c:mctp_transport_i3c",

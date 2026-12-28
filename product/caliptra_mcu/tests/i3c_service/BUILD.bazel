@@ -52,8 +52,8 @@ rust_binary(
     ],
 )
 
-# On-target test for //services/i3c/server-runtime: the server process runs the
-# real reactor; the client process drives //services/i3c/client over client-ipc.
+# On-target test for //services/internal/i3c/server-runtime: the server process runs the
+# real reactor; the client process drives //services/internal/i3c/client over client-ipc.
 multi_process_app(
     name = "i3c_service",
     processes = [
@@ -72,8 +72,8 @@ rust_process(
     deps = [
         "//hal/blocking",
         "//product/caliptra_mcu/chip/peripherals/i3c",
-        "//services/i3c/server:i3c_server",
-        "//services/i3c/server-runtime:i3c_server_runtime",
+        "//services/internal/i3c/server:i3c_server",
+        "//services/internal/i3c/server-runtime:i3c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
     ],
@@ -86,9 +86,9 @@ rust_process(
     edition = "2024",
     tags = ["kernel"],
     deps = [
-        "//services/i3c/api:i3c_api",
-        "//services/i3c/client:i3c_client",
-        "//services/i3c/client-ipc:i3c_client_ipc",
+        "//services/internal/i3c/api:i3c_api",
+        "//services/internal/i3c/client:i3c_client",
+        "//services/internal/i3c/client-ipc:i3c_client_ipc",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",

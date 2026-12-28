@@ -17,8 +17,8 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//hal/blocking",
-        "//services/i3c/api:i3c_api",
-        "//services/i3c/server:i3c_server",
+        "//services/internal/i3c/api:i3c_api",
+        "//services/internal/i3c/server:i3c_server",
         "//util/service",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",

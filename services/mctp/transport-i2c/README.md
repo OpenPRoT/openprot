@@ -4,7 +4,7 @@ I2C transport binding for the MCTP server.
 
 ## Overview
 
-This crate implements MCTP-over-I2C transport. It provides the `Sender` implementation for outbound packets and a receiver/decoder for inbound target-mode frames. It uses the `services/i2c` userspace service for transport.
+This crate implements MCTP-over-I2C transport. It provides the `Sender` implementation for outbound packets and a receiver/decoder for inbound target-mode frames. It uses the `services/internal/i2c` userspace service for transport.
 
 ## Key Types
 
@@ -14,7 +14,7 @@ This crate implements MCTP-over-I2C transport. It provides the `Sender` implemen
 ## Dependencies
 
 - `openprot-mctp-api` — API traits
-- `i2c_api` (services/i2c/api) — protocol and transport seam types
+- `i2c_api` (services/internal/i2c/api) — protocol and transport seam types
 - `mctp-lib` — `Sender` trait, I2C encapsulation/decapsulation
 - `mctp` — core MCTP types
 - `embedded-hal` — hardware abstraction

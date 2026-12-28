@@ -79,6 +79,9 @@ and test runners, lives under `product/`. For example,
 `services/internal/usart/` defines an interface that does not depend on the
 chip, and `product/ast1060/chip/backend/usart/` implements it for the AST1060.
 
+`services/internal/` is for services that other firmware on the device uses over
+kernel IPC.
+
 ## Chips and products
 
 Each product class has a directory, `product/<class>/`. It holds the class's
@@ -203,9 +206,9 @@ logic can be tested on a host without importing a device PAC or kernel:
   cryptography, key vaults, and system control.
 - `services/internal/usart/{api,client,server}/` separates the USART wire
   contract, client facade, and server dispatcher from the backend for the chip.
-- `services/i2c/` and `services/mctp/` follow the same pattern: public API,
-  client/server logic that does not depend on the chip, and IPC adapters. A
-  backend for a chip is in the chip's directory.
+- `services/internal/i2c/` and `services/mctp/` follow the same pattern: public
+  API, client/server logic that does not depend on the chip, and IPC adapters.
+  A backend for a chip is in the chip's directory.
 - `services/spdm/` connects the `spdm-stack` crate to the MCTP service and
   provides buffers for its allocator.
 
