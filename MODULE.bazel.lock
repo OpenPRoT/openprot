@@ -378,6 +378,26 @@
   },
   "selectedYankedVersions": {},
   "moduleExtensions": {
+    "//third_party/aspeed_sdk:extensions.bzl%aspeed_sdk": {
+      "general": {
+        "bzlTransitiveDigest": "qV3MukZUAPQFk8JK9Xr9OVVBE0ul/iHbiSzakmS9kic=",
+        "usagesDigest": "p9YAfvktSeS1ztCL+yTBJIOK7h24/UEck5iwrCoZuDE=",
+        "recordedInputs": [
+          "REPO_MAPPING:,bazel_tools bazel_tools"
+        ],
+        "generatedRepoSpecs": {
+          "aspeed_sdk_ast2600": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "build_file_content": "exports_files([\"image-bmc\"])",
+              "url": "https://github.com/AspeedTech-BMC/openbmc/releases/download/v11.01/ast2600-default-image.tar.gz",
+              "strip_prefix": "ast2600-default-image",
+              "sha256": "3c5b4d4ccf27b0d208a073f98426db54cd751b96143180cd15df1a83978f832c"
+            }
+          }
+        }
+      }
+    },
     "//third_party/caliptra:extensions.bzl%caliptra_repos": {
       "general": {
         "bzlTransitiveDigest": "IotULKYba6AkpPSYlwQDO/74lEmdFyEXiB4XItm0emw=",

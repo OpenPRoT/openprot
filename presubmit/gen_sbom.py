@@ -254,6 +254,10 @@ _KNOWN_FETCH_CALLS = {
         "git_repository": 2,
         "module_extension": 1,
     },
+    "third_party/aspeed_sdk/extensions.bzl": {
+        "http_archive": 1,
+        "module_extension": 1,
+    },
     "third_party/hsm/extensions.bzl": {"http_archive": 1, "module_extension": 1},
     "third_party/qemu/extensions.bzl": {
         "http_archive": 1,
@@ -630,12 +634,12 @@ def caliptra_pins(
     return packages
 
 
-def hsm_pin(bzl_text: str) -> list[Package]:
-    """The Cloud KMS PKCS#11 library."""
+def http_archive_pins(bzl_text: str, where: str) -> list[Package]:
+    """The `http_archive` calls of a file, each with its URL and SHA-256."""
     packages = []
     for body in _call_bodies(bzl_text, "http_archive"):
         fields = _fields(body)
-        _require(fields, "name", "url", "sha256", where="hsm http_archive")
+        _require(fields, "name", "url", "sha256", where=where)
         packages.append(
             _archive_package(
                 fields["name"],
@@ -645,6 +649,11 @@ def hsm_pin(bzl_text: str) -> list[Package]:
             )
         )
     return packages
+
+
+def hsm_pin(bzl_text: str) -> list[Package]:
+    """The Cloud KMS PKCS#11 library."""
+    return http_archive_pins(bzl_text, "hsm http_archive")
 
 
 def qemu_pin(bzl_text: str) -> list[Package]:
@@ -725,6 +734,9 @@ def pin_packages(repo_root: Path) -> list[Package]:
             repo_root,
         )
         + hsm_pin(read("third_party/hsm/extensions.bzl"))
+        + http_archive_pins(
+            read("third_party/aspeed_sdk/extensions.bzl"), "aspeed_sdk http_archive"
+        )
         + qemu_pin(read("third_party/qemu/extensions.bzl"))
         + [pkg for path in _REQUIREMENTS_FILES for pkg in python_pins(read(path))]
         + vendored_opentitan(read("third_party/opentitan_rtl/VENDORED_FROM.md"))

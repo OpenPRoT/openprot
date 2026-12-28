@@ -226,6 +226,10 @@ use_repo(hsm, "cloud_kms_hsm")
 qemu = use_extension("//third_party/qemu:extensions.bzl", "qemu")
 use_repo(qemu, "qemu_opentitan", "qemu_opentitan_src")
 
+# ── OpenBMC image of the ASPEED SDK for QEMU ast2600-evb (prebuilt, pinned) ──
+aspeed_sdk = use_extension("//third_party/aspeed_sdk:extensions.bzl", "aspeed_sdk")
+use_repo(aspeed_sdk, "aspeed_sdk_ast2600")
+
 # ── Python deps for QEMU tooling scripts (cfggen, flashgen) ──
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(
