@@ -190,17 +190,22 @@ mod tests {
 
     #[test]
     fn mtu_accounts_for_pec_and_the_mctp_header() {
-        // The whole packet plus its PEC fills a `Send`. (That the packet fits the
-        // frame is checked when the crate is compiled, in `encap`.)
-        assert_eq!(MCTP_I3C_IPC_MAXMTU + 1, i3c_api::MAX_SEND);
+        // The payload MTU plus the MCTP header and PEC fills a `Send`. (That
+        // the packet fits the frame is checked when the crate is compiled, in
+        // `encap`.)
+        assert_eq!(MCTP_I3C_IPC_MAXMTU + MCTP_HEADER_LEN + 1, i3c_api::MAX_SEND);
+        assert_eq!(MCTP_I3C_IPC_PACKET + 1, i3c_api::MAX_SEND);
         assert_eq!(MCTP_I3C_IPC_FRAME, i3c_api::MAX_SEND);
     }
 
     #[test]
     fn the_mtu_follows_the_targets_send_limit() {
-        // A frame is the packet plus the PEC.
-        assert_eq!(mtu_for_limit(100), Some(99));
-        assert_eq!(mtu_for_limit(MCTP_I3C_MINMTU + 1), Some(MCTP_I3C_MINMTU));
+        // A frame is the MCTP header, payload, and PEC.
+        assert_eq!(mtu_for_limit(100), Some(100 - MCTP_HEADER_LEN - 1));
+        assert_eq!(
+            mtu_for_limit(MCTP_I3C_MINMTU + MCTP_HEADER_LEN + 1),
+            Some(MCTP_I3C_MINMTU)
+        );
         // It never exceeds the ceiling, however much the target allows.
         assert_eq!(mtu_for_limit(i3c_api::MAX_SEND), Some(MCTP_I3C_IPC_MAXMTU));
         assert_eq!(mtu_for_limit(usize::MAX), Some(MCTP_I3C_IPC_MAXMTU));
@@ -208,8 +213,12 @@ mod tests {
 
     #[test]
     fn a_target_that_cannot_carry_the_baseline_has_no_mtu() {
-        assert_eq!(MCTP_I3C_MINMTU, MCTP_HEADER_LEN + 64);
-        assert_eq!(mtu_for_limit(MCTP_I3C_MINMTU), None, "no room for the PEC");
+        assert_eq!(MCTP_I3C_MINMTU, MCTP_BASELINE_PAYLOAD);
+        assert_eq!(
+            mtu_for_limit(MCTP_I3C_MINMTU + MCTP_HEADER_LEN),
+            None,
+            "no room for the PEC"
+        );
         assert_eq!(mtu_for_limit(1), None);
         assert_eq!(mtu_for_limit(0), None);
     }

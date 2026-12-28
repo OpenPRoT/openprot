@@ -60,23 +60,24 @@ pub fn transfer_pec_with(pec: &impl Pec, addr_byte: u8, packet: &[u8]) -> u8 {
     util_pec::transfer_pec(pec, addr_byte, packet)
 }
 
-/// The largest MTU this crate uses (254): the ceiling on what `I3cSender::get_mtu`
-/// reports. The MTU follows the target's live send limit (see [`mtu_for_limit`])
-/// and never exceeds this.
+/// The largest payload MTU this crate uses (250): the ceiling on what
+/// `I3cSender::get_mtu` reports. The MTU follows the target's live send limit
+/// (see [`mtu_for_limit`]) and never exceeds this.
 ///
 /// The i3c service carries one framed packet per `I3cOp::Send`, at most
 /// `i3c_api::MAX_SEND` (255): the 256-byte TTI FIFO less the address byte that
 /// leads a `Send` payload. `mctp-estack`'s `Fragmenter` treats its MTU as the
-/// largest whole packet, transport header included, and the frame is the packet
-/// plus its PEC, so the largest packet is one byte less than the frame:
+/// packet payload size (transport header excluded), and the frame is the
+/// 4-byte MCTP header, the payload, and the trailing PEC:
 ///
 /// ```text
-/// packet + pec <= MAX_SEND (255)   =>   packet <= 254
+/// header (4) + payload + pec (1) <= MAX_SEND (255)   =>   payload <= 250
 /// ```
 ///
 /// This is caliptra-mcu-sw's rule (`max_read_len - 1`, the PEC excluded) applied
-/// to our frame. What the target *sends* is not limited by the receive-side
-/// problem below, and ran 40 of 40 on the board at this size.
+/// to our frame, with the 4-byte MCTP header also accounted for. What the target
+/// *sends* is not limited by the receive-side problem below, and ran 40 of 40 on
+/// the board at this size.
 ///
 /// What a peer *sends us* is different, and nothing here bounds it. The core's RX
 /// data queue is 64 words, so a full frame fills it. A second full frame that
@@ -84,31 +85,34 @@ pub fn transfer_pec_with(pec: &impl Pec, addr_byte: u8, packet: &[u8]) -> u8 {
 /// descriptor's error field. The driver drains a frame in about 0.6 ms with the
 /// bus idle, but the whole service still overflowed in 2 of 10 runs of the board
 /// test with 254-byte writes. See the README.
-pub const MCTP_I3C_IPC_MAXMTU: usize = i3c_api::MAX_SEND - 1;
+pub const MCTP_I3C_IPC_MAXMTU: usize = i3c_api::MAX_SEND - 1 - MCTP_HEADER_LEN;
 
 /// The MCTP baseline transmission unit (DSP0236): the packet payload size that
 /// every endpoint accepts, header excluded.
 pub const MCTP_BASELINE_PAYLOAD: usize = 64;
 
-/// The smallest MTU this binding works with: the MCTP header plus the baseline
-/// payload, as a whole packet (the same unit as [`MCTP_I3C_IPC_MAXMTU`]). A
-/// target that cannot send a packet this large cannot carry MCTP.
-pub const MCTP_I3C_MINMTU: usize = MCTP_HEADER_LEN + MCTP_BASELINE_PAYLOAD;
+/// The smallest payload MTU this binding works with: the baseline payload (the
+/// same unit as [`MCTP_I3C_IPC_MAXMTU`]). A target that cannot send a packet
+/// with this payload plus the MCTP header and PEC cannot carry MCTP.
+pub const MCTP_I3C_MINMTU: usize = MCTP_BASELINE_PAYLOAD;
 
-/// The MTU for a target that can stage a frame of at most `max_send_len` bytes
-/// (`i3c_api::DeviceInfo::max_send_len`), or `None` if that is too little for
-/// [`MCTP_I3C_MINMTU`].
+/// The payload MTU for a target that can stage a frame of at most
+/// `max_send_len` bytes (`i3c_api::DeviceInfo::max_send_len`), or `None` if
+/// that is too little for [`MCTP_I3C_MINMTU`] plus the MCTP header and PEC.
 ///
-/// The frame carries the PEC after the packet, so the packet is one byte
-/// shorter than the frame. The result never exceeds [`MCTP_I3C_IPC_MAXMTU`]. The
-/// controller can change the limit (SETMRL), so ask again when it matters.
+/// The frame carries the 4-byte MCTP header and the trailing PEC around the
+/// payload, so the payload MTU is `MCTP_HEADER_LEN + 1` bytes shorter than the
+/// frame. The result never exceeds [`MCTP_I3C_IPC_MAXMTU`]. The controller can
+/// change the limit (SETMRL), so ask again when it matters.
 pub fn mtu_for_limit(max_send_len: usize) -> Option<usize> {
-    let mtu = max_send_len.checked_sub(1)?.min(MCTP_I3C_IPC_MAXMTU);
+    let mtu = max_send_len
+        .checked_sub(MCTP_HEADER_LEN + 1)?
+        .min(MCTP_I3C_IPC_MAXMTU);
     (mtu >= MCTP_I3C_MINMTU).then_some(mtu)
 }
 
-/// Buffer size for `Fragmenter::fragment_vectored`, which refuses to emit into
-/// anything smaller than its MTU.
+/// Buffer size for `Fragmenter::fragment_vectored`, which needs room for the
+/// payload MTU plus the 4-byte MCTP transport header.
 pub const MCTP_I3C_IPC_PACKET: usize = MCTP_I3C_IPC_MAXMTU + MCTP_HEADER_LEN;
 
 /// Largest whole framed packet the transport ever hands to `I3cOp::Send`: what a
@@ -116,8 +120,8 @@ pub const MCTP_I3C_IPC_PACKET: usize = MCTP_I3C_IPC_MAXMTU + MCTP_HEADER_LEN;
 /// ([`i3c_api::MAX_SEND`]).
 pub const MCTP_I3C_IPC_FRAME: usize = i3c_api::MAX_SEND;
 
-// The MTU's whole packet plus its PEC must fit one `Send`.
-const _: () = assert!(MCTP_I3C_IPC_MAXMTU < MCTP_I3C_IPC_FRAME);
+// The MTU's payload plus the MCTP header and PEC must fit one `Send`.
+const _: () = assert!(MCTP_I3C_IPC_PACKET < MCTP_I3C_IPC_FRAME);
 
 /// Strip the PEC from an inbound private write and return the MCTP packet.
 ///

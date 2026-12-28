@@ -488,23 +488,17 @@ dependencies = [
 
 [[package]]
 name = "embedded-io"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
-
-[[package]]
-name = "embedded-io"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9eb1aa714776b75c7e67e1da744b81a129b3ff919c8712b5e1b32252c1f07cc7"
 
 [[package]]
 name = "embedded-io-async"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ff09972d4073aa8c299395be75161d582e7629cd663171d62af73c8d50dba3f"
+checksum = "2564b9f813c544241430e147d8bc454815ef9ac998878d30cc3055449f7fd4c0"
 dependencies = [
- "embedded-io 0.6.1",
+ "embedded-io",
 ]
 
 [[package]]
@@ -705,16 +699,6 @@ dependencies = [
 
 [[package]]
 name = "heapless"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
-dependencies = [
- "hash32",
- "stable_deref_trait",
-]
-
-[[package]]
-name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
@@ -825,7 +809,7 @@ checksum = "953f07c43838f8e6f9758cab68bf5bed85465e7587ebe0b823f1bcd81978ad3a"
 [[package]]
 name = "mctp"
 version = "0.2.0"
-source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=9e52b626863b916d900ca1ddfdd9215baf0f80fc#9e52b626863b916d900ca1ddfdd9215baf0f80fc"
+source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f#cc243b43cbbf03530f3401f7d60d36af8358947f"
 
 [[package]]
 name = "mctp"
@@ -835,14 +819,14 @@ source = "git+https://github.com/CodeConstruct/mctp-rs.git#5a7b9067b4a4515b05ef8
 [[package]]
 name = "mctp-estack"
 version = "0.1.0"
-source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=9e52b626863b916d900ca1ddfdd9215baf0f80fc#9e52b626863b916d900ca1ddfdd9215baf0f80fc"
+source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f#cc243b43cbbf03530f3401f7d60d36af8358947f"
 dependencies = [
  "crc",
- "embedded-io 0.6.1",
+ "embedded-io",
  "embedded-io-async",
- "heapless 0.8.0",
+ "heapless",
  "log",
- "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=9e52b626863b916d900ca1ddfdd9215baf0f80fc)",
+ "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f)",
  "smbus-pec",
  "uuid",
 ]
@@ -850,9 +834,9 @@ dependencies = [
 [[package]]
 name = "mctp-lib"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/mctp-lib.git?branch=main#7419534f39d3afb3a5970bdcad6e60cd74c4f09a"
+source = "git+https://github.com/OpenPRoT/mctp-lib.git?branch=main#e91ead14820af00b9ec60066e416665999182942"
 dependencies = [
- "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=9e52b626863b916d900ca1ddfdd9215baf0f80fc)",
+ "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f)",
  "mctp-estack",
  "zerocopy",
 ]
@@ -1285,11 +1269,11 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-hal-nb",
- "embedded-io 0.7.1",
+ "embedded-io",
  "embedded-storage",
  "fugit",
  "futures",
- "heapless 0.9.4",
+ "heapless",
  "hex",
  "hex-literal",
  "log",
