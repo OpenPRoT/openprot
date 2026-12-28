@@ -577,11 +577,21 @@ _VENDORED_MD = """\
 **Upstream commit:** `76d47da22f2310207ae72224f3835969f5a6d274`
 """
 
+_ASPEED_SDK_BZL = """\
+def _aspeed_sdk_repos():
+    http_archive(
+        name = "aspeed_sdk_ast2600",
+        url = "https://github.com/AspeedTech-BMC/openbmc/releases/download/v11.01/ast2600-default-image.tar.gz",
+        sha256 = "3c5b4d4ccf27b0d208a073f98426db54cd751b96143180cd15df1a83978f832c",
+    )
+"""
+
 _REPO_FILES = {
     "MODULE.bazel": _MODULE_BAZEL,
     "third_party/ast1060_pac.bzl": _PAC_BZL,
     "third_party/caliptra/extensions.bzl": _CALIPTRA_EXTENSIONS,
     "third_party/caliptra/versions.bzl": _CALIPTRA_VERSIONS,
+    "third_party/aspeed_sdk/extensions.bzl": _ASPEED_SDK_BZL,
     "third_party/hsm/extensions.bzl": _HSM_BZL,
     "third_party/qemu/extensions.bzl": _QEMU_BZL,
     "third_party/qemu/requirements.txt": _REQUIREMENTS,
@@ -603,6 +613,7 @@ _FIXTURE_FETCH_CALLS = {
     },
     "third_party/ast1060_pac.bzl": {"git_repository": 1, "http_archive": 1},
     "third_party/caliptra/extensions.bzl": {"git_repository": 2},
+    "third_party/aspeed_sdk/extensions.bzl": {"http_archive": 1},
     "third_party/hsm/extensions.bzl": {"http_archive": 1},
     "third_party/qemu/extensions.bzl": {"http_archive": 1},
 }
@@ -757,6 +768,17 @@ class OtherPinsTest(unittest.TestCase):
         self.assertEqual(hsm.version, "pkcs11-v1.8")
         self.assertTrue(hsm.sha256.startswith("3b932f22"))
 
+    def test_http_archive_pins_use_the_url_and_hash_in_the_call(self):
+        (sdk,) = gen_sbom.http_archive_pins(_ASPEED_SDK_BZL, "aspeed_sdk")
+        self.assertEqual(sdk.name, "aspeed_sdk_ast2600")
+        self.assertEqual(sdk.version, "v11.01")
+        self.assertTrue(sdk.sha256.startswith("3c5b4d4c"))
+
+    def test_http_archive_without_a_hash_is_an_error(self):
+        text = 'http_archive(name = "x", url = "https://example.com/x.tar.gz")'
+        with self.assertRaisesRegex(ValueError, "sha256"):
+            gen_sbom.http_archive_pins(text, "x")
+
     def test_qemu_url_is_assembled_from_its_pieces(self):
         (qemu,) = gen_sbom.qemu_pin(_QEMU_BZL)
         self.assertEqual(qemu.version, "v10.2.0-2026-06-14")
@@ -822,6 +844,7 @@ class OtherPinsTest(unittest.TestCase):
                 "caliptra-sw",
                 "caliptra-mcu-sw",
                 "cloud_kms_hsm",
+                "aspeed_sdk_ast2600",
                 "qemu-opentitan",
                 "hjson",
                 "pyelftools",

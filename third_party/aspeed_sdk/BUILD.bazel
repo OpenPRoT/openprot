@@ -1,0 +1,5 @@
+# Licensed under the Apache-2.0 license
+# SPDX-License-Identifier: Apache-2.0
+
+# The image of the ASPEED SDK for QEMU is the repository `@aspeed_sdk_ast2600`,
+# declared in `extensions.bzl`.
