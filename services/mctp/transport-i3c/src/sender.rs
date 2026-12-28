@@ -26,6 +26,7 @@ use i3c_api::Transport;
 use i3c_client::{ClientError, I3cClient};
 use mctp::Result;
 use mctp_lib::fragment::SendOutput;
+use openprot_mctp_api::MCTP_HEADER_LEN;
 
 use crate::encap::{
     mtu_for_limit, MctpI3cEncap, MCTP_I3C_IPC_FRAME, MCTP_I3C_IPC_MAXMTU, MCTP_I3C_IPC_PACKET,
@@ -105,12 +106,12 @@ impl<T: Transport, W: FnMut(), P: Pec + Copy> I3cSender<T, W, P> {
 
     /// Read the target's send limit and set the MTU from it.
     ///
-    /// The MTU is the largest packet the target can stage (one byte less than
-    /// its send limit, for the PEC), at most [`MCTP_I3C_IPC_MAXMTU`] and at least
-    /// the MCTP baseline, as [`mtu_for_limit`] says. The controller can change
-    /// the limit (SETMRL), so this runs at the start of every send. `get_mtu`
-    /// reports the result, and the stack asks for it *before* a send, so call
-    /// this once at startup too: until then the MTU is the ceiling.
+    /// The MTU is the largest payload the target can stage (its send limit less
+    /// the 4-byte MCTP header and 1-byte PEC), at most [`MCTP_I3C_IPC_MAXMTU`]
+    /// and at least the MCTP baseline, as [`mtu_for_limit`] says. The controller
+    /// can change the limit (SETMRL), so this runs at the start of every send.
+    /// `get_mtu` reports the result, and the stack asks for it *before* a send,
+    /// so call this once at startup too: until then the MTU is the ceiling.
     ///
     /// Returns the new MTU.
     ///
@@ -235,11 +236,12 @@ impl<T: Transport, W: FnMut(), P: Pec + Copy> mctp_lib::Sender for I3cSender<T, 
             let mut pkt = [0u8; MCTP_I3C_IPC_PACKET];
             match fragmenter.fragment_vectored(payload, &mut pkt) {
                 SendOutput::Packet(p) => {
-                    if p.len() > self.mtu.get() {
+                    let max_packet = self.mtu.get() + MCTP_HEADER_LEN;
+                    if p.len() > max_packet {
                         pw_log::error!(
-                            "i3c packet 0x{:04x} is over the MTU 0x{:04x}; message abandoned",
+                            "i3c packet 0x{:04x} is over the max packet 0x{:04x}; message abandoned",
                             p.len() as u32,
-                            self.mtu.get() as u32
+                            max_packet as u32
                         );
                         return Err(mctp::Error::TxFailure);
                     }

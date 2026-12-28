@@ -222,13 +222,13 @@ fn large_payload_fragments_and_every_frame_fits() {
     }
 }
 
-/// The fragmenter treats the MTU as the largest whole packet, transport header
-/// included, so a first fragment holds `MTU - 4 - 1` payload bytes (the header,
-/// then the message-type byte). One more byte splits the message, and either way
-/// the frame, with its PEC, stays within the i3c frame.
+/// The fragmenter treats the MTU as the payload size (transport header
+/// excluded), so a first fragment holds `MTU - 1` message bytes (after the
+/// message-type byte). One more byte splits the message, and either way the
+/// frame, with its MCTP header and PEC, stays within the i3c frame.
 #[test]
 fn the_mtu_bounds_a_whole_packet_and_the_frame_fits_the_i3c_limit() {
-    let first_fragment_payload = MCTP_I3C_IPC_MAXMTU - MCTP_HEADER_LEN - 1;
+    let first_fragment_payload = MCTP_I3C_IPC_MAXMTU - 1;
 
     let sends = RefCell::new(Vec::new());
     let mut srv = server(&sends, Some(OWN_ADDR));
@@ -245,8 +245,8 @@ fn the_mtu_bounds_a_whole_packet_and_the_frame_fits_the_i3c_limit() {
     {
         let frames = sends.borrow();
         assert_eq!(frames.len(), 1, "should still be a single fragment");
-        // The packet is `MTU` bytes; the PEC is one more.
-        assert_eq!(frames[0].len(), MCTP_I3C_IPC_MAXMTU + 1);
+        // The packet is `MCTP_HEADER_LEN + MTU` bytes; the PEC is one more.
+        assert_eq!(frames[0].len(), MCTP_I3C_IPC_MAXMTU + MCTP_HEADER_LEN + 1);
         assert!(frames[0].len() <= I3C_MAX_PAYLOAD);
     }
 
@@ -683,11 +683,14 @@ fn the_mtu_follows_the_targets_send_limit_and_every_frame_fits() {
         MCTP_I3C_IPC_MAXMTU,
         "the ceiling until read"
     );
-    assert_eq!(sender.refresh_limits().expect("limits"), 99);
+    assert_eq!(
+        sender.refresh_limits().expect("limits"),
+        100 - MCTP_HEADER_LEN - 1
+    );
     assert_eq!(
         sender.get_mtu(),
-        99,
-        "one byte less than the limit, for the PEC"
+        100 - MCTP_HEADER_LEN - 1,
+        "five bytes less than the limit, for the MCTP header and PEC"
     );
 
     let mut srv: Server<_, 16> = Server::new(Eid(OWN_EID), 0, sender);
@@ -696,7 +699,7 @@ fn the_mtu_follows_the_targets_send_limit_and_every_frame_fits() {
         .expect("send");
 
     let frames = frames.borrow();
-    assert!(frames.len() > 6, "600 bytes at 99 should take many packets");
+    assert!(frames.len() > 6, "600 bytes at 95 should take many packets");
     assert!(
         frames.iter().all(|f| f.len() <= 100),
         "no frame over the limit"
@@ -708,19 +711,19 @@ fn the_mtu_follows_the_targets_send_limit_and_every_frame_fits() {
 #[test]
 fn a_target_below_the_baseline_fails_the_send_and_sends_nothing() {
     use mctp_lib::Sender as _;
-    // The frame has to hold the baseline packet and its PEC.
-    let (mut sender, limit, frames) = limited_sender(MCTP_I3C_MINMTU);
+    // The frame has to hold the baseline packet (header + payload) and its PEC.
+    let (mut sender, limit, frames) = limited_sender(MCTP_I3C_MINMTU + MCTP_HEADER_LEN);
     assert!(sender.refresh_limits().is_err());
     assert_eq!(sender.get_mtu(), MCTP_I3C_IPC_MAXMTU, "left as it was");
 
-    limit.set(MCTP_I3C_MINMTU + 1);
+    limit.set(MCTP_I3C_MINMTU + MCTP_HEADER_LEN + 1);
     assert_eq!(
         sender.refresh_limits().expect("limits"),
         MCTP_I3C_MINMTU,
         "exactly the floor"
     );
 
-    limit.set(MCTP_I3C_MINMTU);
+    limit.set(MCTP_I3C_MINMTU + MCTP_HEADER_LEN);
     let mut srv: Server<_, 16> = Server::new(Eid(OWN_EID), 0, sender);
     let req = srv.req(REMOTE_EID).expect("req");
     assert!(srv

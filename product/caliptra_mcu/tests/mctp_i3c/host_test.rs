@@ -58,8 +58,8 @@ const MCTP_HEADER_LEN: usize = 4;
 /// too.
 const MAX_PACKET: usize = MCTP_HEADER_LEN + 64;
 
-/// Largest packet the target sends, header included: its MTU
-/// (`MCTP_I3C_IPC_MAXMTU`), which follows the target's send limit.
+/// Largest packet the target sends, header included (`MCTP_I3C_IPC_PACKET`),
+/// which follows the target's send limit.
 const MAX_REPLY_PACKET: usize = 254;
 
 /// Logged by `echo.rs` once its listener is armed.

@@ -93,18 +93,19 @@ The two are deliberately shaped alike, but three things are forced by I3C:
 ## MTU
 
 `get_mtu()` follows what the target can send. `I3cSender::refresh_limits` reads the
-service's `DeviceInfo` and sets the MTU to one byte less than its `max_send_len` (the
-frame is the packet plus the PEC), within two bounds:
+service's `DeviceInfo` and sets the payload MTU to `max_send_len - 5` (the frame is the
+4-byte MCTP transport header, the payload, and the 1-byte PEC), within two bounds:
 
-- **At most `MCTP_I3C_IPC_MAXMTU` (254).** The service carries one framed packet per
+- **At most `MCTP_I3C_IPC_MAXMTU` (250).** The service carries one framed packet per
   `I3cOp::Send`, at most `i3c_api::MAX_SEND` (255: the 256-byte TTI FIFO less the
   address byte that leads a `Send` payload). `mctp-estack`'s `Fragmenter` treats the
-  MTU as the largest whole packet, header included, and the frame is the packet plus
-  the PEC, so the packet is one byte shorter than the frame. This is caliptra-mcu-sw's
-  rule (`max_read_len - 1`) for our frame.
-- **At least `MCTP_I3C_MINMTU` (68): the MCTP header plus the 64-byte baseline
-  payload of DSP0236.** A target that cannot send that much cannot carry MCTP:
-  `refresh_limits` fails, and so does every send.
+  MTU as the packet payload size (transport header excluded), and the frame is the
+  4-byte MCTP header, the payload, and the PEC, so the payload MTU is five bytes
+  shorter than the frame. This is caliptra-mcu-sw's rule (`max_read_len - 1`) for our
+  frame, with the 4-byte MCTP header also accounted for.
+- **At least `MCTP_I3C_MINMTU` (64): the 64-byte baseline payload of DSP0236.** A
+  target that cannot send that payload plus the 4-byte header and 1-byte PEC (69 bytes)
+  cannot carry MCTP: `refresh_limits` fails, and so does every send.
 
 The controller can lower the limit (SETMRL), so every send reads it again. The
 stack chooses a message's MTU *before* calling the sender, though, so call

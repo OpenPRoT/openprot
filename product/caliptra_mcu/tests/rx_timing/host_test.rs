@@ -22,7 +22,7 @@ const FRAMES: usize = 24;
 
 /// Payload sizes. The host's PEC adds a byte, and the core's RX data queue holds
 /// 64 words (256 bytes). 254 is the largest MCTP packet this binding uses
-/// (`MCTP_I3C_IPC_MAXMTU`), so its frame, 255 bytes with the PEC, is the largest
+/// (`MCTP_I3C_IPC_PACKET`), so its frame, 255 bytes with the PEC, is the largest
 /// frame and just fits.
 const SIZES: [usize; 4] = [4, 64, 252, 254];
 
