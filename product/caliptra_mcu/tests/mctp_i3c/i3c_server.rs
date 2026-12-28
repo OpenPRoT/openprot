@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! I3C server process: runs the real `//services/i3c/server-runtime` reactor,
+//! I3C server process: runs the real `//services/internal/i3c/server-runtime` reactor,
 //! as in `tests/i3c_service`. Owns the I3C peripheral and, on an inbound bus
 //! frame, latches the payload and raises `USER` on the MCTP server's channel so
 //! it can collect the frame.

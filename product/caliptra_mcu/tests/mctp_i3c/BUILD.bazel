@@ -78,8 +78,8 @@ rust_process(
     tags = ["kernel"],
     deps = [
         "//product/caliptra_mcu/chip/peripherals/i3c",
-        "//services/i3c/server:i3c_server",
-        "//services/i3c/server-runtime:i3c_server_runtime",
+        "//services/internal/i3c/server:i3c_server",
+        "//services/internal/i3c/server-runtime:i3c_server_runtime",
         "//util/error",
         "//util/shutdown",
         "@pigweed//pw_kernel/userspace",
@@ -96,9 +96,9 @@ rust_process(
     tags = ["kernel"],
     deps = [
         ":mctp_i3c_ids",
-        "//services/i3c/api:i3c_api",
-        "//services/i3c/client:i3c_client",
-        "//services/i3c/client-ipc:i3c_client_ipc",
+        "//services/internal/i3c/api:i3c_api",
+        "//services/internal/i3c/client:i3c_client",
+        "//services/internal/i3c/client-ipc:i3c_client_ipc",
         "//services/mctp/server:mctp_server_lib",
         "//services/mctp/server-runtime:mctp_server_runtime",
         "//services/mctp/transport-i3c:mctp_transport_i3c",

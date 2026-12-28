@@ -3,11 +3,11 @@
 
 //! I3C client process.
 //!
-//! Drives `//services/i3c/client` over `//services/i3c/client-ipc` — the same
+//! Drives `//services/internal/i3c/client` over `//services/internal/i3c/client-ipc` — the same
 //! typed calls any consumer makes, so this test doubles as the on-target proof
 //! that the client crate works against the real server.
 //!
-//! Walks the full `dispatch()` surface of `//services/i3c/server`, in order:
+//! Walks the full `dispatch()` surface of `//services/internal/i3c/server`, in order:
 //!
 //! 1. `recv` before any frame has arrived -> `None` (the empty latch).
 //! 2. `dynamic_address` -> the address the bus controller assigned (ENTDAA or

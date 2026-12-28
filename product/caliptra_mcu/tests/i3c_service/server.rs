@@ -1,7 +1,7 @@
 // Licensed under the Apache-2.0 license
 // SPDX-License-Identifier: Apache-2.0
 
-//! I3C server process: runs the real `//services/i3c/server-runtime` reactor.
+//! I3C server process: runs the real `//services/internal/i3c/server-runtime` reactor.
 //!
 //! This is the deployment shape that crate was written for -- its BUILD file
 //! notes the reactor logic is "verified on-target (veer emulator), not host",

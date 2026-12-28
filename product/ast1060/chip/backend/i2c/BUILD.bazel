@@ -14,7 +14,7 @@ rust_library(
     deps = [
         "//hal/blocking",
         "//product/ast1060/chip/peripherals",
-        "//services/i2c/api:i2c_api",
+        "//services/internal/i2c/api:i2c_api",
         "@ast1060_pac",
         "@rust_crates//:embedded-hal",
     ],

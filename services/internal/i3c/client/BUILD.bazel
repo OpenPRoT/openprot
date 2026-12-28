@@ -4,13 +4,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # Host-buildable: generic over i3c_api::Transport, no kernel/IPC dependency.
-# The IPC transport lives in //services/i3c/client-ipc (kernel-tagged).
+# The IPC transport lives in //services/internal/i3c/client-ipc (kernel-tagged).
 rust_library(
     name = "i3c_client",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
     visibility = ["//visibility:public"],
-    deps = ["//services/i3c/api:i3c_api"],
+    deps = ["//services/internal/i3c/api:i3c_api"],
 )
 
 # The real client driven against the real dispatch via LoopbackTransport —
@@ -22,7 +22,7 @@ rust_test(
     deps = [
         ":i3c_client",
         "//hal/blocking",
-        "//services/i3c/api:i3c_api",
-        "//services/i3c/server:i3c_server",
+        "//services/internal/i3c/api:i3c_api",
+        "//services/internal/i3c/server:i3c_server",
     ],
 )

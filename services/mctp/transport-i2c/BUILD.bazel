@@ -10,7 +10,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "//services/i2c/api:i2c_api",
+        "//services/internal/i2c/api:i2c_api",
         "//services/mctp/api:mctp_api",
         "@pigweed//pw_log/rust:pw_log",
         "@rust_crates//:embedded-hal",
@@ -24,8 +24,8 @@ rust_test(
     name = "mctp_transport_i2c_test",
     crate = ":mctp_transport_i2c",
     deps = [
-        "//services/i2c/client:i2c_client",
-        "//services/i2c/server:i2c_server",
+        "//services/internal/i2c/client:i2c_client",
+        "//services/internal/i2c/server:i2c_server",
         "//services/mctp/server:mctp_server_lib",
         "@rust_crates//:mctp",
         "@rust_crates//:mctp-lib",

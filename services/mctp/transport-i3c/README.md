@@ -6,7 +6,7 @@ I3C transport binding for the MCTP server.
 
 This crate implements MCTP-over-I3C transport. It provides the `Sender`
 implementation for outbound packets and a receiver/decoder for inbound frames,
-driving the `services/i3c` target service over its IPC seam.
+driving the `services/internal/i3c` target service over its IPC seam.
 
 `mctp-estack` ships `i2c`, `serial` and `usb` bindings but no I3C one, so the
 DSP0233 header handling lives here in `encap`. Fragmentation and reassembly
