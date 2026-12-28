@@ -21,7 +21,7 @@ platform(
         "@pigweed//pw_build/constraints/rust:no_std",
         "@platforms//cpu:riscv32",
         "@platforms//os:none",
-        # caliptra-mcu-sw uses `clmul` on the VeeR core.
+        # The VeeR core has Zbb and Zbc.
         "//util/pec_zbc:zbc",
     ],
     flags = flags_from_dict(

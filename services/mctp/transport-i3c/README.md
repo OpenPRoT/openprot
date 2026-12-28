@@ -48,11 +48,12 @@ The crate does not decide how the CRC is computed. `MctpI3cEncap`,
 here) and default to `SoftwarePec`, a 256-byte lookup table that works on every
 target. A target that can do better passes its own engine through `with_pec`:
 
-- `//util/pec_zbc` has `ZbcPec` for RISC-V cores with the `Zbc` carryless
-  multiply: two `clmul`s, a shift and an xor per byte, no table. It is a separate
-  crate because the `clmul` wrapper needs one `unsafe` block, and this crate has
-  none. The VeeR build turns `Zbc` on; other cores, ARM and the host get an empty
-  crate and the table.
+- `//util/pec_zbc` has `ZbcPec` for RISC-V cores with `Zbb` and the `Zbc`
+  carryless multiply: a byte swap, an xor and two carryless multiplies per 32-bit
+  word, no table. Build with `--//util/pec_zbc:fast_pec=false` for a smaller engine
+  that takes one byte at a time. It is a separate crate because it needs `unsafe`,
+  and this crate has none. The VeeR build turns `Zbb` and `Zbc` on; other cores, ARM
+  and the host get an empty crate and the table.
 - An engine only *computes* the CRC. A controller that generates and checks the
   PEC itself needs the byte left out of the frame, which an engine cannot say.
 

@@ -59,7 +59,7 @@ fn wait_for_controller() {
 fn mctp_server_loop() -> Result<()> {
     pw_log::info!("MCTP-over-I3C server starting");
 
-    // The VeeR core has Zbc, so the PEC is two clmuls per byte instead of a table.
+    // The VeeR core has Zbb and Zbc, so the PEC does not need a table.
     let mut sender = I3cSender::with_pec(
         I3cClient::new(IpcTransport::new(handle::I3C)),
         REMOTE_I3C_ADDR,

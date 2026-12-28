@@ -1,27 +1,47 @@
 # Licensed under the Apache-2.0 license
 # SPDX-License-Identifier: Apache-2.0
 
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@pigweed//pw_build:compatibility.bzl", "boolean_constraint_value")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# The platform of a RISC-V core with the Zbc carryless multiply lists this
-# constraint value.
+# The platform of a RISC-V core with the Zbc carryless multiply and the Zbb
+# basic bit manipulation lists this constraint value.
 boolean_constraint_value(
     name = "zbc",
     visibility = ["//visibility:public"],
 )
 
-# Enables the Zbc carryless multiply for the crates that ask for it. Only
-# platforms with `:zbc` enable it: other RISC-V cores, ARM and the host keep
-# the transport's table engine, and this crate is empty for them.
+# Enables Zbc and Zbb for the crates that ask for them. Only platforms with
+# `:zbc` enable them: other RISC-V cores, ARM and the host keep the transport's
+# table engine, and this crate is empty for them.
 _ZBC_FLAGS = select({
-    ":zbc": ["-Ctarget-feature=+zbc"],
+    ":zbc": ["-Ctarget-feature=+zbb,+zbc"],
     "//conditions:default": [],
 })
+
+# Whether the engine folds a 32-bit word at a time where it can. Without it the
+# engine has only the byte loop, which is about 180 bytes smaller and about three
+# times slower on an MCTP packet. A platform or the command line
+# (`--//util/pec_zbc:fast_pec=false`) turns it off.
+bool_flag(
+    name = "fast_pec",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "fast_pec_enabled",
+    flag_values = {":fast_pec": "True"},
+)
 
 rust_library(
     name = "pec_zbc",
     srcs = ["lib.rs"],
+    crate_features = select({
+        ":fast_pec_enabled": ["fast_pec"],
+        "//conditions:default": [],
+    }),
     crate_name = "util_pec_zbc",
     edition = "2024",
     rustc_flags = _ZBC_FLAGS,
@@ -29,9 +49,18 @@ rust_library(
     deps = ["//util/pec"],
 )
 
-# Runs the clmul arithmetic on the host against the bitwise definition.
+# Run the carryless multiply arithmetic on the host against the bitwise
+# definition, with and without the word loop. A test does not get the features of
+# its crate, so these do not depend on `:fast_pec`.
 rust_test(
     name = "pec_zbc_test",
+    crate = ":pec_zbc",
+    crate_features = ["fast_pec"],
+    edition = "2024",
+)
+
+rust_test(
+    name = "pec_zbc_small_test",
     crate = ":pec_zbc",
     edition = "2024",
 )
