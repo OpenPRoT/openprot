@@ -5,7 +5,7 @@
 //!
 //! Caliptra keeps the image metadata of its SoC manifest. It has the SoC
 //! manifest of the boot when the MCU runtime starts, and
-//! [`veer_caliptra_mailbox::Mailbox::auth_manifest`] replaces it. An entry of the
+//! [`veer_caliptra_mailbox::CaliptraMailbox::auth_manifest`] replaces it. An entry of the
 //! metadata has the identifier of an image, its SHA-384 digest, its load
 //! address and staging address on Caliptra's AXI bus, and the bit of
 //! Caliptra's `SS_GENERIC_FW_EXEC_CTRL` register that lets the image run.
@@ -34,7 +34,7 @@
 //!
 //! The driver does not activate the MCU image ([`MCU_IMAGE`]): Caliptra
 //! resets the MCU to do that and completes the command after the reset. Use
-//! [`veer_caliptra_mailbox::Mailbox::start_mcu_activation`] for it.
+//! [`veer_caliptra_mailbox::CaliptraMailbox::start_mcu_activation`] for it.
 //!
 //! # Time
 //!
