@@ -81,9 +81,12 @@ Each package names its supplier. SPDX defines the supplier as the distribution
 source of a package, which can differ from whoever wrote it. It is `crates.io`
 for a registry crate, the Bazel Central Registry for a module, PyPI for a Python
 package, and the owner of the repository for a package from GitHub, such as
-`chipsalliance`. The first-party packages are supplied by `OpenPRoT`. A package
-whose source names no owner, such as a file in a cloud storage bucket, has the
-supplier `NOASSERTION`, which says that the source is not known. The SBOM names
+`chipsalliance`. The first-party packages are supplied by `OpenPRoT`. A URL in a
+cloud storage bucket names no owner, so the script has a short list of buckets
+whose owner a maintainer confirmed (`_BUCKET_SUPPLIERS`), which today is the
+bucket of the Caliptra FPGA bitstream, managed by the Caliptra team. A package
+whose source names no owner and is not on that list has the supplier
+`NOASSERTION`, which says that the source is not known. The SBOM names
 its author as `Organization: OpenPRoT` and names the tool and its version.
 Together with the names, versions, package URLs, relationships and timestamp,
 that covers the minimum elements of the NTIA, except for the packages whose
