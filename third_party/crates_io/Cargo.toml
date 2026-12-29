@@ -34,7 +34,6 @@ serde_derive = "1.0.228"
 smlang = { version = "0.8.0", default-features = false }
 syn = { version = "3.0.3", features = ["full", "extra-traits"] }
 syn1 = { package = "syn", version = "1.0.109", features = ["full", "extra-traits"] }
-tock-registers = "0.9.0"
 vcell = "0.1.2"
 zerocopy = { version = "0.8.66", default-features = false, features = ["derive"] }
 zeroize = { version = "1.8", default-features = false, features = ["derive"] }
@@ -50,7 +49,6 @@ embedded-storage = "0.3"
 hex-literal = "0.4"
 nb = "1.1"
 fugit = "0.3.7"
-openprot-hal-blocking = { git = "https://github.com/rusty1968/openprot.git", rev = "c6cd23a" }
 heapless = { version = "0.9", default-features = false }
 mctp = { git = "https://github.com/CodeConstruct/mctp-rs.git", rev = "cc243b43cbbf03530f3401f7d60d36af8358947f", default-features = false }
 mctp-lib = { git = "https://github.com/OpenPRoT/mctp-lib.git", branch = "main" }
@@ -87,7 +85,3 @@ serde_json5 = "0.2.1"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
-
-[patch.crates-io]
-# Tock patches
-tock-registers = { git = "https://github.com/tock/tock.git", rev = "release-2.2" }

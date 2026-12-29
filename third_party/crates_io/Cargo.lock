@@ -956,18 +956,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
-name = "openprot-hal-blocking"
-version = "0.1.0"
-source = "git+https://github.com/rusty1968/openprot.git?rev=c6cd23a#c6cd23a56f3cc7945b062ea1bcdabf3af0dba82d"
-dependencies = [
- "embedded-hal 1.0.0",
- "rand_core 0.9.5",
- "subtle",
- "zerocopy",
- "zeroize",
-]
-
-[[package]]
 name = "p384"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1294,7 +1282,6 @@ dependencies = [
  "nb 1.1.0",
  "nom",
  "object",
- "openprot-hal-blocking",
  "p384",
  "panic-halt",
  "paste",
@@ -1324,7 +1311,6 @@ dependencies = [
  "syn 1.0.109",
  "syn 3.0.5",
  "thiserror",
- "tock-registers",
  "tokio",
  "tokio-util",
  "vcell",
@@ -1689,11 +1675,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "tock-registers"
-version = "0.9.0"
-source = "git+https://github.com/tock/tock.git?rev=release-2.2#9554639b17501a9f5940cef7a1770a0823e790c3"
 
 [[package]]
 name = "tokio"
