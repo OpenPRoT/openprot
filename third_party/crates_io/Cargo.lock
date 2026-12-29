@@ -812,11 +812,6 @@ version = "0.2.0"
 source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f#cc243b43cbbf03530f3401f7d60d36af8358947f"
 
 [[package]]
-name = "mctp"
-version = "0.2.0"
-source = "git+https://github.com/CodeConstruct/mctp-rs.git#5a7b9067b4a4515b05ef8b5f4948ba542e8ae1c9"
-
-[[package]]
 name = "mctp-estack"
 version = "0.1.0"
 source = "git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f#cc243b43cbbf03530f3401f7d60d36af8358947f"
@@ -826,7 +821,7 @@ dependencies = [
  "embedded-io-async",
  "heapless",
  "log",
- "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f)",
+ "mctp",
  "smbus-pec",
  "uuid",
 ]
@@ -836,7 +831,7 @@ name = "mctp-lib"
 version = "0.1.0"
 source = "git+https://github.com/OpenPRoT/mctp-lib.git?branch=main#e91ead14820af00b9ec60066e416665999182942"
 dependencies = [
- "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git?rev=cc243b43cbbf03530f3401f7d60d36af8358947f)",
+ "mctp",
  "mctp-estack",
  "zerocopy",
 ]
@@ -1277,7 +1272,7 @@ dependencies = [
  "hex",
  "hex-literal",
  "log",
- "mctp 0.2.0 (git+https://github.com/CodeConstruct/mctp-rs.git)",
+ "mctp",
  "mctp-lib",
  "memoffset",
  "minijinja",
