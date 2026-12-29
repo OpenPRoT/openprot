@@ -11,10 +11,17 @@ The SBOM is built from the lockfiles in the repository, not from a build:
 
   * Every Cargo.lock passed with --cargo-lock. Crates are listed once per
     name, version and source, with the checksum for registry crates and the
-    commit for git crates. Entries without a source are the first-party or
-    synthetic root packages and are skipped. The script fails if a Cargo.lock
-    tracked by git is not passed, or if two lockfiles disagree about the
-    checksum of the same crate.
+    commit for git crates. Entries without a source are first-party packages,
+    the roots and members of the Cargo workspaces; each is listed with the
+    lockfile it comes from. The script fails if a Cargo.lock tracked by git is
+    not passed, or if two lockfiles disagree about the checksum of the same
+    crate.
+  * The dependency graph. Each package depends on the packages that the
+    `dependencies` list of its Cargo.lock entry names, and a crate in several
+    lockfiles depends on the union of what they list. The root depends on the
+    packages that nothing else depends on: the first-party roots, the Bazel
+    modules and the pins, whose dependencies the lockfiles do not record. The
+    script fails on an entry that does not name exactly one package.
   * The Bazel Central Registry modules that MODULE.bazel.lock selected. The
     script fails on a `source.json` entry from any other registry.
   * The dependencies pinned outside the lockfiles: the git and archive
@@ -75,9 +82,14 @@ _DOCUMENT_COMMENT = (
 )
 
 
+# The identity of a package: its name, version, purl, download location and the
+# lockfile that a first-party package comes from (empty for the others).
+PackageKey = tuple[str, str, str, str, str]
+
+
 @dataclasses.dataclass(frozen=True)
 class Package:
-    """A third-party component in the source tree's locked dependencies."""
+    """A component of the source tree: a dependency, or a first-party root."""
 
     name: str
     version: str
@@ -85,6 +97,14 @@ class Package:
     download_location: str
     sha256: str | None = None
     comment: str | None = None
+    # The packages that this one depends on, by key, sorted.
+    depends_on: tuple[PackageKey, ...] = ()
+    # The lockfile of a first-party package, which is part of its identity.
+    scope: str = ""
+
+    @property
+    def key(self) -> PackageKey:
+        return (self.name, self.version, self.purl, self.download_location, self.scope)
 
 
 def _cargo_purl(name: str, version: str, vcs_url: str | None = None) -> str:
@@ -124,25 +144,96 @@ def _package_from_lock(pkg: dict) -> Package:
     )
 
 
-def crates_from_cargo_locks(lock_texts: list[str]) -> list[Package]:
-    """The crates of all lockfiles, one per name, version and source.
+def _first_party_package(pkg: dict, label: str) -> Package:
+    """A package without a source: the root or a member of a Cargo workspace."""
+    return Package(
+        name=pkg["name"],
+        version=pkg["version"],
+        purl="",
+        download_location=NOASSERTION,
+        comment=(
+            f"First-party package of the Cargo workspace in {label}. It has no "
+            "source of its own and lists what the workspace depends on."
+        ),
+        scope=label,
+    )
+
+
+# A `dependencies` entry of Cargo.lock: `name`, `name version` or
+# `name version (source)`. Cargo adds the version when two packages share a
+# name and the source when they share a version too.
+_DEPENDENCY_ENTRY = re.compile(
+    r"(?P<name>\S+)(?: (?P<version>\S+))?(?: \((?P<source>.+)\))?"
+)
+
+
+def _resolve_dependency(entry: str, pkgs: list[dict], label: str) -> int:
+    """The index in `pkgs` of the package that a `dependencies` entry names."""
+    match = _DEPENDENCY_ENTRY.fullmatch(entry)
+    if not match:
+        raise ValueError(f"{label}: cannot read the dependency {entry!r}")
+    candidates = [i for i, p in enumerate(pkgs) if p["name"] == match["name"]]
+    if match["version"]:
+        candidates = [i for i in candidates if pkgs[i]["version"] == match["version"]]
+    if match["source"]:
+        # The entry names the source without the commit that follows `#`.
+        candidates = [
+            i
+            for i in candidates
+            if pkgs[i].get("source", "").split("#")[0] == match["source"]
+        ]
+    if len(candidates) != 1:
+        raise ValueError(
+            f"{label}: the dependency {entry!r} matches {len(candidates)} packages"
+        )
+    return candidates[0]
+
+
+def _anonymous_label(lock_text: str) -> str:
+    """A name for a lockfile that has none, from its content and not its place."""
+    digest = hashlib.sha256(lock_text.encode("utf-8")).hexdigest()
+    return f"Cargo.lock {digest[:12]}"
+
+
+def crates_from_cargo_locks(
+    lock_texts: list[str], labels: list[str] | None = None
+) -> list[Package]:
+    """The packages of all lockfiles, one per identity, with their dependencies.
+
+    A package with a source is a crate. A package without one is first-party,
+    such as the root of a workspace, and is kept apart for each lockfile. Each
+    package depends on the packages that its `dependencies` list names, and
+    a package in several lockfiles depends on the union of what they list.
 
     Two lockfiles that list the same crate from the same source must agree on
     its checksum, otherwise one of them is wrong and the script fails.
+    `labels` names the lockfiles in messages and on first-party packages.
     """
-    unique: dict[tuple[str, str, str], dict] = {}
-    for text in lock_texts:
-        for pkg in tomllib.loads(text).get("package", []):
-            if "source" not in pkg:
-                continue  # Root and workspace packages are first-party.
-            key = (pkg["name"], pkg["version"], pkg["source"])
-            seen = unique.setdefault(key, pkg)
-            if seen.get("checksum") != pkg.get("checksum"):
-                raise ValueError(
-                    f"conflicting checksums for {key[0]} {key[1]} ({key[2]}): "
-                    f"{seen.get('checksum')} and {pkg.get('checksum')}"
-                )
-    return [_package_from_lock(pkg) for pkg in unique.values()]
+    unique: dict[PackageKey, Package] = {}
+    for number, text in enumerate(lock_texts):
+        label = labels[number] if labels else _anonymous_label(text)
+        pkgs = tomllib.loads(text).get("package", [])
+        built = [
+            _package_from_lock(p) if "source" in p else _first_party_package(p, label)
+            for p in pkgs
+        ]
+        for pkg, package in zip(pkgs, built):
+            depends_on = {
+                built[_resolve_dependency(entry, pkgs, label)].key
+                for entry in pkg.get("dependencies", [])
+            }
+            package = dataclasses.replace(package, depends_on=tuple(sorted(depends_on)))
+            seen = unique.get(package.key)
+            if seen is not None:
+                if seen.sha256 != package.sha256:
+                    raise ValueError(
+                        f"conflicting checksums for {package.name} {package.version} "
+                        f"({pkg.get('source')}): {seen.sha256} and {package.sha256}"
+                    )
+                union = set(seen.depends_on) | depends_on
+                package = dataclasses.replace(seen, depends_on=tuple(sorted(union)))
+            unique[package.key] = package
+    return list(unique.values())
 
 
 def bazel_modules_from_lock(lock_text: str) -> list[Package]:
@@ -806,24 +897,34 @@ def collect_packages(
     module_lock_text: str,
     pins: list[Package] | None = None,
     patches: dict[str, tuple[str | None, str]] | None = None,
+    cargo_lock_labels: list[str] | None = None,
 ) -> list[Package]:
-    """All packages once each, sorted by name, version and source."""
-    packages = crates_from_cargo_locks(cargo_lock_texts)
+    """All packages once each, sorted by name, version and source.
+
+    A package that several sources list keeps the union of their dependencies.
+    """
+    packages = crates_from_cargo_locks(cargo_lock_texts, cargo_lock_labels)
     packages += _apply_module_patches(
         bazel_modules_from_lock(module_lock_text), patches or {}
     )
     packages += pins or []
-    unique: dict[tuple[str, str, str, str], Package] = {}
+    unique: dict[PackageKey, Package] = {}
     for package in packages:
-        key = (package.name, package.version, package.purl, package.download_location)
-        seen = unique.setdefault(key, package)
+        seen = unique.setdefault(package.key, package)
         if seen.sha256 != package.sha256:
             raise ValueError(
                 f"conflicting checksums for {package.name} {package.version} "
                 f"({package.purl}): {seen.sha256} and {package.sha256}"
             )
+        if seen is not package:
+            union = tuple(sorted(set(seen.depends_on) | set(package.depends_on)))
+            unique[package.key] = dataclasses.replace(seen, depends_on=union)
     if not unique:
         raise ValueError("no packages found")
+    for package in unique.values():
+        missing = [dep for dep in package.depends_on if dep not in unique]
+        if missing:
+            raise ValueError(f"{package.name} depends on unknown packages: {missing}")
     return [unique[key] for key in sorted(unique)]
 
 
@@ -863,6 +964,15 @@ def missing_cargo_locks(
     )
 
 
+def _lockfile_label(path: Path, repo_root: Path) -> str:
+    """The path of a lockfile relative to the repository, as posix."""
+    try:
+        root = Path(os.path.abspath(repo_root))
+        return Path(os.path.abspath(path)).relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def _refuse_in_ci(flag: str) -> None:
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         raise ValueError(f"{flag} is not allowed in CI")
@@ -885,6 +995,35 @@ def _utc_timestamp(value: str) -> str:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _top_level(packages: list[Package]) -> list[Package]:
+    """The packages that the root depends on directly.
+
+    These are the packages that no other package depends on. A group of
+    packages that only depend on each other has no such package, so one of
+    them, the first by order, is added to keep every package reachable.
+    """
+    by_key = {p.key: p for p in packages}
+    reached: set[PackageKey] = set()
+
+    def reach(start: PackageKey) -> None:
+        stack = [start]
+        while stack:
+            key = stack.pop()
+            if key not in reached:
+                reached.add(key)
+                stack.extend(by_key[key].depends_on)
+
+    depended_on = {dep for p in packages for dep in p.depends_on}
+    top = [p for p in packages if p.key not in depended_on]
+    for package in top:
+        reach(package.key)
+    for package in packages:
+        if package.key not in reached:
+            top.append(package)
+            reach(package.key)
+    return top
 
 
 def build_spdx(
@@ -930,10 +1069,12 @@ def build_spdx(
     ]
 
     seen: dict[str, int] = {}
+    ids: dict[PackageKey, str] = {}
     for package in packages:
         base = _spdx_id("Package", package.name, package.version)
         seen[base] = seen.get(base, 0) + 1
         spdx_id = base if seen[base] == 1 else f"{base}-{seen[base]}"
+        ids[package.key] = spdx_id
         entry = {
             "name": package.name,
             "SPDXID": spdx_id,
@@ -943,14 +1084,17 @@ def build_spdx(
             "licenseConcluded": NOASSERTION,
             "licenseDeclared": NOASSERTION,
             "copyrightText": NOASSERTION,
-            "externalRefs": [
+        }
+        if package.scope:
+            entry["supplier"] = "Organization: OpenPRoT"
+        if package.purl:
+            entry["externalRefs"] = [
                 {
                     "referenceCategory": "PACKAGE-MANAGER",
                     "referenceType": "purl",
                     "referenceLocator": package.purl,
                 }
-            ],
-        }
+            ]
         if package.sha256:
             entry["checksums"] = [
                 {"algorithm": "SHA256", "checksumValue": package.sha256}
@@ -958,13 +1102,27 @@ def build_spdx(
         if package.comment:
             entry["comment"] = package.comment
         spdx_packages.append(entry)
+
+    # The root depends on the packages that nothing else depends on: the
+    # first-party roots of the lockfiles, the Bazel modules and the pins. Each
+    # package depends on the packages that its lockfile lists for it.
+    for package in _top_level(packages):
         relationships.append(
             {
                 "spdxElementId": root_id,
                 "relationshipType": "DEPENDS_ON",
-                "relatedSpdxElement": spdx_id,
+                "relatedSpdxElement": ids[package.key],
             }
         )
+    for package in packages:
+        for dependency in package.depends_on:
+            relationships.append(
+                {
+                    "spdxElementId": ids[package.key],
+                    "relationshipType": "DEPENDS_ON",
+                    "relatedSpdxElement": ids[dependency],
+                }
+            )
 
     return {
         "spdxVersion": "SPDX-2.3",
@@ -1063,6 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
             args.module_lock.read_text(encoding="utf-8"),
             pin_packages(args.repo_root),
             patched_modules(args.repo_root),
+            [_lockfile_label(path, args.repo_root) for path in args.cargo_lock],
         )
         if args.check:
             print(f"SBOM check passed: {len(packages)} packages")

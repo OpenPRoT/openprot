@@ -3,6 +3,7 @@
 """Tests for the source SBOM generator."""
 
 import base64
+import dataclasses
 import hashlib
 import json
 import os
@@ -95,9 +96,14 @@ def _collect(locks=(_LOCK_A, _LOCK_B), module_lock=_MODULE_LOCK):
 
 
 class CratesTest(unittest.TestCase):
-    def test_root_packages_without_a_source_are_skipped(self):
-        names = {p.name for p in gen_sbom.crates_from_cargo_locks([_LOCK_A])}
-        self.assertNotIn("rust_crates", names)
+    def test_root_packages_without_a_source_are_first_party_packages(self):
+        packages = gen_sbom.crates_from_cargo_locks([_LOCK_A], ["a/Cargo.lock"])
+        root = next(p for p in packages if p.name == "rust_crates")
+        self.assertEqual(root.scope, "a/Cargo.lock")
+        self.assertEqual(root.purl, "")
+        self.assertEqual(root.download_location, "NOASSERTION")
+        self.assertIn("a/Cargo.lock", root.comment)
+        self.assertIn("First-party", root.comment)
 
     def test_same_crate_in_two_lockfiles_is_listed_once(self):
         crates = gen_sbom.crates_from_cargo_locks([_LOCK_A, _LOCK_B])
@@ -189,6 +195,260 @@ class CratesTest(unittest.TestCase):
         )
         (x,) = gen_sbom.crates_from_cargo_locks([lock])
         self.assertEqual(x.purl, "pkg:cargo/x@1.0.0%2Bbuild.5")
+
+
+_GIT_A = "git+https://example.com/gamma.git?rev=aaaa"
+_GIT_B = "git+https://example.com/gamma.git"
+
+_GRAPH_LOCK = f"""\
+version = 4
+
+[[package]]
+name = "alpha"
+version = "1.0.0"
+source = "{_REGISTRY}"
+checksum = "{"a" * 64}"
+dependencies = [
+ "beta 1.0.0",
+ "beta 2.0.0",
+]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "alpha",
+ "gamma 2.0.0 ({_GIT_A})",
+ "gamma 2.0.0 ({_GIT_B})",
+ "member",
+]
+
+[[package]]
+name = "beta"
+version = "1.0.0"
+source = "{_REGISTRY}"
+checksum = "{"b" * 64}"
+
+[[package]]
+name = "beta"
+version = "2.0.0"
+source = "{_REGISTRY}"
+checksum = "{"c" * 64}"
+dependencies = [
+ "delta",
+]
+
+[[package]]
+name = "delta"
+version = "0.3.0"
+source = "{_REGISTRY}"
+checksum = "{"d" * 64}"
+
+[[package]]
+name = "gamma"
+version = "2.0.0"
+source = "{_GIT_A}#{"1" * 40}"
+
+[[package]]
+name = "gamma"
+version = "2.0.0"
+source = "{_GIT_B}#{"2" * 40}"
+
+[[package]]
+name = "member"
+version = "0.2.0"
+dependencies = [
+ "alpha",
+]
+"""
+
+
+def _graph(lock=_GRAPH_LOCK, label="w/Cargo.lock"):
+    packages = gen_sbom.crates_from_cargo_locks([lock], [label])
+    return {p.key: p for p in packages}, packages
+
+
+def _named(packages, name, version=None):
+    found = [p for p in packages if p.name == name and version in (None, p.version)]
+    assert len(found) == 1, (name, version, found)
+    return found[0]
+
+
+class DependencyGraphTest(unittest.TestCase):
+    def _depends(self, name, version=None, lock=_GRAPH_LOCK):
+        by_key, packages = _graph(lock)
+        package = _named(packages, name, version)
+        return sorted((by_key[k].name, by_key[k].version) for k in package.depends_on)
+
+    def test_a_dependency_with_a_version_names_that_version(self):
+        self.assertEqual(self._depends("alpha"), [("beta", "1.0.0"), ("beta", "2.0.0")])
+
+    def test_a_dependency_without_a_version_names_the_only_package(self):
+        self.assertEqual(self._depends("beta", "2.0.0"), [("delta", "0.3.0")])
+
+    def test_two_sources_of_one_version_are_told_apart_by_the_source(self):
+        by_key, packages = _graph()
+        app = _named(packages, "app")
+        gammas = [by_key[k] for k in app.depends_on if by_key[k].name == "gamma"]
+        self.assertEqual(len(gammas), 2)
+        self.assertEqual(
+            sorted(g.download_location.rpartition("@")[2] for g in gammas),
+            ["1" * 40, "2" * 40],
+        )
+
+    def test_the_commit_after_the_hash_is_not_part_of_the_entry(self):
+        by_key, packages = _graph()
+        app = _named(packages, "app")
+        locations = {by_key[k].download_location for k in app.depends_on}
+        self.assertIn(f"git+https://example.com/gamma.git@{'1' * 40}", locations)
+
+    def test_the_root_depends_on_its_members_and_the_members_on_their_crates(self):
+        self.assertEqual(
+            self._depends("app"),
+            [
+                ("alpha", "1.0.0"),
+                ("gamma", "2.0.0"),
+                ("gamma", "2.0.0"),
+                ("member", "0.2.0"),
+            ],
+        )
+        self.assertEqual(self._depends("member"), [("alpha", "1.0.0")])
+
+    def test_a_crate_without_dependencies_has_none(self):
+        self.assertEqual(self._depends("delta"), [])
+
+    def test_a_workspace_member_is_a_first_party_package_of_its_lockfile(self):
+        _, packages = _graph(label="w/Cargo.lock")
+        for name in ("app", "member"):
+            package = _named(packages, name)
+            self.assertEqual(package.scope, "w/Cargo.lock")
+            self.assertEqual(package.purl, "")
+        self.assertEqual(_named(packages, "alpha").scope, "")
+
+    def test_a_dependency_that_no_package_matches_is_an_error(self):
+        lock = _GRAPH_LOCK.replace('"member",\n', '"missing",\n')
+        with self.assertRaisesRegex(ValueError, "'missing' matches 0 packages"):
+            _graph(lock)
+
+    def test_a_dependency_with_a_wrong_version_is_an_error(self):
+        lock = _GRAPH_LOCK.replace('"beta 1.0.0"', '"beta 9.9.9"')
+        with self.assertRaisesRegex(ValueError, "beta 9.9.9"):
+            _graph(lock)
+
+    def test_a_name_that_two_packages_share_is_ambiguous(self):
+        lock = _GRAPH_LOCK.replace('"beta 1.0.0"', '"beta"')
+        with self.assertRaisesRegex(ValueError, "'beta' matches 2 packages"):
+            _graph(lock)
+
+    def test_a_version_that_two_sources_share_is_ambiguous(self):
+        lock = _GRAPH_LOCK.replace(f'"gamma 2.0.0 ({_GIT_A})"', '"gamma 2.0.0"')
+        with self.assertRaisesRegex(ValueError, "gamma 2.0.0' matches 2 packages"):
+            _graph(lock)
+
+    def test_the_error_names_the_lockfile(self):
+        lock = _GRAPH_LOCK.replace('"member",\n', '"missing",\n')
+        with self.assertRaisesRegex(ValueError, "w/Cargo.lock"):
+            _graph(lock)
+
+    def test_a_crate_in_two_lockfiles_depends_on_the_union(self):
+        other = _GRAPH_LOCK.replace(
+            'dependencies = [\n "beta 1.0.0",\n "beta 2.0.0",\n]\n', ""
+        ).replace(
+            'name = "delta"\nversion = "0.3.0"',
+            'name = "delta"\nversion = "0.3.0"\ndependencies = ["beta 1.0.0"]',
+        )
+        packages = gen_sbom.crates_from_cargo_locks([_GRAPH_LOCK, other], ["a", "b"])
+        by_key = {p.key: p for p in packages}
+        alpha = _named(packages, "alpha")
+        self.assertEqual(len(alpha.depends_on), 2)
+        delta = _named(packages, "delta")
+        self.assertEqual([by_key[k].name for k in delta.depends_on], ["beta"])
+
+    def test_a_first_party_name_in_two_lockfiles_stays_two_packages(self):
+        packages = gen_sbom.crates_from_cargo_locks(
+            [_GRAPH_LOCK, _GRAPH_LOCK], ["one/Cargo.lock", "two/Cargo.lock"]
+        )
+        self.assertEqual(
+            sorted(p.scope for p in packages if p.name == "app"),
+            ["one/Cargo.lock", "two/Cargo.lock"],
+        )
+        self.assertEqual(len([p for p in packages if p.name == "alpha"]), 1)
+
+    def test_lockfiles_without_labels_do_not_depend_on_their_order(self):
+        first = gen_sbom.crates_from_cargo_locks([_GRAPH_LOCK, _LOCK_B])
+        second = gen_sbom.crates_from_cargo_locks([_LOCK_B, _GRAPH_LOCK])
+        self.assertEqual(
+            sorted(first, key=lambda p: p.key), sorted(second, key=lambda p: p.key)
+        )
+
+    def test_a_malformed_entry_is_an_error(self):
+        lock = _GRAPH_LOCK.replace('"member",\n', '"bad entry here now",\n')
+        with self.assertRaises(ValueError):
+            _graph(lock)
+
+
+class TopLevelTest(unittest.TestCase):
+    def _package(self, name, depends_on=()):
+        return gen_sbom.Package(
+            name,
+            "1",
+            f"pkg:generic/{name}@1",
+            "NOASSERTION",
+            depends_on=tuple(depends_on),
+        )
+
+    def test_packages_that_nothing_depends_on_are_top_level(self):
+        leaf = self._package("leaf")
+        mid = self._package("mid", [leaf.key])
+        top = self._package("top", [mid.key])
+        module = self._package("module")
+        result = gen_sbom._top_level([leaf, mid, module, top])
+        self.assertEqual([p.name for p in result], ["module", "top"])
+
+    def test_a_package_that_two_packages_share_is_not_top_level(self):
+        shared = self._package("shared")
+        a = self._package("a", [shared.key])
+        b = self._package("b", [shared.key])
+        result = gen_sbom._top_level([a, b, shared])
+        self.assertEqual([p.name for p in result], ["a", "b"])
+
+    def test_packages_that_only_depend_on_each_other_stay_reachable(self):
+        a = self._package("a")
+        b = self._package("b")
+        a = dataclasses.replace(a, depends_on=(b.key,))
+        b = dataclasses.replace(b, depends_on=(a.key,))
+        lone = self._package("lone")
+        result = gen_sbom._top_level([a, b, lone])
+        self.assertEqual([p.name for p in result], ["lone", "a"])
+
+    def test_no_packages_have_no_top_level(self):
+        self.assertEqual(gen_sbom._top_level([]), [])
+
+
+class CollectGraphTest(unittest.TestCase):
+    def test_a_dependency_on_an_unknown_package_is_an_error(self):
+        bogus = gen_sbom.Package(
+            "x",
+            "1",
+            "pkg:generic/x@1",
+            "NOASSERTION",
+            depends_on=(("nothing", "0", "p", "d", ""),),
+        )
+        with self.assertRaisesRegex(ValueError, "x depends on unknown packages"):
+            gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK, [bogus])
+
+    def test_a_pin_and_a_crate_with_one_identity_keep_the_crate_edges(self):
+        crates = gen_sbom.crates_from_cargo_locks([_GRAPH_LOCK], ["w"])
+        alpha = _named(crates, "alpha")
+        pin = dataclasses.replace(alpha, depends_on=(), comment="pinned too")
+        packages = gen_sbom.collect_packages([_GRAPH_LOCK], _MODULE_LOCK, [pin])
+        self.assertEqual(len(_named(packages, "alpha").depends_on), 2)
+
+    def test_labels_name_the_first_party_packages(self):
+        packages = gen_sbom.collect_packages(
+            [_GRAPH_LOCK], _MODULE_LOCK, None, None, ["third_party/x/Cargo.lock"]
+        )
+        self.assertEqual(_named(packages, "app").scope, "third_party/x/Cargo.lock")
 
 
 class BazelModulesTest(unittest.TestCase):
@@ -391,6 +651,106 @@ class SpdxTest(unittest.TestCase):
                 }
             ],
         )
+
+
+class SpdxGraphTest(unittest.TestCase):
+    def _document(self, locks=(_GRAPH_LOCK,), labels=("w/Cargo.lock",)):
+        packages = gen_sbom.collect_packages(
+            list(locks), _MODULE_LOCK, None, None, list(labels)
+        )
+        return gen_sbom.build_spdx(
+            "openprot", _COMMIT, "2026-12-11T15:00:00Z", packages
+        )
+
+    def _ids(self, doc):
+        return {(p["name"], p["versionInfo"]): p["SPDXID"] for p in doc["packages"]}
+
+    def _depends(self, doc, name, version):
+        ids = self._ids(doc)
+        by_id = {v: k for k, v in ids.items()}
+        return sorted(
+            by_id[r["relatedSpdxElement"]]
+            for r in doc["relationships"]
+            if r["relationshipType"] == "DEPENDS_ON"
+            and r["spdxElementId"] == ids[(name, version)]
+        )
+
+    def test_the_root_depends_on_the_first_party_packages_and_the_modules_only(self):
+        doc = self._document()
+        names = {
+            name
+            for name, _ in self._depends(
+                doc, "openprot", doc["packages"][0]["versionInfo"]
+            )
+        }
+        self.assertEqual(names, {"app", "rules_rust", "bazel_skylib"})
+
+    def test_a_crate_depends_on_the_crates_of_its_lockfile_entry(self):
+        doc = self._document()
+        self.assertEqual(
+            self._depends(doc, "alpha", "1.0.0"), [("beta", "1.0.0"), ("beta", "2.0.0")]
+        )
+        self.assertEqual(self._depends(doc, "beta", "1.0.0"), [])
+
+    def test_every_package_is_reachable_from_the_root(self):
+        doc = self._document()
+        edges = {}
+        for r in doc["relationships"]:
+            if r["relationshipType"] == "DEPENDS_ON":
+                edges.setdefault(r["spdxElementId"], []).append(r["relatedSpdxElement"])
+        reached, stack = set(), ["SPDXRef-RootPackage"]
+        while stack:
+            node = stack.pop()
+            if node not in reached:
+                reached.add(node)
+                stack.extend(edges.get(node, []))
+        self.assertEqual(reached, {p["SPDXID"] for p in doc["packages"]})
+
+    def test_every_relationship_names_a_package_of_the_document(self):
+        doc = self._document()
+        ids = {p["SPDXID"] for p in doc["packages"]} | {"SPDXRef-DOCUMENT"}
+        for r in doc["relationships"]:
+            self.assertIn(r["spdxElementId"], ids)
+            self.assertIn(r["relatedSpdxElement"], ids)
+
+    def test_no_relationship_is_listed_twice(self):
+        relationships = [
+            (r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
+            for r in self._document()["relationships"]
+        ]
+        self.assertEqual(len(relationships), len(set(relationships)))
+
+    def test_a_first_party_package_has_no_purl_and_names_its_supplier(self):
+        packages = {p["name"]: p for p in self._document()["packages"]}
+        self.assertNotIn("externalRefs", packages["app"])
+        self.assertEqual(packages["app"]["supplier"], "Organization: OpenPRoT")
+        self.assertIn("w/Cargo.lock", packages["app"]["comment"])
+        self.assertIn("externalRefs", packages["alpha"])
+        self.assertNotIn("supplier", packages["alpha"])
+
+    def test_the_document_does_not_depend_on_the_order_of_the_lockfiles(self):
+        first = self._document((_GRAPH_LOCK, _LOCK_B), ("a/Cargo.lock", "b/Cargo.lock"))
+        second = self._document(
+            (_LOCK_B, _GRAPH_LOCK), ("b/Cargo.lock", "a/Cargo.lock")
+        )
+        self.assertEqual(
+            json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True)
+        )
+
+    def test_a_crate_that_two_lockfiles_share_is_related_once_each_way(self):
+        doc = self._document(
+            (_GRAPH_LOCK, _GRAPH_LOCK), ("one/Cargo.lock", "two/Cargo.lock")
+        )
+        ids = [p["SPDXID"] for p in doc["packages"] if p["name"] == "app"]
+        self.assertEqual(len(ids), 2)
+        alpha = [p for p in doc["packages"] if p["name"] == "alpha"]
+        self.assertEqual(len(alpha), 1)
+        into_alpha = [
+            r
+            for r in doc["relationships"]
+            if r["relatedSpdxElement"] == alpha[0]["SPDXID"]
+        ]
+        self.assertEqual(len(into_alpha), 4)  # the app and the member of each lockfile
 
 
 class LockfileCoverageTest(unittest.TestCase):
