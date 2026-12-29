@@ -586,6 +586,17 @@ def _aspeed_sdk_repos():
     )
 """
 
+_QEMU_ARM_I3C_BZL = """\
+def _qemu_arm_i3c_repos():
+    git_repository(
+        name = "qemu_arm_i3c_src",
+        remote = "https://github.com/example/qemu.git",
+        commit = "7d4a0db378a08964c9926612835471bc32e33b29",
+        patches = _PATCHES,
+        patch_args = ["-p1"],
+    )
+"""
+
 _REPO_FILES = {
     "MODULE.bazel": _MODULE_BAZEL,
     "third_party/ast1060_pac.bzl": _PAC_BZL,
@@ -593,6 +604,7 @@ _REPO_FILES = {
     "third_party/caliptra/versions.bzl": _CALIPTRA_VERSIONS,
     "third_party/aspeed_sdk/extensions.bzl": _ASPEED_SDK_BZL,
     "third_party/hsm/extensions.bzl": _HSM_BZL,
+    "third_party/qemu/arm_i3c.bzl": _QEMU_ARM_I3C_BZL,
     "third_party/qemu/extensions.bzl": _QEMU_BZL,
     "third_party/qemu/requirements.txt": _REQUIREMENTS,
     "third_party/opentitan_rtl/VENDORED_FROM.md": _VENDORED_MD,
@@ -615,6 +627,7 @@ _FIXTURE_FETCH_CALLS = {
     "third_party/caliptra/extensions.bzl": {"git_repository": 2},
     "third_party/aspeed_sdk/extensions.bzl": {"http_archive": 1},
     "third_party/hsm/extensions.bzl": {"http_archive": 1},
+    "third_party/qemu/arm_i3c.bzl": {"git_repository": 1},
     "third_party/qemu/extensions.bzl": {"http_archive": 1},
 }
 
@@ -969,6 +982,18 @@ class OtherPinsTest(unittest.TestCase):
             "pkg:github/lowrisc/opentitan@76d47da22f2310207ae72224f3835969f5a6d274",
         )
 
+    def test_git_repository_pins_use_the_commit_in_the_call(self):
+        pins = _by_name(gen_sbom.git_repository_pins(_QEMU_ARM_I3C_BZL, "qemu_arm_i3c"))
+        self.assertEqual(
+            pins["qemu_arm_i3c_src"].purl,
+            "pkg:github/example/qemu@7d4a0db378a08964c9926612835471bc32e33b29",
+        )
+
+    def test_git_repository_without_a_commit_is_an_error(self):
+        text = 'git_repository(name = "x", remote = "https://example.com/x")'
+        with self.assertRaisesRegex(ValueError, "commit"):
+            gen_sbom.git_repository_pins(text, "x")
+
     def test_vendored_file_without_a_commit_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "no upstream commit"):
             gen_sbom.vendored_opentitan("# nothing here\n")
@@ -992,6 +1017,7 @@ class OtherPinsTest(unittest.TestCase):
                 "cloud_kms_hsm",
                 "aspeed_sdk_ast2600",
                 "qemu-opentitan",
+                "qemu_arm_i3c_src",
                 "hjson",
                 "pyelftools",
                 "opentitan",
