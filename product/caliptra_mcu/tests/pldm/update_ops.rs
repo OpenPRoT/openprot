@@ -22,6 +22,9 @@
 //! asks Caliptra to activate the staged image. Caliptra then requests an MCU
 //! reset, copies the image to MCU SRAM, authorizes it and releases the MCU.
 //!
+//! The device sends its commands to Caliptra through the Caliptra mailbox
+//! service.
+//!
 //! The staging memory exists only on the emulator.
 
 use core::cell::Cell;
@@ -62,7 +65,7 @@ use pldm_update_ids::{
 };
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
 use veer_caliptra_mailbox::{
-    auth_manifest_header, AuthManifestCommand, AxiAddr, Mailbox, AUTH_MANIFEST_HEADER_SIZE,
+    auth_manifest_header, AuthManifestCommand, AxiAddr, CaliptraMailbox, AUTH_MANIFEST_HEADER_SIZE,
     MAX_AUTH_MANIFEST_SIZE,
 };
 use veer_mci::{Mci, Notifications};
@@ -165,7 +168,7 @@ pub enum SwitchError {
 
 /// The firmware device operations.
 pub struct UpdateOps<'m> {
-    mailbox: &'m Mailbox,
+    mailbox: &'m dyn CaliptraMailbox,
     manifest: Cell<Staged>,
     runtime: Cell<Staged>,
     activation_requested: Cell<bool>,
@@ -219,7 +222,7 @@ fn read_staging_u32(offset: usize) -> Option<u32> {
 }
 
 impl<'m> UpdateOps<'m> {
-    pub fn new(mailbox: &'m Mailbox) -> Self {
+    pub fn new(mailbox: &'m dyn CaliptraMailbox) -> Self {
         Self {
             mailbox,
             manifest: Cell::new(Staged::default()),

@@ -15,6 +15,7 @@ rust_library(
     edition = "2024",
     deps = [
         "//product/caliptra_mcu/chip/peripherals:mailbox",
+        "@rust_caliptra_crates//:caliptra-api",
     ],
 )
 
