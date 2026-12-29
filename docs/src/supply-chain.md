@@ -64,6 +64,19 @@ host-only tooling, such as the crates of the documentation tools, and crates for
 operating systems and processors that the firmware does not run on. A scanner can
 therefore report findings against components that do not ship.
 
+The SBOM has the dependency graph of the crates, so that a reader can tell a
+direct dependency from a transitive one and see what pulls in a crate. Each
+crate has a `DEPENDS_ON` relationship to every crate that its entry in
+`Cargo.lock` lists. The root package depends on the first-party packages of the
+Cargo workspaces, which are the roots of the four `Cargo.lock` files, on the
+Bazel modules and on the pinned dependencies. A first-party package has no
+package URL, and its comment names its lockfile. A crate that several lockfiles
+list depends on the union of what they list. `Cargo.lock` does not say whether a
+dependency is for normal use, build or test, or which features enable it, so all
+of them are `DEPENDS_ON`. The module graph of Bazel is not in
+`MODULE.bazel.lock`, so the modules and the pins have no dependencies of their
+own in the SBOM.
+
 Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
 about the license of a component. It does not mean that the component has no
 license.
