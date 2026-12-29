@@ -940,6 +940,229 @@ class NtiaElementsTest(unittest.TestCase):
         )
 
 
+def _crate(name, sha, dependencies=()):
+    deps = "".join(f' "{d}",\n' for d in dependencies)
+    return f"""
+[[package]]
+name = "{name}"
+version = "1.0.0"
+source = "{_REGISTRY}"
+checksum = "{sha * 64}"
+dependencies = [
+{deps}]
+"""
+
+
+_FW_LOCK = (
+    'version = 4\n\n[[package]]\nname = "fw-root"\nversion = "0.1.0"\n'
+    'dependencies = [\n "deep",\n "fw-only",\n "gitcrate",\n "shared",\n]\n'
+    + _crate("deep", "1")
+    + _crate("fw-only", "2", ["deep"])
+    + _crate("shared", "3")
+    + f'\n[[package]]\nname = "gitcrate"\nversion = "0.1.0"\nsource = "{_GIT_A}#{"4" * 40}"\n'
+)
+_TOOL_LOCK = (
+    'version = 4\n\n[[package]]\nname = "tool-root"\nversion = "0.1.0"\n'
+    'dependencies = [\n "shared",\n "tool-only",\n]\n'
+    + _crate("shared", "3")
+    + _crate("tool-only", "5")
+)
+_ROLES = {
+    "fw/Cargo.lock": gen_sbom.LockfileRole("firmware", "A fixture."),
+    "tool/Cargo.lock": gen_sbom.LockfileRole("development tool", "A fixture."),
+}
+_LABELS = ["fw/Cargo.lock", "tool/Cargo.lock"]
+
+
+def _tagged(roles=None, locks=(_FW_LOCK, _TOOL_LOCK), labels=_LABELS):
+    return gen_sbom.collect_packages(
+        list(locks), _MODULE_LOCK, None, None, list(labels), roles
+    )
+
+
+class LockfileRolesTest(unittest.TestCase):
+    def test_a_lockfile_with_a_role_passes(self):
+        gen_sbom.check_lockfile_roles(_LABELS, _ROLES)
+
+    def test_a_lockfile_without_a_role_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, r"no role.*new/Cargo.lock"):
+            gen_sbom.check_lockfile_roles(_LABELS + ["new/Cargo.lock"], _ROLES)
+
+    def test_a_role_for_a_lockfile_that_is_not_passed_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, r"not passed.*tool/Cargo.lock"):
+            gen_sbom.check_lockfile_roles(["fw/Cargo.lock"], _ROLES)
+
+    def test_both_problems_are_reported_and_the_fix_is_named(self):
+        with self.assertRaises(ValueError) as raised:
+            gen_sbom.check_lockfile_roles(["fw/Cargo.lock", "new/Cargo.lock"], _ROLES)
+        message = str(raised.exception)
+        self.assertIn("new/Cargo.lock", message)
+        self.assertIn("tool/Cargo.lock", message)
+        self.assertIn("_LOCKFILE_ROLES", message)
+
+    def test_the_roles_of_the_repository_are_well_formed(self):
+        kinds = {"firmware", "mixed", "build tool", "development tool"}
+        for label, role in gen_sbom._LOCKFILE_ROLES.items():
+            with self.subTest(label=label):
+                self.assertTrue(label.endswith("Cargo.lock"))
+                self.assertIn(role.kind, kinds)
+                self.assertGreater(len(role.reason), 20)
+        self.assertLessEqual(
+            set(gen_sbom._TOOL_RELATIONSHIPS), kinds - {"firmware", "mixed"}
+        )
+
+    def test_first_party_packages_carry_the_role_of_their_lockfile(self):
+        packages = gen_sbom.crates_from_cargo_locks(
+            [_FW_LOCK], ["fw/Cargo.lock"], _ROLES
+        )
+        root = next(p for p in packages if p.name == "fw-root")
+        self.assertEqual(root.role, "firmware")
+
+    def test_a_lockfile_without_a_role_gives_first_party_packages_none(self):
+        packages = gen_sbom.crates_from_cargo_locks([_FW_LOCK], ["fw/Cargo.lock"], {})
+        self.assertEqual({p.role for p in packages}, {""})
+
+
+class OriginTagsTest(unittest.TestCase):
+    def _comment(self, name, packages=None):
+        packages = packages or _tagged(_ROLES)
+        return next(p for p in packages if p.name == name).comment
+
+    def test_a_crate_says_which_lockfile_lists_it(self):
+        self.assertEqual(
+            self._comment("fw-only"), "Listed by fw/Cargo.lock (firmware)."
+        )
+
+    def test_a_crate_that_only_tool_lockfiles_list_is_marked(self):
+        self.assertEqual(
+            self._comment("tool-only"),
+            "Listed by tool/Cargo.lock (development tool). "
+            "Only lockfiles for tools list it.",
+        )
+
+    def test_a_crate_in_both_is_not_marked_as_a_tool_crate(self):
+        comment = self._comment("shared")
+        self.assertEqual(
+            comment,
+            "Listed by fw/Cargo.lock (firmware), tool/Cargo.lock (development tool).",
+        )
+
+    def test_a_crate_that_a_dependency_reaches_is_listed_by_the_lockfile(self):
+        self.assertEqual(self._comment("deep"), "Listed by fw/Cargo.lock (firmware).")
+
+    def test_a_crate_that_only_a_mixed_lockfile_lists_is_not_marked(self):
+        roles = dict(_ROLES, **{"tool/Cargo.lock": gen_sbom.LockfileRole("mixed", "x")})
+        self.assertEqual(
+            self._comment("tool-only", _tagged(roles)),
+            "Listed by tool/Cargo.lock (mixed).",
+        )
+
+    def test_the_note_is_added_to_the_existing_comment(self):
+        comment = self._comment("gitcrate")
+        self.assertTrue(comment.startswith("Fetched from git: "))
+        self.assertTrue(comment.endswith("Listed by fw/Cargo.lock (firmware)."))
+
+    def test_a_first_party_package_says_the_role_of_its_lockfile(self):
+        comment = self._comment("tool-root")
+        self.assertIn("First-party package of the Cargo workspace", comment)
+        self.assertTrue(comment.endswith("Role of the lockfile: development tool."))
+
+    def test_modules_are_not_tagged(self):
+        packages = _tagged(_ROLES)
+        plain = _tagged()
+        self.assertEqual(
+            next(p for p in packages if p.name == "rules_rust"),
+            next(p for p in plain if p.name == "rules_rust"),
+        )
+
+    def test_without_roles_no_comment_changes(self):
+        packages = _tagged()
+        self.assertIsNone(self._comment("fw-only", packages))
+        self.assertNotIn("Listed by", self._comment("gitcrate", packages))
+
+    def test_the_tags_do_not_depend_on_the_order_of_the_lockfiles(self):
+        first = _tagged(_ROLES)
+        second = _tagged(_ROLES, (_TOOL_LOCK, _FW_LOCK), _LABELS[::-1])
+        self.assertEqual(first, second)
+
+    def test_the_tags_leave_the_graph_as_it_was(self):
+        tagged = {p.key: p.depends_on for p in _tagged(_ROLES)}
+        plain = {p.key: p.depends_on for p in _tagged()}
+        self.assertEqual(tagged, plain)
+
+
+class ToolRelationshipTest(unittest.TestCase):
+    def _document(self, roles):
+        return gen_sbom.build_spdx(
+            "openprot", _COMMIT, "2026-12-11T15:00:00Z", _tagged(roles)
+        )
+
+    def _relationships(self, doc, name):
+        ids = {p["name"]: p["SPDXID"] for p in doc["packages"]}
+        return [
+            r["relationshipType"]
+            for r in doc["relationships"]
+            if {r["spdxElementId"], r["relatedSpdxElement"]}
+            == {ids[name], "SPDXRef-RootPackage"}
+        ]
+
+    def test_the_root_of_a_firmware_lockfile_is_a_dependency(self):
+        self.assertEqual(
+            self._relationships(self._document(_ROLES), "fw-root"), ["DEPENDS_ON"]
+        )
+
+    def test_the_root_of_a_development_tool_lockfile_is_a_tool_of_the_root(self):
+        doc = self._document(_ROLES)
+        self.assertEqual(self._relationships(doc, "tool-root"), ["DEV_TOOL_OF"])
+        ids = {p["name"]: p["SPDXID"] for p in doc["packages"]}
+        self.assertIn(
+            {
+                "spdxElementId": ids["tool-root"],
+                "relationshipType": "DEV_TOOL_OF",
+                "relatedSpdxElement": "SPDXRef-RootPackage",
+            },
+            doc["relationships"],
+        )
+
+    def test_a_build_tool_lockfile_gives_build_tool_of(self):
+        roles = dict(
+            _ROLES, **{"tool/Cargo.lock": gen_sbom.LockfileRole("build tool", "x")}
+        )
+        self.assertEqual(
+            self._relationships(self._document(roles), "tool-root"), ["BUILD_TOOL_OF"]
+        )
+
+    def test_a_mixed_lockfile_is_a_dependency(self):
+        roles = dict(_ROLES, **{"tool/Cargo.lock": gen_sbom.LockfileRole("mixed", "x")})
+        self.assertEqual(
+            self._relationships(self._document(roles), "tool-root"), ["DEPENDS_ON"]
+        )
+
+    def test_without_roles_every_root_is_a_dependency(self):
+        doc = self._document(None)
+        for name in ("fw-root", "tool-root"):
+            self.assertEqual(self._relationships(doc, name), ["DEPENDS_ON"])
+
+    def test_the_crates_of_a_tool_still_depend_on_each_other(self):
+        doc = self._document(_ROLES)
+        ids = {p["name"]: p["SPDXID"] for p in doc["packages"]}
+        self.assertIn(
+            {
+                "spdxElementId": ids["tool-root"],
+                "relationshipType": "DEPENDS_ON",
+                "relatedSpdxElement": ids["tool-only"],
+            },
+            doc["relationships"],
+        )
+
+    def test_every_relationship_names_a_package_of_the_document(self):
+        doc = self._document(_ROLES)
+        ids = {p["SPDXID"] for p in doc["packages"]} | {"SPDXRef-DOCUMENT"}
+        for r in doc["relationships"]:
+            self.assertIn(r["spdxElementId"], ids)
+            self.assertIn(r["relatedSpdxElement"], ids)
+
+
 class LockfileCoverageTest(unittest.TestCase):
     def test_a_tracked_lockfile_that_is_not_passed_is_reported(self):
         tracked = ["a/Cargo.lock", "b/Cargo.lock", "c/Cargo.toml", "d/other.lock"]
@@ -1166,10 +1389,21 @@ _FIXTURE_FETCH_CALLS = {
 }
 
 
+# The roles of the lockfiles that the git checkout tests create.
+_FIXTURE_ROLES = {
+    "a/Cargo.lock": gen_sbom.LockfileRole("firmware", "A fixture."),
+    "b/Cargo.lock": gen_sbom.LockfileRole("development tool", "A fixture."),
+}
+
+
 def _use_fixture_fetch_calls(test: unittest.TestCase) -> None:
-    patcher = mock.patch.object(gen_sbom, "_KNOWN_FETCH_CALLS", _FIXTURE_FETCH_CALLS)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    for name, value in (
+        ("_KNOWN_FETCH_CALLS", _FIXTURE_FETCH_CALLS),
+        ("_LOCKFILE_ROLES", _FIXTURE_ROLES),
+    ):
+        patcher = mock.patch.object(gen_sbom, name, value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
 
 
 def _sha256(text: str) -> str:
@@ -2166,6 +2400,50 @@ class GitCheckoutTest(unittest.TestCase):
             code, out = self._main(root)
             self.assertEqual(code, 1)
             self.assertFalse(out.exists())
+
+    def test_a_lockfile_without_a_role_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            only_a = {"a/Cargo.lock": _FIXTURE_ROLES["a/Cargo.lock"]}
+            with mock.patch.object(gen_sbom, "_LOCKFILE_ROLES", only_a):
+                code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_a_role_for_a_lockfile_that_is_gone_fails_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            gone = {"gone/Cargo.lock": _FIXTURE_ROLES["a/Cargo.lock"]}
+            with mock.patch.object(gen_sbom, "_LOCKFILE_ROLES", _FIXTURE_ROLES | gone):
+                code, out = self._main(root)
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists())
+
+    def test_the_document_says_which_lockfile_lists_each_crate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            code, out = self._main(root)
+            self.assertEqual(code, 0)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+        comments = {p["name"]: p.get("comment", "") for p in doc["packages"]}
+        self.assertIn("Listed by a/Cargo.lock (firmware)", comments["bitflags"])
+        self.assertIn(
+            "Role of the lockfile: development tool", comments["rust_caliptra_crates"]
+        )
+        relationships = {r["relationshipType"] for r in doc["relationships"]}
+        self.assertIn("DEV_TOOL_OF", relationships)
+
+    def test_the_role_check_is_skipped_with_the_lockfile_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._checkout(tmp)
+            with mock.patch.object(gen_sbom, "_LOCKFILE_ROLES", {}):
+                code, out = self._main(
+                    root, ["a/Cargo.lock", "b/Cargo.lock"], "--skip-lockfile-check"
+                )
+            self.assertEqual(code, 0)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+        comments = " ".join(p.get("comment", "") for p in doc["packages"])
+        self.assertNotIn("Listed by", comments)
 
     def test_a_new_fetch_rule_in_a_build_file_fails_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

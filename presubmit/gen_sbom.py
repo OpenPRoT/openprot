@@ -27,6 +27,12 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     owner of a GitHub repository, or this project for first-party packages.
     NOASSERTION says that the source names no owner. The SBOM names this
     project as its author and the tool, with its version, as its creator.
+  * The role of each Cargo.lock, in _LOCKFILE_ROLES: firmware, mixed, or a
+    tool for building or development. Each crate says in its comment which
+    lockfiles list it, and a crate that only lockfiles for tools list says so.
+    The first-party root of a tooling lockfile is a BUILD_TOOL_OF or DEV_TOOL_OF
+    the root of the SBOM, not a dependency of it. The script fails on a
+    lockfile that has no role, and on a role for a lockfile that is not passed.
   * The Bazel Central Registry modules that MODULE.bazel.lock selected. The
     script fails on a `source.json` entry from any other registry.
   * The dependencies pinned outside the lockfiles: the git and archive
@@ -133,6 +139,8 @@ class Package:
     depends_on: tuple[PackageKey, ...] = ()
     # The lockfile of a first-party package, which is part of its identity.
     scope: str = ""
+    # The role of that lockfile, such as "firmware"; empty if it has none.
+    role: str = ""
 
     @property
     def key(self) -> PackageKey:
@@ -178,7 +186,76 @@ def _package_from_lock(pkg: dict) -> Package:
     )
 
 
-def _first_party_package(pkg: dict, label: str) -> Package:
+@dataclasses.dataclass(frozen=True)
+class LockfileRole:
+    """What the crates of a Cargo.lock are for."""
+
+    # "firmware": resolves crates that reach firmware images.
+    # "mixed": resolves crates for firmware and for tools, and a lockfile
+    #     cannot tell which is which.
+    # "build tool" or "development tool": resolves host tools only.
+    kind: str
+    reason: str  # Where the repository says so.
+
+
+# The role of each Cargo.lock in the repository. A tracked lockfile that is not
+# here fails the check, and so does an entry for a file that is not passed, so
+# whoever adds a lockfile has to say what it is for. Each reason cites what the
+# repository itself states.
+_LOCKFILE_ROLES = {
+    "third_party/crates_io/Cargo.lock": LockfileRole(
+        "mixed",
+        "The crates of the root module. Firmware links most of them. They also "
+        "include the dependencies of Pigweed's tools, because MODULE.bazel "
+        "overrides Pigweed's rust_crates with this universe.",
+    ),
+    "third_party/caliptra/crates_io/embedded/Cargo.lock": LockfileRole(
+        "firmware",
+        "third_party/caliptra/crates_io/README.md: resolves the Caliptra and "
+        "MCU crates that reach embedded firmware.",
+    ),
+    "third_party/caliptra/crates_io/host/Cargo.lock": LockfileRole(
+        "development tool",
+        "third_party/caliptra/crates_io/README.md: host triples only, for host "
+        "tools and the emulator.",
+    ),
+    "third_party/mdbook_plugins/Cargo.lock": LockfileRole(
+        "build tool",
+        "MODULE.bazel: mdbook preprocessors for the documentation, host-only " "tools.",
+    ),
+}
+
+# The SPDX relationship of a tooling lockfile's root to the root of the SBOM.
+# `A BUILD_TOOL_OF B` says that A is a tool for building B and is not part of it.
+_TOOL_RELATIONSHIPS = {
+    "build tool": "BUILD_TOOL_OF",
+    "development tool": "DEV_TOOL_OF",
+}
+
+
+def check_lockfile_roles(
+    labels: list[str], roles: dict[str, LockfileRole] | None = None
+) -> None:
+    """Fails if a lockfile has no role, or a role names a lockfile not passed."""
+    roles = _LOCKFILE_ROLES if roles is None else roles
+    unknown = sorted(set(labels) - set(roles))
+    stale = sorted(set(roles) - set(labels))
+    problems = []
+    if unknown:
+        problems.append(
+            f"these Cargo.lock files have no role in _LOCKFILE_ROLES: {unknown}"
+        )
+    if stale:
+        problems.append(
+            f"_LOCKFILE_ROLES names Cargo.lock files that were not passed: {stale}"
+        )
+    if problems:
+        raise ValueError(
+            "; ".join(problems) + ". Say in _LOCKFILE_ROLES what each lockfile is for"
+        )
+
+
+def _first_party_package(pkg: dict, label: str, role: str = "") -> Package:
     """A package without a source: the root or a member of a Cargo workspace."""
     return Package(
         name=pkg["name"],
@@ -190,6 +267,7 @@ def _first_party_package(pkg: dict, label: str) -> Package:
             "source of its own and lists what the workspace depends on."
         ),
         scope=label,
+        role=role,
     )
 
 
@@ -230,7 +308,9 @@ def _anonymous_label(lock_text: str) -> str:
 
 
 def crates_from_cargo_locks(
-    lock_texts: list[str], labels: list[str] | None = None
+    lock_texts: list[str],
+    labels: list[str] | None = None,
+    roles: dict[str, LockfileRole] | None = None,
 ) -> list[Package]:
     """The packages of all lockfiles, one per identity, with their dependencies.
 
@@ -241,14 +321,20 @@ def crates_from_cargo_locks(
 
     Two lockfiles that list the same crate from the same source must agree on
     its checksum, otherwise one of them is wrong and the script fails.
-    `labels` names the lockfiles in messages and on first-party packages.
+    `labels` names the lockfiles in messages and on first-party packages, and
+    `roles` gives the role of each lockfile by label.
     """
     unique: dict[PackageKey, Package] = {}
     for number, text in enumerate(lock_texts):
         label = labels[number] if labels else _anonymous_label(text)
         pkgs = tomllib.loads(text).get("package", [])
+        role = roles[label].kind if roles and label in roles else ""
         built = [
-            _package_from_lock(p) if "source" in p else _first_party_package(p, label)
+            (
+                _package_from_lock(p)
+                if "source" in p
+                else _first_party_package(p, label, role)
+            )
             for p in pkgs
         ]
         for pkg, package in zip(pkgs, built):
@@ -932,12 +1018,17 @@ def collect_packages(
     pins: list[Package] | None = None,
     patches: dict[str, tuple[str | None, str]] | None = None,
     cargo_lock_labels: list[str] | None = None,
+    lockfile_roles: dict[str, LockfileRole] | None = None,
 ) -> list[Package]:
     """All packages once each, sorted by name, version and source.
 
     A package that several sources list keeps the union of their dependencies.
+    With `lockfile_roles`, each crate says which lockfiles list it and for what
+    they are.
     """
-    packages = crates_from_cargo_locks(cargo_lock_texts, cargo_lock_labels)
+    packages = crates_from_cargo_locks(
+        cargo_lock_texts, cargo_lock_labels, lockfile_roles
+    )
     packages += _apply_module_patches(
         bazel_modules_from_lock(module_lock_text), patches or {}
     )
@@ -959,7 +1050,46 @@ def collect_packages(
         missing = [dep for dep in package.depends_on if dep not in unique]
         if missing:
             raise ValueError(f"{package.name} depends on unknown packages: {missing}")
-    return [unique[key] for key in sorted(unique)]
+    return _tag_origins([unique[key] for key in sorted(unique)])
+
+
+def _tag_origins(packages: list[Package]) -> list[Package]:
+    """Says in each package's comment which lockfiles list it, and their roles.
+
+    A lockfile lists the packages that its first-party packages reach through
+    their dependencies. A package that only tooling lockfiles list is marked,
+    because no lockfile for firmware lists it. A package that no lockfile with
+    a role lists, such as a Bazel module, is left as it is.
+    """
+    by_key = {p.key: p for p in packages}
+    listed_by: dict[PackageKey, dict[str, str]] = {}
+    for start in packages:
+        if not (start.scope and start.role):
+            continue
+        seen: set[PackageKey] = set()
+        stack = [start.key]
+        while stack:
+            key = stack.pop()
+            if key not in seen:
+                seen.add(key)
+                listed_by.setdefault(key, {})[start.scope] = start.role
+                stack.extend(by_key[key].depends_on)
+    tagged = []
+    for package in packages:
+        origins = listed_by.get(package.key)
+        if not origins:
+            tagged.append(package)
+            continue
+        if package.scope:
+            note = f"Role of the lockfile: {package.role}."
+        else:
+            listed = ", ".join(f"{s} ({r})" for s, r in sorted(origins.items()))
+            note = f"Listed by {listed}."
+            if all(role in _TOOL_RELATIONSHIPS for role in origins.values()):
+                note += " Only lockfiles for tools list it."
+        comment = f"{package.comment} {note}" if package.comment else note
+        tagged.append(dataclasses.replace(package, comment=comment))
+    return tagged
 
 
 def list_tracked_files(repo_root: Path) -> list[str]:
@@ -1163,16 +1293,25 @@ def build_spdx(
         spdx_packages.append(entry)
 
     # The root depends on the packages that nothing else depends on: the
-    # first-party roots of the lockfiles, the Bazel modules and the pins. Each
-    # package depends on the packages that its lockfile lists for it.
+    # first-party roots of the lockfiles, the Bazel modules and the pins. A
+    # root of a lockfile for tools is instead a tool of the root, which says
+    # that it is not part of what the root ships. Each package depends on the
+    # packages that its lockfile lists for it.
     for package in _top_level(packages):
-        relationships.append(
-            {
+        tool = _TOOL_RELATIONSHIPS.get(package.role) if package.scope else None
+        if tool:
+            relationship = {
+                "spdxElementId": ids[package.key],
+                "relationshipType": tool,
+                "relatedSpdxElement": root_id,
+            }
+        else:
+            relationship = {
                 "spdxElementId": root_id,
                 "relationshipType": "DEPENDS_ON",
                 "relatedSpdxElement": ids[package.key],
             }
-        )
+        relationships.append(relationship)
     for package in packages:
         for dependency in package.depends_on:
             relationships.append(
@@ -1267,6 +1406,9 @@ def main(argv: list[str] | None = None) -> int:
                     "Cargo.lock files tracked by git are not passed with "
                     f"--cargo-lock, so their crates would be missing: {missing}"
                 )
+            check_lockfile_roles(
+                [_lockfile_label(path, args.repo_root) for path in args.cargo_lock]
+            )
         if args.skip_drift_check:
             _refuse_in_ci("--skip-drift-check")
         else:
@@ -1284,6 +1426,7 @@ def main(argv: list[str] | None = None) -> int:
             pin_packages(args.repo_root),
             patched_modules(args.repo_root),
             [_lockfile_label(path, args.repo_root) for path in args.cargo_lock],
+            _LOCKFILE_ROLES,
         )
         if args.check:
             print(f"SBOM check passed: {len(packages)} packages")
