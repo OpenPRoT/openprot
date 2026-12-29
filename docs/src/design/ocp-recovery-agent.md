@@ -42,39 +42,44 @@ orchestrator, because a push takes many register accesses and the
 orchestrator loop waits for no other app. An IPC channel joins the
 orchestrator and the Recovery Agent:
 
-- The orchestrator posts `Held` when it holds the downstream device in
-  reset through `BootControl::hold_in_reset`, and `Released` with a new
-  boot cycle number when it releases the downstream device through
-  `BootControl::release`. The orchestrator posts `Stop` when it stops
-  waiting for the report of the Recovery Agent: either the checkpoint
-  timeout of the downstream device fires, or the board reads `Booted`
-  for a downstream device that reports no end state, from the count of
-  activated images or from another signal. A post never waits for the
-  Recovery Agent, and a newer post replaces a post the Recovery Agent
-  has not taken yet.
+- The orchestrator posts `Released` with a new boot cycle number when it
+  releases the downstream device through `BootControl::release`, and
+  `Stop` when it puts the downstream device in reset through
+  `BootControl::hold_in_reset` or when it stops waiting for the report
+  of the Recovery Agent. The wait ends when the checkpoint timeout of
+  the downstream device fires, or when the board reads `Booted` for a
+  downstream device that reports no end state. The board reads `Booted`
+  from the count of activated images or from another signal. A post does
+  not block the orchestrator, and a newer post replaces a post the
+  Recovery Agent has not taken yet.
 - The Recovery Agent sends a report with the boot cycle number of the
   last `Released` post and the status of the push, once after each
   change of the status. The orchestrator drops a report with an older
   boot cycle number.
 
 After a `Released` post the Recovery Agent runs 1 recovery for the boot
-cycle. After an end state, a `Held` post or a `Stop` post, the Recovery
-Agent makes no register access until the next `Released` post. The
-orchestrator posts `Held` only for a downstream device that the
-orchestrator puts back in reset. For a downstream device that stays out
-of reset after the checkpoint timeout, the `Stop` post ends the
-recovery. The orchestrator reads the report as the boot evidence of the
-downstream device and decides from the report whether the downstream
-device booted:
+cycle. After an end state or a `Stop` post, the Recovery Agent makes no
+register access until the next `Released` post. The orchestrator reads
+the report as the boot evidence of the downstream device and decides
+from the report whether the downstream device booted:
 
 | Report | `BootStatus` |
 | --- | --- |
-| none yet, or no end state | `Booting` |
+| none yet, or a sequence that runs | `Booting` |
 | `RecoverySuccessful` in `RECOVERY_STATUS`, or `DeviceHealthy` or `RunningRecoveryImage` in `DEVICE_STATUS` | `Booted` |
-| `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, no image for the requested index, an image size the eRoT refuses, the activation limit | `FailedFatal` |
+| `RecoveryImageAuthenticationError` in `RECOVERY_STATUS`, `FatalError` in `DEVICE_STATUS`, no image for the requested index, an image size the eRoT refuses, the activation limit, a bug in the sequence code of the Recovery Agent (`SequenceError::Inconsistent`) | `FailedFatal` |
 | every other failure state in `RECOVERY_STATUS` or `DEVICE_STATUS`, a write that the downstream device refuses, a failed access that ends the sequence | `FailedRetriable` |
-| a read that the Recovery Agent repeats: a failed read from the image source, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
+| a step that the Recovery Agent repeats: a failed register read, a failed read from the image source until the repeat limit, a scratch buffer too short for a chunk until the repeat limit, an `INDIRECT_FIFO_CTRL` read back with another CMS or another image size, an `INDIRECT_FIFO_STATUS` with a read-only or unsupported region type or a max transfer size of 0 | `Booting` |
 | an image that the image source cannot serve yet (`ImageLookup::NotReady`) | `Booting` |
+| no sequence after a `Released` post, the repeat limit after failed reads from the image source or a scratch buffer too short for a chunk | `FailedRetriable` |
+
+The repeat limit (`MaxRepeats`) bounds the repeats of a step that fails
+without a register access: a failed read from the image source, or a
+scratch buffer too short for a chunk. The state of the downstream device
+cannot end these repeats, because the failed step reads no register. A
+failed register access that the Recovery Agent repeats does not count
+toward the repeat limit. The repeats end when the access succeeds, or at
+the next `Released` or `Stop` post.
 
 The report states whether the downstream device booted. The transport
 does not authenticate the registers, so the attestation of the
@@ -82,18 +87,18 @@ downstream device identifies the image that booted.
 
 A lost `Released` post or a Recovery Agent app that stopped keeps the
 evidence at `Booting`, and the checkpoint timeout of the downstream
-device ends the wait. While the Recovery Agent repeats a read, the
-report names the cause and the orchestrator reads `Booting`, because a
-later read can return the value that the sequence waits for. While the
-image source cannot serve the requested image, the sequence sets no
-limit on the wait. The orchestrator posts `Stop` after the checkpoint
-timeout, and after the `Stop` post the Recovery Agent makes no register
-access, which ends the wait. For a downstream device that reports no end
-state, the orchestrator also reads `Booting` until the checkpoint
-timeout. For such a downstream device the board compares the count of
-activated images in the report with the count of images the board
-expects, or reads the boot evidence from another signal of the
-downstream device.
+device ends the wait. While the Recovery Agent repeats a step, the
+report names the cause, and the orchestrator reads `Booting` until the
+step succeeds, the repeat limit ends the sequence or the checkpoint
+timeout ends the wait. While the image source cannot serve the requested
+image yet (`ImageLookup::NotReady`), the sequence sets no limit on the
+wait. The orchestrator posts `Stop` after the checkpoint timeout, and
+after the `Stop` post the Recovery Agent makes no register access, which
+ends the wait. For a downstream device that reports no end state, the
+orchestrator also reads `Booting` until the checkpoint timeout. For such
+a downstream device the board compares the count of activated images in
+the report with the count of images the board expects, or reads the boot
+evidence from another signal of the downstream device.
 
 Where OCP Recovery loads only the first firmware stage and the
 downstream device loads the rest over PLDM firmware update, the
@@ -126,8 +131,7 @@ stateDiagram-v2
     Recovered --> Idle
     Failed --> Idle
     note right of Idle
-        After a Held post or a Stop post,
-        every state returns to Idle
+        After a Stop post, every state returns to Idle
     end note
     note right of Failed
         A PROT_CAP without a required bit, a
@@ -145,18 +149,17 @@ stateDiagram-v2
 
 The Recovery Agent starts every transfer, so the eRoT polls. A state
 repeats its read until the register value matches a transition, or until
-a `Held` post or a `Stop` post ends the recovery. A `PROT_CAP` without
-device status capability (bit 4), push C-image support (bit 7) or FIFO
-CMS support (bit 12) ends the sequence with
-`SequenceError::MissingCapabilities`, because a repeat of the read, with
-no reset of the downstream device between, reports the same missing
-bits. The diagram draws `SequenceError::MissingCapabilities` as
-`Failed`. Before the first activation, `RecoverySuccessful` or a
-failure state in `RECOVERY_STATUS` keeps the eRoT in
-`WaitForRecoveryStatus`, because the downstream device can still hold
-either state from an earlier sequence. Without the wait, the eRoT would
-end the sequence before the push, while the downstream device runs the
-old firmware.
+a `Stop` post ends the recovery. A `PROT_CAP` without device status
+capability (bit 4), push C-image support (bit 7) or FIFO CMS support
+(bit 12) ends the sequence with `SequenceError::MissingCapabilities`,
+because a repeat of the read, with no reset of the downstream device
+between, reports the same missing bits. The diagram draws
+`SequenceError::MissingCapabilities` as `Failed`. Before the first
+activation, `RecoverySuccessful` or a failure state in `RECOVERY_STATUS`
+keeps the eRoT in `WaitForRecoveryStatus`, because the downstream device
+can still report either state from an earlier sequence. Without the
+wait, the eRoT would end the sequence before the push, while the
+downstream device runs the old firmware.
 
 The eRoT reads `PROT_CAP` twice. The first read checks device status
 capability (bit 4) before the first `DEVICE_STATUS` read. The second
@@ -271,16 +274,16 @@ decides about a retry and bounds the retries with `max_retry`.
 `MaxActivationCount` bounds the activations in 1 sequence. The board
 configuration sets the value to the count of images that the downstream
 device boots from, plus 1 for each repeated request for an index that
-the board allows. When the downstream device
-requests an image after as many activations as `MaxActivationCount`
-allows, the eRoT pushes nothing, reports the activation limit and ends
-the sequence, and the orchestrator reads `FailedFatal`.
-`MaxActivationCount` also bounds the pushes to a downstream device that
-returns to `RecoveryMode` after it refused an image. Without the limit,
-a downstream device that requests image after image would keep the eRoT
-pushing until a `Held` post or a `Stop` post, and the orchestrator would
-read `Booting` until then. The eRoT cannot authenticate a register read,
-so a faulty or compromised downstream device can make those requests.
+the board allows. When the downstream device requests an image after as
+many activations as `MaxActivationCount` allows, the eRoT pushes
+nothing, reports the activation limit and ends the sequence, and the
+orchestrator reads `FailedFatal`. `MaxActivationCount` also bounds the
+pushes to a downstream device that returns to `RecoveryMode` after it
+refused an image. Without the limit, a downstream device that requests
+image after image would keep the eRoT pushing until a `Stop` post, and
+the orchestrator would read `Booting` until then. The eRoT cannot
+authenticate a register read, so a faulty or compromised downstream
+device can make those requests.
 
 A downstream device that boots from several images returns to
 `RecoveryMode` after an activation and reports the next recovery image
@@ -297,7 +300,7 @@ default, which ends the sequence. With the ROM parameter
 end state, and the board reads the boot evidence from the count of
 activated images or from another signal, as for any downstream device
 without an end state. The eRoT then polls in
-`RecoveryImageActivation` until a `Held` post or a `Stop` post.
+`RecoveryImageActivation` until a `Stop` post.
 
 ## The image source
 
@@ -354,9 +357,8 @@ spec:
   Caliptra core only when the FIFO holds 64 entries or at the
   activation. With the chunk cap on, the FIFO then stays at 63 entries
   after the first chunk, and the eRoT waits for the EMPTY bit until a
-  `Held` post or a `Stop` post. No test ran a push with chunks of 63
-  entries, and the settings for a Caliptra subsystem on this page follow
-  the RTL.
+  `Stop` post. No test ran a push with chunks of 63 entries, and the
+  settings for a Caliptra subsystem on this page follow the RTL.
 - What does the orchestrator do with a report that arrives after the
   `Stop` post of the same boot cycle?
 - What ends the polls of the Recovery Agent after a lost `Stop` post?
@@ -386,6 +388,14 @@ spec:
 - The orchestrator runs as an app and talks to other apps over IPC only
   on the `ocp-global-demo-wip` branch. `main` holds neither the Recovery
   Agent app nor the IPC channel to the orchestrator.
+- This page describes a `Released` post, and a report that carries a
+  boot cycle number and that the Recovery Agent sends after each change
+  of the status. The IPC frames of the Recovery Agent process carry a
+  `Start` request in place of the `Released` post, and no boot cycle
+  number. In place of the report, the server runtime raises the user
+  signal of the IPC channel after a change of the status, and the
+  orchestrator reads the status from the response to the `QueryStatus`
+  request that follows.
 - The eRoT does not write `DEVICE_RESET` to the downstream device yet,
   so the orchestrator resets the downstream device only through the
   reset line.
