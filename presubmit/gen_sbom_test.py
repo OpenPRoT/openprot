@@ -3,8 +3,11 @@
 """Tests for the source SBOM generator."""
 
 import base64
+import contextlib
+import copy
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -13,6 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 from presubmit import gen_sbom
 
@@ -64,7 +68,7 @@ checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
 name = "syn"
 version = "2.0.117"
 source = "{_REGISTRY}"
-checksum = "e665b8803e7b1d2a727f4023456bbbbe74b4b4c6d2f2e0e3e5b1c8e2d0f6a1b"
+checksum = "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
 
 [[package]]
 name = "mctp"
@@ -191,7 +195,7 @@ class CratesTest(unittest.TestCase):
     def test_version_with_plus_is_percent_encoded_in_the_purl(self):
         lock = (
             '[[package]]\nname = "x"\nversion = "1.0.0+build.5"\n'
-            f'source = "{_REGISTRY}"\nchecksum = "00"\n'
+            f'source = "{_REGISTRY}"\nchecksum = "{"0" * 64}"\n'
         )
         (x,) = gen_sbom.crates_from_cargo_locks([lock])
         self.assertEqual(x.purl, "pkg:cargo/x@1.0.0%2Bbuild.5")
@@ -1501,7 +1505,7 @@ class ModulePinsTest(unittest.TestCase):
             gen_sbom.module_pins(text, None)
 
     def test_http_file_without_urls_is_an_error(self):
-        text = 'http_file(name = "x", sha256 = "00")'
+        text = f'http_file(name = "x", sha256 = "{"0" * 64}")'
         with self.assertRaisesRegex(ValueError, "no urls"):
             gen_sbom.module_pins(text, None)
 
@@ -1807,7 +1811,9 @@ class DriftGuardTest(unittest.TestCase):
 
     def test_an_extra_fetch_rule_in_a_known_file_is_an_error(self):
         files = self._files()
-        files["MODULE.bazel"] += 'http_file(name = "new", sha256 = "0", urls = [])\n'
+        files[
+            "MODULE.bazel"
+        ] += f'http_file(name = "new", sha256 = "{"0" * 64}", urls = [])\n'
         with self.assertRaisesRegex(ValueError, "MODULE.bazel"):
             gen_sbom.check_fetch_calls(files)
 
@@ -2497,6 +2503,588 @@ class GitCheckoutTest(unittest.TestCase):
                 )
             self.assertEqual(code, 0)
             self.assertFalse((root / "sbom.json").exists())
+
+
+def _crate_from(source, checksum="f" * 64, name="n", version="1.2.3"):
+    pkg = {"name": name, "version": version, "source": source}
+    if checksum is not None:
+        pkg["checksum"] = checksum
+    return gen_sbom._package_from_lock(pkg)
+
+
+class CargoSourceVariantsTest(unittest.TestCase):
+    def _git(self, source):
+        return _crate_from(source, checksum=None)
+
+    def test_a_branch_a_tag_and_a_bare_url_all_name_the_commit(self):
+        commit = "a" * 40
+        for query in ("?branch=main", "?tag=v1.0", "?rev=" + "a" * 7, ""):
+            with self.subTest(query=query):
+                package = self._git(f"git+https://github.com/o/r.git{query}#{commit}")
+                self.assertEqual(
+                    package.download_location,
+                    f"git+https://github.com/o/r.git@{commit}",
+                )
+                self.assertIn(quote(f"@{commit}", safe=""), package.purl)
+
+    def test_a_git_source_without_a_commit_has_no_commit_in_its_location(self):
+        package = self._git("git+https://github.com/o/r.git")
+        self.assertEqual(package.download_location, "git+https://github.com/o/r.git")
+        self.assertTrue(
+            package.purl.endswith(quote("git+https://github.com/o/r.git", safe=""))
+        )
+
+    def test_hosts_other_than_github_and_ssh_urls_are_kept(self):
+        commit = "b" * 40
+        for url in (
+            "https://gitlab.com/o/r",
+            "https://git.example.org/path/to/r.git",
+            "ssh://git@github.com/o/r.git",
+        ):
+            with self.subTest(url=url):
+                package = self._git(f"git+{url}#{commit}")
+                self.assertEqual(package.download_location, f"git+{url}@{commit}")
+
+    def test_the_git_suffix_and_its_absence_give_different_packages(self):
+        commit = "c" * 40
+        with_suffix = self._git(f"git+https://github.com/o/r.git#{commit}")
+        without = self._git(f"git+https://github.com/o/r#{commit}")
+        self.assertNotEqual(with_suffix.key, without.key)
+
+    def test_a_git_crate_is_not_the_registry_crate_of_the_same_name(self):
+        registry = _crate_from(_REGISTRY)
+        git = self._git("git+https://github.com/o/r.git#" + "d" * 40)
+        self.assertNotEqual(registry.purl, git.purl)
+        self.assertEqual(registry.purl, "pkg:cargo/n@1.2.3")
+
+    def test_the_sparse_registry_is_crates_io(self):
+        sparse = _crate_from("registry+sparse+https://index.crates.io/")
+        git_index = _crate_from(_REGISTRY)
+        self.assertEqual(sparse.download_location, git_index.download_location)
+        self.assertEqual(sparse.purl, git_index.purl)
+        self.assertEqual(sparse.sha256, "f" * 64)
+
+    def test_a_registry_crate_without_a_checksum_has_none(self):
+        package = _crate_from(_REGISTRY, checksum=None)
+        self.assertIsNone(package.sha256)
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", [package])
+        self.assertNotIn("checksums", doc["packages"][1])
+
+    def test_a_crate_from_another_registry_is_not_the_crates_io_crate(self):
+        other = _crate_from("registry+https://example.com/index")
+        self.assertNotEqual(other.purl, _crate_from(_REGISTRY).purl)
+        self.assertIn("repository_url=https%3A%2F%2Fexample.com%2Findex", other.purl)
+        self.assertEqual(other.download_location, "NOASSERTION")
+        self.assertIn("Unrecognised Cargo source", other.comment)
+
+    def test_two_other_registries_give_two_packages(self):
+        a = _crate_from("registry+https://a.example.com/index")
+        b = _crate_from("registry+https://b.example.com/index")
+        self.assertNotEqual(a.key, b.key)
+
+    def test_a_checksum_is_kept_as_the_lockfile_has_it(self):
+        self.assertEqual(_crate_from(_REGISTRY, "ab" * 32).sha256, "ab" * 32)
+
+
+class BazelNamesTest(unittest.TestCase):
+    def _packages(self, *keys):
+        hashes = {
+            f"https://bcr.bazel.build/modules/{name}/{version}/source.json": "a" * 64
+            for name, version in keys
+        }
+        return gen_sbom.bazel_modules_from_lock(
+            json.dumps({"registryFileHashes": hashes})
+        )
+
+    def test_names_with_dots_and_versions_with_suffixes_are_kept(self):
+        cases = [
+            ("toml.bzl", "1.18.0.bcr.1"),
+            ("rules_rust", "0.70.0"),
+            ("abseil-cpp", "20250814.1"),
+            ("protobuf", "2.2.2-develop.bcr.20260420-79b38e95"),
+        ]
+        packages = self._packages(*cases)
+        self.assertEqual({(p.name, p.version) for p in packages}, set(cases))
+
+    def test_the_purl_and_location_use_the_name_and_version(self):
+        (package,) = self._packages(("toml.bzl", "1.18.0.bcr.1"))
+        self.assertEqual(package.purl, "pkg:generic/toml.bzl@1.18.0.bcr.1")
+        self.assertEqual(
+            package.download_location,
+            "https://bcr.bazel.build/modules/toml.bzl/1.18.0.bcr.1/",
+        )
+
+    def test_the_spdx_id_is_valid_for_these_names(self):
+        packages = self._packages(
+            ("toml.bzl", "1.18.0.bcr.1"),
+            ("protobuf", "2.2.2-develop.bcr.20260420-79b38e95"),
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        ids = [p["SPDXID"] for p in doc["packages"][1:]]
+        self.assertIn("SPDXRef-Package-toml.bzl-1.18.0.bcr.1", ids)
+        self.assertIn(
+            "SPDXRef-Package-protobuf-2.2.2-develop.bcr.20260420-79b38e95", ids
+        )
+        self.assertEqual(gen_sbom.validate_document(doc), [])
+
+    def test_a_version_with_a_plus_is_encoded_in_the_purl(self):
+        (package,) = self._packages(("m", "1.0+build.5"))
+        self.assertEqual(package.purl, "pkg:generic/m@1.0%2Bbuild.5")
+
+    def test_a_key_that_is_not_a_module_version_is_an_error(self):
+        lock = json.dumps(
+            {
+                "registryFileHashes": {
+                    "https://bcr.bazel.build/modules/a/source.json": "x"
+                }
+            }
+        )
+        with self.assertRaises(ValueError):
+            gen_sbom.bazel_modules_from_lock(lock)
+
+
+class SpdxIdTest(unittest.TestCase):
+    def _ids(self, packages):
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        return [p["SPDXID"] for p in doc["packages"][1:]]
+
+    def _package(self, name, version, purl):
+        return gen_sbom.Package(name, version, purl, "NOASSERTION")
+
+    def test_two_packages_with_one_name_and_version_get_a_suffix(self):
+        ids = self._ids(
+            [
+                self._package("mctp", "0.2.0", "pkg:cargo/mctp@0.2.0?vcs_url=a"),
+                self._package("mctp", "0.2.0", "pkg:cargo/mctp@0.2.0?vcs_url=b"),
+            ]
+        )
+        self.assertEqual(
+            ids, ["SPDXRef-Package-mctp-0.2.0", "SPDXRef-Package-mctp-0.2.0-2"]
+        )
+
+    def test_three_packages_count_up(self):
+        ids = self._ids(
+            [self._package("x", "1", f"pkg:cargo/x@1?vcs_url={n}") for n in "abc"]
+        )
+        self.assertEqual(
+            ids,
+            ["SPDXRef-Package-x-1", "SPDXRef-Package-x-1-2", "SPDXRef-Package-x-1-3"],
+        )
+
+    def test_names_that_differ_only_in_characters_the_id_replaces_still_differ(self):
+        ids = self._ids(
+            [
+                self._package("a_b", "1", "pkg:generic/a_b@1"),
+                self._package("a-b", "1", "pkg:generic/a-b@1"),
+            ]
+        )
+        self.assertEqual(len(set(ids)), 2)
+        for spdx_id in ids:
+            self.assertRegex(spdx_id, r"^SPDXRef-[A-Za-z0-9.-]+$")
+
+    def test_a_version_with_odd_characters_gives_a_valid_id(self):
+        ids = self._ids([self._package("x", "1.0+b/1 (c)", "pkg:generic/x@1")])
+        self.assertRegex(ids[0], r"^SPDXRef-[A-Za-z0-9.-]+$")
+
+    def test_the_ids_do_not_depend_on_the_order_of_the_inputs(self):
+        packages = _collect()
+        self.assertEqual(
+            self._ids(packages), self._ids(sorted(packages, key=lambda p: p.key))
+        )
+
+
+class RootPackageTest(unittest.TestCase):
+    def _doc(self, **kwargs):
+        return gen_sbom.build_spdx(
+            kwargs.pop("name", "openprot"),
+            _COMMIT,
+            "2026-12-11T15:00:00Z",
+            _collect(),
+            **kwargs,
+        )
+
+    def test_the_root_has_the_fields_of_the_project(self):
+        root = self._doc()["packages"][0]
+        self.assertEqual(root["name"], "openprot")
+        self.assertEqual(root["SPDXID"], "SPDXRef-RootPackage")
+        self.assertEqual(root["licenseDeclared"], "Apache-2.0")
+        self.assertEqual(root["licenseConcluded"], "NOASSERTION")
+        self.assertIs(root["filesAnalyzed"], False)
+        self.assertEqual(
+            root["downloadLocation"],
+            f"git+https://github.com/OpenPRoT/openprot@{_COMMIT}",
+        )
+
+    def test_the_name_option_names_the_root_the_document_and_the_namespace(self):
+        doc = self._doc(name="my-product")
+        self.assertEqual(doc["packages"][0]["name"], "my-product")
+        self.assertEqual(doc["name"], "my-product-sbom")
+        self.assertTrue(
+            doc["documentNamespace"].endswith(f"/spdx/my-product-{_COMMIT}")
+        )
+
+    def test_the_repo_url_option_sets_the_location_and_the_namespace(self):
+        doc = self._doc(repo_url="https://git.example.com/team/fork")
+        self.assertEqual(
+            doc["packages"][0]["downloadLocation"],
+            f"git+https://git.example.com/team/fork@{_COMMIT}",
+        )
+        self.assertEqual(
+            doc["documentNamespace"],
+            f"https://git.example.com/team/fork/spdx/openprot-{_COMMIT}",
+        )
+
+    def test_the_namespace_names_the_commit_so_each_release_has_its_own(self):
+        a = gen_sbom.build_spdx("o", "1" * 40, "2026-12-11T15:00:00Z", _collect())
+        b = gen_sbom.build_spdx("o", "2" * 40, "2026-12-11T15:00:00Z", _collect())
+        self.assertNotEqual(a["documentNamespace"], b["documentNamespace"])
+
+    def test_the_document_describes_the_root_once(self):
+        doc = self._doc()
+        described = [
+            r for r in doc["relationships"] if r["relationshipType"] == "DESCRIBES"
+        ]
+        self.assertEqual(
+            described,
+            [
+                {
+                    "spdxElementId": "SPDXRef-DOCUMENT",
+                    "relationshipType": "DESCRIBES",
+                    "relatedSpdxElement": "SPDXRef-RootPackage",
+                }
+            ],
+        )
+
+    def test_the_creators_name_the_tool(self):
+        creators = self._doc()["creationInfo"]["creators"]
+        self.assertTrue(any(c.startswith("Tool: openprot-gen-sbom-") for c in creators))
+
+    def test_the_time_is_in_utc_whatever_the_offset(self):
+        for given, expected in {
+            "2026-12-11T15:00:00Z": "2026-12-11T15:00:00Z",
+            "2026-12-11T10:00:00-05:00": "2026-12-11T15:00:00Z",
+            "2026-12-11T15:00:00+05:30": "2026-12-11T09:30:00Z",
+            "2026-12-11 15:00:00": "2026-12-11T15:00:00Z",
+            "2026-12-11": "2026-12-11T00:00:00Z",
+        }.items():
+            with self.subTest(given=given):
+                doc = gen_sbom.build_spdx("o", _COMMIT, given, _collect())
+                self.assertEqual(doc["creationInfo"]["created"], expected)
+
+
+class MainErrorPathsTest(unittest.TestCase):
+    def _main(
+        self, lock_text=_LOCK_A, module_lock=_MODULE_LOCK, extra=(), output="sbom.json"
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            if lock_text is not None:
+                (root / "Cargo.lock").write_text(lock_text, encoding="utf-8")
+            if module_lock is not None:
+                (root / "MODULE.bazel.lock").write_text(module_lock, encoding="utf-8")
+            args = [
+                *_SKIP_CHECKS,
+                "--repo-root",
+                tmp,
+                "--cargo-lock",
+                str(root / "Cargo.lock"),
+                "--module-lock",
+                str(root / "MODULE.bazel.lock"),
+                "--commit",
+                _COMMIT,
+                "--created",
+                "2026-12-11T15:00:00Z",
+                "--output",
+                str(root / output),
+                *extra,
+            ]
+            errors = io.StringIO()
+            with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(
+                    io.StringIO()
+                ):
+                    code = gen_sbom.main(args)
+            out = root / output
+            doc = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+            return code, errors.getvalue(), doc
+
+    def _fails(self, message, **kwargs):
+        code, errors, doc = self._main(**kwargs)
+        self.assertEqual(code, 1)
+        self.assertIsNone(doc)
+        self.assertIn(message, errors)
+        self.assertTrue(errors.startswith("gen_sbom: "))
+
+    def test_a_missing_cargo_lock_is_an_error_that_names_the_file(self):
+        self._fails("Cargo.lock", lock_text=None)
+
+    def test_a_missing_module_lock_is_an_error_that_names_the_file(self):
+        self._fails("MODULE.bazel.lock", module_lock=None)
+
+    def test_a_malformed_cargo_lock_is_an_error_that_names_the_file(self):
+        self._fails("Cargo.lock is not valid TOML", lock_text="this is = = not toml")
+
+    def test_a_package_without_a_name_is_an_error(self):
+        lock = f'[[package]]\nversion = "1"\nsource = "{_REGISTRY}"\n'
+        self._fails("has a package with no name", lock_text=lock)
+
+    def test_a_package_without_a_version_is_an_error_that_names_the_package(self):
+        lock = f'[[package]]\nname = "x"\nsource = "{_REGISTRY}"\n'
+        self._fails("has a package with no version: x", lock_text=lock)
+
+    def test_a_module_lock_that_is_not_json_is_an_error(self):
+        self._fails("MODULE.bazel.lock", module_lock="{not json")
+
+    def test_a_module_lock_without_modules_is_an_error(self):
+        self._fails(
+            "no BCR modules", module_lock=json.dumps({"registryFileHashes": {}})
+        )
+
+    def test_an_empty_cargo_lock_gives_a_document_of_the_modules_and_pins(self):
+        code, errors, doc = self._main(lock_text="")
+        self.assertEqual(code, 0, errors)
+        names = {p["name"] for p in doc["packages"]}
+        self.assertIn("rules_rust", names)
+        self.assertNotIn("bitflags", names)
+        self.assertEqual(gen_sbom.validate_document(doc), [])
+
+    def test_a_cargo_lock_with_only_a_version_is_like_an_empty_one(self):
+        code, _, doc = self._main(lock_text="version = 4\n")
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(doc)
+
+    def test_a_creation_time_that_is_not_iso_8601_is_an_error_naming_the_fix(self):
+        for created in ("garbage", "2026-13-45", "", "yesterday"):
+            with self.subTest(created=created):
+                self._fails("creation time", extra=("--created", created))
+
+    def test_an_output_in_a_missing_directory_is_an_error_naming_it(self):
+        code, errors, _ = self._main(output="missing/dir/sbom.json")
+        self.assertEqual(code, 1)
+        self.assertIn("missing", errors)
+
+    def test_an_invalid_document_is_not_written(self):
+        with mock.patch.object(
+            gen_sbom, "validate_document", return_value=["bad thing"]
+        ):
+            self._fails("the SBOM is not valid: bad thing")
+
+    def test_many_problems_are_cut_short(self):
+        problems = [f"problem {i}" for i in range(14)]
+        with mock.patch.object(gen_sbom, "validate_document", return_value=problems):
+            self._fails("and 4 more")
+
+    def test_the_options_end_up_in_the_document(self):
+        code, _, doc = self._main(
+            extra=("--name", "my-product", "--repo-url", "https://git.example.com/t/f")
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["packages"][0]["name"], "my-product")
+        self.assertIn("git.example.com/t/f", doc["packages"][0]["downloadLocation"])
+
+    def test_check_validates_the_document_and_writes_nothing(self):
+        with mock.patch.object(gen_sbom, "validate_document", return_value=["bad"]):
+            self._fails("not valid", extra=("--check",))
+        code, _, doc = self._main(extra=("--check",))
+        self.assertEqual(code, 0)
+        self.assertIsNone(doc)
+
+    def test_check_needs_no_commit_or_time_and_still_builds_the_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text(_MODULE_LOCK, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                with mock.patch.object(
+                    gen_sbom, "validate_document", wraps=gen_sbom.validate_document
+                ) as validate:
+                    code = gen_sbom.main(
+                        [
+                            "--check",
+                            *_SKIP_CHECKS,
+                            "--repo-root",
+                            tmp,
+                            "--cargo-lock",
+                            str(root / "Cargo.lock"),
+                            "--module-lock",
+                            str(root / "MODULE.bazel.lock"),
+                        ]
+                    )
+            self.assertEqual(code, 0)
+            validate.assert_called_once()
+
+
+class ValidateDocumentTest(unittest.TestCase):
+    def setUp(self):
+        self.good = gen_sbom.build_spdx(
+            "openprot", _COMMIT, "2026-12-11T15:00:00Z", _collect()
+        )
+        self.doc = copy.deepcopy(self.good)
+
+    def _problems(self):
+        return gen_sbom.validate_document(self.doc)
+
+    def _first_crate(self):
+        return next(p for p in self.doc["packages"] if "checksums" in p)
+
+    def test_a_document_of_the_script_is_valid(self):
+        self.assertEqual(self._problems(), [])
+
+    def test_a_document_with_the_graph_and_first_party_packages_is_valid(self):
+        packages = gen_sbom.collect_packages(
+            [_GRAPH_LOCK, _LOCK_A],
+            _MODULE_LOCK,
+            None,
+            None,
+            ["w/Cargo.lock", "a/Cargo.lock"],
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        self.assertEqual(gen_sbom.validate_document(doc), [])
+
+    def _assert_problem(self, text):
+        problems = self._problems()
+        self.assertTrue(any(text in p for p in problems), problems)
+
+    def test_a_wrong_header_is_reported(self):
+        for field, value, text in (
+            ("spdxVersion", "SPDX-2.2", "spdxVersion"),
+            ("dataLicense", "MIT", "dataLicense"),
+            ("SPDXID", "SPDXRef-Other", "document SPDXID"),
+            ("name", "", "no name"),
+            ("documentNamespace", "", "no documentNamespace"),
+        ):
+            with self.subTest(field=field):
+                self.doc = copy.deepcopy(self.good)
+                self.doc[field] = value
+                self._assert_problem(text)
+
+    def test_a_creation_time_that_is_not_utc_is_reported(self):
+        for created in ("2026-12-11T15:00:00+01:00", "2026-12-11", ""):
+            with self.subTest(created=created):
+                self.doc = copy.deepcopy(self.good)
+                self.doc["creationInfo"]["created"] = created
+                self._assert_problem("created is")
+
+    def test_creators_are_checked(self):
+        self.doc["creationInfo"]["creators"] = []
+        self._assert_problem("no creators")
+        self.doc["creationInfo"]["creators"] = ["openprot"]
+        self._assert_problem("'openprot' is malformed")
+
+    def test_an_spdx_id_with_other_characters_is_reported(self):
+        self._first_crate()["SPDXID"] = "SPDXRef-has space"
+        self._assert_problem("has the SPDXID")
+
+    def test_a_repeated_spdx_id_is_reported(self):
+        self.doc["packages"][2]["SPDXID"] = self.doc["packages"][1]["SPDXID"]
+        self._assert_problem("used twice")
+
+    def test_a_missing_field_is_reported(self):
+        for field in ("name", "versionInfo", "downloadLocation"):
+            with self.subTest(field=field):
+                self.doc = copy.deepcopy(self.good)
+                del self._first_crate()[field]
+                self._assert_problem(f"has no {field}")
+
+    def test_missing_license_fields_and_analysis_flag_are_reported(self):
+        for field in ("licenseConcluded", "licenseDeclared", "copyrightText"):
+            with self.subTest(field=field):
+                self.doc = copy.deepcopy(self.good)
+                del self._first_crate()[field]
+                self._assert_problem(f"has no {field}")
+        self.doc = copy.deepcopy(self.good)
+        self._first_crate()["filesAnalyzed"] = True
+        self._assert_problem("filesAnalyzed")
+
+    def test_a_checksum_that_is_not_a_sha256_is_reported(self):
+        for value in ("00", "g" * 64, "A" * 64, "a" * 63, "a" * 65, ""):
+            with self.subTest(value=value):
+                self.doc = copy.deepcopy(self.good)
+                self._first_crate()["checksums"] = [
+                    {"algorithm": "SHA256", "checksumValue": value}
+                ]
+                self._assert_problem("has the checksum")
+
+    def test_another_checksum_algorithm_is_reported(self):
+        self._first_crate()["checksums"] = [
+            {"algorithm": "SHA1", "checksumValue": "a" * 40}
+        ]
+        self._assert_problem("has the checksum")
+
+    def test_a_package_url_that_is_malformed_is_reported(self):
+        for locator in (
+            "cargo/x@1",
+            "pkg:cargo/x",
+            "pkg:cargo/@1",
+            "pkg:Cargo/x@1",
+            "pkg:cargo/x@ 1",
+        ):
+            with self.subTest(locator=locator):
+                self.doc = copy.deepcopy(self.good)
+                self._first_crate()["externalRefs"][0]["referenceLocator"] = locator
+                self._assert_problem("package URL")
+
+    def test_a_supplier_that_is_malformed_is_reported(self):
+        self._first_crate()["supplier"] = "crates.io"
+        self._assert_problem("the supplier")
+        self._first_crate()["supplier"] = "Organization: crates.io"
+        self.assertEqual(self._problems(), [])
+        self._first_crate()["supplier"] = "NOASSERTION"
+        self.assertEqual(self._problems(), [])
+
+    def test_a_relationship_to_a_package_that_is_not_there_is_reported(self):
+        self.doc["relationships"].append(
+            {
+                "spdxElementId": "SPDXRef-RootPackage",
+                "relationshipType": "DEPENDS_ON",
+                "relatedSpdxElement": "SPDXRef-Package-nothing-1",
+            }
+        )
+        self._assert_problem("which is not in the document")
+
+    def test_an_unknown_relationship_type_is_reported(self):
+        self.doc["relationships"][1]["relationshipType"] = "CONTAINS"
+        self._assert_problem("unknown type")
+
+    def test_a_relationship_listed_twice_is_reported(self):
+        self.doc["relationships"].append(dict(self.doc["relationships"][1]))
+        self._assert_problem("listed twice")
+
+    def test_a_package_that_nothing_relates_is_reported(self):
+        self.doc["relationships"] = [
+            r
+            for r in self.doc["relationships"]
+            if r["relatedSpdxElement"] != self.doc["packages"][1]["SPDXID"]
+        ]
+        self._assert_problem("is not related to the root")
+
+    def test_a_document_that_describes_nothing_or_two_roots_is_reported(self):
+        describes = self.doc["relationships"][0]
+        self.doc["relationships"] = self.doc["relationships"][1:]
+        self._assert_problem("describes 0 packages")
+        self.doc["relationships"] = [
+            describes,
+            dict(describes, relatedSpdxElement=self.doc["packages"][1]["SPDXID"]),
+        ] + self.doc["relationships"]
+        self._assert_problem("describes 2 packages")
+
+    def test_a_tool_relationship_ties_a_package_to_the_root(self):
+        crate = self._first_crate()["SPDXID"]
+        self.doc["relationships"] = [
+            r for r in self.doc["relationships"] if r["relatedSpdxElement"] != crate
+        ] + [
+            {
+                "spdxElementId": crate,
+                "relationshipType": "DEV_TOOL_OF",
+                "relatedSpdxElement": "SPDXRef-RootPackage",
+            }
+        ]
+        self.assertEqual(self._problems(), [])
+
+    def test_an_empty_document_is_reported_many_ways(self):
+        self.assertGreater(len(gen_sbom.validate_document({})), 4)
 
 
 if __name__ == "__main__":
