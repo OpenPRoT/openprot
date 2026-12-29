@@ -51,6 +51,10 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     repos that other modules generate.
 
 `--check` runs all of these checks without writing an SBOM; presubmit uses it.
+Both a check and a run build the document and validate its structure before
+anything is written: the SPDX IDs, the fields and checksums of each package,
+the package URLs, and that the relationships tie every package to the root.
+A document that fails is not written.
 
 The output is deterministic: packages are sorted, and the creation time and
 document namespace come from the commit being released.
@@ -149,11 +153,19 @@ class Package:
         )
 
 
-def _cargo_purl(name: str, version: str, vcs_url: str | None = None) -> str:
+def _cargo_purl(
+    name: str,
+    version: str,
+    vcs_url: str | None = None,
+    repository_url: str | None = None,
+) -> str:
     purl = f"pkg:cargo/{name}@{quote(version, safe='')}"
+    # A git crate, or a crate from another registry, is not the crates.io crate
+    # of the same name and version, and a scanner would match it to that one.
     if vcs_url:
-        # A git crate is not the crates.io crate of the same name and version.
         purl += f"?vcs_url={quote(vcs_url, safe='')}"
+    elif repository_url:
+        purl += f"?repository_url={quote(repository_url, safe='')}"
     return purl
 
 
@@ -165,6 +177,7 @@ def _package_from_lock(pkg: dict) -> Package:
     name, version, source = pkg["name"], pkg["version"], pkg["source"]
     comment = None
     vcs_url = None
+    repository_url = None
     if source in _CRATES_IO_SOURCES:
         download = _crates_io_download(name, version)
     elif source.startswith("git+"):
@@ -176,10 +189,12 @@ def _package_from_lock(pkg: dict) -> Package:
     else:
         download = NOASSERTION
         comment = f"Unrecognised Cargo source: {source}"
+        if source.startswith("registry+"):
+            repository_url = source[len("registry+") :]
     return Package(
         name=name,
         version=version,
-        purl=_cargo_purl(name, version, vcs_url),
+        purl=_cargo_purl(name, version, vcs_url, repository_url),
         download_location=download,
         sha256=pkg.get("checksum"),
         comment=comment,
@@ -327,7 +342,17 @@ def crates_from_cargo_locks(
     unique: dict[PackageKey, Package] = {}
     for number, text in enumerate(lock_texts):
         label = labels[number] if labels else _anonymous_label(text)
-        pkgs = tomllib.loads(text).get("package", [])
+        try:
+            pkgs = tomllib.loads(text).get("package", [])
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"{label} is not valid TOML: {exc}") from exc
+        for pkg in pkgs:
+            for field in ("name", "version"):
+                if field not in pkg:
+                    raise ValueError(
+                        f"{label} has a package with no {field}: "
+                        f"{pkg.get('name') or pkg.get('version') or pkg}"
+                    )
         role = roles[label].kind if roles and label in roles else ""
         built = [
             (
@@ -1155,7 +1180,13 @@ def _spdx_id(prefix: str, *parts: str) -> str:
 
 
 def _utc_timestamp(value: str) -> str:
-    parsed = datetime.fromisoformat(value)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"cannot read the creation time {value!r}; use ISO 8601, such as "
+            "2026-12-11T15:00:00Z"
+        ) from exc
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1341,6 +1372,118 @@ def build_spdx(
     }
 
 
+_CHECK_COMMIT = "0" * 40
+_CHECK_CREATED = "1970-01-01T00:00:00Z"
+
+_SPDX_ID = re.compile(r"^SPDXRef-[A-Za-z0-9.-]+$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_CREATED = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+_PURL = re.compile(r"^pkg:[a-z][a-z0-9.+-]*/[^@\s]+@\S+$")
+_CREATOR = re.compile(r"^(Tool|Organization|Person): \S")
+_SUPPLIER = re.compile(r"^(NOASSERTION|(Organization|Person): \S.*)$")
+# DESCRIBES ties the document to the root, and the others tie packages.
+_RELATIONSHIP_TYPES = {"DESCRIBES", "DEPENDS_ON", "BUILD_TOOL_OF", "DEV_TOOL_OF"}
+
+
+def validate_document(doc: dict) -> list[str]:
+    """The ways in which an SPDX document of this script is malformed.
+
+    This is a structural check of what the script writes, without the SPDX
+    libraries: the header, the creators, the SPDX IDs, the fields and the
+    checksum of each package, the package URLs, and that the relationships
+    tie every package to the root. An empty list means that none was found.
+    """
+    problems = []
+    if doc.get("spdxVersion") != "SPDX-2.3":
+        problems.append(f"spdxVersion is {doc.get('spdxVersion')!r}")
+    if doc.get("dataLicense") != "CC0-1.0":
+        problems.append(f"dataLicense is {doc.get('dataLicense')!r}")
+    if doc.get("SPDXID") != "SPDXRef-DOCUMENT":
+        problems.append(f"the document SPDXID is {doc.get('SPDXID')!r}")
+    for field in ("name", "documentNamespace"):
+        if not doc.get(field):
+            problems.append(f"the document has no {field}")
+    info = doc.get("creationInfo") or {}
+    if not _CREATED.match(str(info.get("created", ""))):
+        problems.append(f"created is {info.get('created')!r}")
+    creators = info.get("creators") or []
+    if not creators:
+        problems.append("there are no creators")
+    problems += [
+        f"creator {c!r} is malformed" for c in creators if not _CREATOR.match(c)
+    ]
+
+    ids = []
+    for package in doc.get("packages") or []:
+        name = package.get("name") or "(no name)"
+        spdx_id = package.get("SPDXID", "")
+        ids.append(spdx_id)
+        if not _SPDX_ID.match(spdx_id):
+            problems.append(f"package {name} has the SPDXID {spdx_id!r}")
+        for field in ("name", "versionInfo", "downloadLocation"):
+            if not package.get(field):
+                problems.append(f"package {spdx_id} has no {field}")
+        if package.get("filesAnalyzed") is not False:
+            problems.append(f"package {name} does not say filesAnalyzed is false")
+        for field in ("licenseConcluded", "licenseDeclared", "copyrightText"):
+            if field not in package:
+                problems.append(f"package {name} has no {field}")
+        if "supplier" in package and not _SUPPLIER.match(package["supplier"]):
+            problems.append(f"package {name} has the supplier {package['supplier']!r}")
+        for checksum in package.get("checksums", []):
+            if checksum.get("algorithm") != "SHA256" or not _SHA256.match(
+                str(checksum.get("checksumValue", ""))
+            ):
+                problems.append(f"package {name} has the checksum {checksum!r}")
+        for ref in package.get("externalRefs", []):
+            if ref.get("referenceType") == "purl" and not _PURL.match(
+                str(ref.get("referenceLocator", ""))
+            ):
+                problems.append(
+                    f"package {name} has the package URL {ref.get('referenceLocator')!r}"
+                )
+    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicated:
+        problems.append(f"SPDXIDs used twice: {duplicated}")
+
+    known = set(ids) | {"SPDXRef-DOCUMENT"}
+    seen = set()
+    neighbours: dict[str, set[str]] = {}
+    described = 0
+    for r in doc.get("relationships") or []:
+        edge = (
+            r.get("spdxElementId"),
+            r.get("relationshipType"),
+            r.get("relatedSpdxElement"),
+        )
+        if edge in seen:
+            problems.append(f"relationship {edge} is listed twice")
+        seen.add(edge)
+        if edge[1] not in _RELATIONSHIP_TYPES:
+            problems.append(f"relationship {edge} has an unknown type")
+        described += edge[1] == "DESCRIBES"
+        for end in (edge[0], edge[2]):
+            if end not in known:
+                problems.append(
+                    f"relationship {edge} names {end!r}, which is not in the document"
+                )
+        neighbours.setdefault(edge[0], set()).add(edge[2])
+        neighbours.setdefault(edge[2], set()).add(edge[0])
+    if described != 1:
+        problems.append(f"the document describes {described} packages, not one")
+    reached = set()
+    stack = ["SPDXRef-DOCUMENT"]
+    while stack:
+        node = stack.pop()
+        if node not in reached:
+            reached.add(node)
+            stack.extend(neighbours.get(node, ()))
+    problems += [
+        f"package {i} is not related to the root" for i in ids if i not in reached
+    ]
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -1428,23 +1571,30 @@ def main(argv: list[str] | None = None) -> int:
             [_lockfile_label(path, args.repo_root) for path in args.cargo_lock],
             _LOCKFILE_ROLES,
         )
-        if args.check:
-            print(f"SBOM check passed: {len(packages)} packages")
-            return 0
+        # A check builds the document too, with a placeholder commit and time,
+        # so that the output is validated on the real lockfiles in presubmit.
         document = build_spdx(
             args.name,
-            args.commit,
-            args.created,
+            _CHECK_COMMIT if args.commit is None else args.commit,
+            _CHECK_CREATED if args.created is None else args.created,
             packages,
             args.repo_url,
             args.version,
             args.source_archive,
         )
+        problems = validate_document(document)
+        if problems:
+            shown = "; ".join(problems[:10])
+            more = f"; and {len(problems) - 10} more" if len(problems) > 10 else ""
+            raise ValueError(f"the SBOM is not valid: {shown}{more}")
+        if args.check:
+            print(f"SBOM check passed: {len(packages)} packages")
+            return 0
+        args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError) as exc:
         print(f"gen_sbom: {exc}", file=sys.stderr)
         return 1
 
-    args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     print(f"SBOM for {args.name} @ {args.commit}: {len(packages)} packages")
     return 0
 

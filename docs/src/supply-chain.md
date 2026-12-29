@@ -143,6 +143,13 @@ The check does not see a download that a repository rule makes by running
 another program, a rule whose name the patterns do not match, or the
 repositories that other modules generate.
 
+The script also validates the SBOM that it builds, before it writes anything:
+the SPDX IDs, the fields and the SHA-256 checksum of each package, the package
+URLs, and that the relationships tie every package to the root. A document that
+fails is not written. `./pw presubmit` builds and validates the SBOM from the
+real lockfiles on every pull request, so a change that would make the release
+write an invalid SBOM fails the pull request instead.
+
 ## Verifying a release artifact
 
 Install the [GitHub CLI](https://cli.github.com/) and run:
