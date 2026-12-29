@@ -82,6 +82,13 @@ _REGISTRY_SUPPLIERS = {
 }
 # Code hosts where the first part of a path names the owner of the repository.
 _OWNER_HOSTS = ("github.com", "raw.githubusercontent.com")
+# Cloud Storage buckets, as (host, bucket), whose owner the URL does not name
+# but a maintainer has confirmed. A file in any other bucket has no supplier.
+_BUCKET_SUPPLIERS = {
+    # The Caliptra FPGA bitstream. Confirmed on #1183: the Caliptra team manages
+    # it as part of the caliptra-infra repository of chipsalliance.
+    ("storage.googleapis.com", "caliptra-github-ci-bitstreams"): "chipsalliance",
+}
 _CRATES_IO_SOURCES = (
     "registry+https://github.com/rust-lang/crates.io-index",
     "registry+sparse+https://index.crates.io/",
@@ -1030,8 +1037,9 @@ def supplier(package: Package) -> str:
     A first-party package is supplied by this project. A package from a
     registry is supplied by the registry, and one from a git or archive URL on
     a code host by the owner of the repository, such as the GitHub organization.
-    Anything else is NOASSERTION, which says that the source is not known and
-    not that there is none.
+    A file in a Cloud Storage bucket on the reviewed list has the owner that a
+    maintainer confirmed. Anything else is NOASSERTION, which says that the
+    source is not known and not that there is none.
     """
     if package.scope:
         return f"Organization: {ORGANIZATION}"
@@ -1044,6 +1052,8 @@ def supplier(package: Package) -> str:
         return f"Organization: {owner}"
     if host.endswith(".googlesource.com"):
         return f"Organization: {host.split('.')[0]}"
+    if (host, owner) in _BUCKET_SUPPLIERS:
+        return f"Organization: {_BUCKET_SUPPLIERS[(host, owner)]}"
     return NOASSERTION
 
 

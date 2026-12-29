@@ -837,6 +837,29 @@ class SupplierTest(unittest.TestCase):
             with self.subTest(location=location):
                 self.assertEqual(self._supplier(location), "NOASSERTION")
 
+    def test_the_caliptra_bitstream_bucket_is_supplied_by_chipsalliance(self):
+        location = (
+            "https://storage.googleapis.com/caliptra-github-ci-bitstreams/v1/"
+            "a2cd177353b7f06170766f367743b98c900b1d7b/runtime_a2cd177.pdi"
+        )
+        self.assertEqual(self._supplier(location), "Organization: chipsalliance")
+
+    def test_only_the_bucket_on_the_list_is_trusted(self):
+        for location in (
+            "https://storage.googleapis.com/caliptra-github-ci-bitstreams-other/a.pdi",
+            "https://storage.googleapis.com/other/caliptra-github-ci-bitstreams/a.pdi",
+            "https://example.com/caliptra-github-ci-bitstreams/a.pdi",
+            "https://storage.googleapis.com/",
+        ):
+            with self.subTest(location=location):
+                self.assertEqual(self._supplier(location), "NOASSERTION")
+
+    def test_every_bucket_on_the_list_names_an_organization(self):
+        for (host, bucket), owner in gen_sbom._BUCKET_SUPPLIERS.items():
+            with self.subTest(bucket=bucket):
+                self.assertTrue(host and bucket and owner)
+                self.assertNotIn("/", bucket)
+
     def test_a_download_location_that_is_not_a_url_is_noassertion(self):
         for location in ("NOASSERTION", "NONE", ""):
             with self.subTest(location=location):
