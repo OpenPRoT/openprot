@@ -634,10 +634,13 @@ class SpdxTest(unittest.TestCase):
         self.assertIn("no statement is made about the license", comment)
         self.assertIn("does not mean that the component has no license", comment)
 
-    def test_creator_names_the_tool_version(self):
+    def test_creators_name_the_organization_and_the_tool_version(self):
         self.assertEqual(
             self._document()["creationInfo"]["creators"],
-            [f"Tool: openprot-gen-sbom-{gen_sbom.TOOL_VERSION}"],
+            [
+                "Organization: OpenPRoT",
+                f"Tool: openprot-gen-sbom-{gen_sbom.TOOL_VERSION}",
+            ],
         )
 
     def test_root_version_is_the_commit_without_a_version(self):
@@ -751,7 +754,7 @@ class SpdxGraphTest(unittest.TestCase):
         self.assertEqual(packages["app"]["supplier"], "Organization: OpenPRoT")
         self.assertIn("w/Cargo.lock", packages["app"]["comment"])
         self.assertIn("externalRefs", packages["alpha"])
-        self.assertNotIn("supplier", packages["alpha"])
+        self.assertEqual(packages["alpha"]["supplier"], "Organization: crates.io")
 
     def test_the_document_does_not_depend_on_the_order_of_the_lockfiles(self):
         first = self._document((_GRAPH_LOCK, _LOCK_B), ("a/Cargo.lock", "b/Cargo.lock"))
@@ -776,6 +779,142 @@ class SpdxGraphTest(unittest.TestCase):
             if r["relatedSpdxElement"] == alpha[0]["SPDXID"]
         ]
         self.assertEqual(len(into_alpha), 4)  # the app and the member of each lockfile
+
+
+def _package_at(location, scope="", name="x"):
+    return gen_sbom.Package(name, "1", "pkg:generic/x@1", location, scope=scope)
+
+
+class SupplierTest(unittest.TestCase):
+    def _supplier(self, location, **kwargs):
+        return gen_sbom.supplier(_package_at(location, **kwargs))
+
+    def test_registries_supply_their_packages(self):
+        cases = {
+            "https://crates.io/api/v1/crates/serde/1.0.0/download": "crates.io",
+            "https://static.crates.io/crates/serde/1.0.0/download": "crates.io",
+            "https://bcr.bazel.build/modules/rules_rust/0.70.0/": "Bazel Central Registry",
+            "https://pypi.org/project/hjson/3.1.0/": "PyPI",
+            "https://files.pythonhosted.org/packages/x/hjson.tar.gz": "PyPI",
+        }
+        for location, organization in cases.items():
+            with self.subTest(location=location):
+                self.assertEqual(
+                    self._supplier(location), f"Organization: {organization}"
+                )
+
+    def test_a_github_repository_is_supplied_by_its_owner(self):
+        cases = {
+            "git+https://github.com/CodeConstruct/mctp-rs.git@"
+            + "a" * 40: "CodeConstruct",
+            "git+https://github.com/chipsalliance/caliptra-sw@"
+            + "b" * 40: "chipsalliance",
+            "https://github.com/lowRISC/qemu/releases/download/v1/q.tar.gz": "lowRISC",
+            "https://raw.githubusercontent.com/chipsalliance/x/abc/f.hjson": "chipsalliance",
+            "git+ssh://git@github.com/AspeedTech-BMC/ast1060-pac.git@"
+            + "c" * 40: "AspeedTech-BMC",
+        }
+        for location, owner in cases.items():
+            with self.subTest(location=location):
+                self.assertEqual(self._supplier(location), f"Organization: {owner}")
+
+    def test_a_googlesource_host_is_supplied_by_its_project(self):
+        location = "git+https://pigweed.googlesource.com/pigweed/pigweed@" + "d" * 40
+        self.assertEqual(self._supplier(location), "Organization: pigweed")
+
+    def test_the_host_is_compared_in_lower_case(self):
+        self.assertEqual(
+            self._supplier("https://CRATES.IO/api/v1/crates/x/1/download"),
+            "Organization: crates.io",
+        )
+
+    def test_an_unknown_host_is_noassertion(self):
+        for location in (
+            "https://storage.googleapis.com/bucket/a/b.pdi",
+            "https://example.com/org/repo.tar.gz",
+            "git+https://gitlab.com/org/repo.git@" + "e" * 40,
+        ):
+            with self.subTest(location=location):
+                self.assertEqual(self._supplier(location), "NOASSERTION")
+
+    def test_a_download_location_that_is_not_a_url_is_noassertion(self):
+        for location in ("NOASSERTION", "NONE", ""):
+            with self.subTest(location=location):
+                self.assertEqual(self._supplier(location), "NOASSERTION")
+
+    def test_a_github_url_without_an_owner_is_noassertion(self):
+        self.assertEqual(self._supplier("https://github.com/"), "NOASSERTION")
+
+    def test_a_first_party_package_is_supplied_by_this_project(self):
+        self.assertEqual(
+            self._supplier("NOASSERTION", scope="a/Cargo.lock"),
+            "Organization: OpenPRoT",
+        )
+
+    def test_the_supplier_names_an_organization_in_the_spdx_form(self):
+        self.assertRegex(
+            self._supplier("https://github.com/o/r.git"), r"^Organization: \S"
+        )
+
+
+class NtiaElementsTest(unittest.TestCase):
+    """The minimum elements that the NTIA names, checked on the document."""
+
+    def _document(self):
+        packages = gen_sbom.collect_packages(
+            [_GRAPH_LOCK, _LOCK_A],
+            _MODULE_LOCK,
+            None,
+            None,
+            ["w/Cargo.lock", "a/Cargo.lock"],
+        )
+        return gen_sbom.build_spdx(
+            "openprot", _COMMIT, "2026-12-11T15:00:00Z", packages
+        )
+
+    def test_every_package_has_a_name_a_version_and_a_supplier(self):
+        for package in self._document()["packages"]:
+            with self.subTest(package=package["name"]):
+                self.assertTrue(package["name"])
+                self.assertTrue(package["versionInfo"])
+                self.assertRegex(
+                    package["supplier"], r"^(Organization: \S.*|NOASSERTION)$"
+                )
+
+    def test_every_package_but_the_first_party_ones_has_a_unique_identifier(self):
+        for package in self._document()["packages"]:
+            if package["supplier"] == "Organization: OpenPRoT":
+                continue
+            with self.subTest(package=package["name"]):
+                refs = package["externalRefs"]
+                self.assertTrue(any(r["referenceType"] == "purl" for r in refs))
+
+    def test_the_document_names_its_author_and_when_it_was_made(self):
+        info = self._document()["creationInfo"]
+        self.assertRegex(info["created"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertTrue(any(c.startswith("Organization: ") for c in info["creators"]))
+
+    def test_the_dependencies_are_related(self):
+        relationships = self._document()["relationships"]
+        self.assertTrue(
+            any(r["relationshipType"] == "DEPENDS_ON" for r in relationships)
+        )
+
+    def test_a_crate_is_supplied_by_its_registry_and_a_git_crate_by_its_owner(self):
+        suppliers = {
+            (p["name"], p["downloadLocation"].split("@")[0]): p["supplier"]
+            for p in self._document()["packages"]
+        }
+        self.assertEqual(
+            suppliers[
+                ("bitflags", "https://crates.io/api/v1/crates/bitflags/2.9.1/download")
+            ],
+            "Organization: crates.io",
+        )
+        self.assertEqual(
+            suppliers[("mctp", "git+https://github.com/CodeConstruct/mctp-rs.git")],
+            "Organization: CodeConstruct",
+        )
 
 
 class LockfileCoverageTest(unittest.TestCase):

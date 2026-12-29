@@ -22,6 +22,11 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     packages that nothing else depends on: the first-party roots, the Bazel
     modules and the pins, whose dependencies the lockfiles do not record. The
     script fails on an entry that does not name exactly one package.
+  * The supplier of each package, as SPDX defines it: the distribution source.
+    That is the registry (crates.io, the Bazel Central Registry, PyPI), the
+    owner of a GitHub repository, or this project for first-party packages.
+    NOASSERTION says that the source names no owner. The SBOM names this
+    project as its author and the tool, with its version, as its creator.
   * The Bazel Central Registry modules that MODULE.bazel.lock selected. The
     script fails on a `source.json` entry from any other registry.
   * The dependencies pinned outside the lockfiles: the git and archive
@@ -59,11 +64,24 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 NOASSERTION = "NOASSERTION"
 TOOL_VERSION = "1"
 _DEFAULT_REPO_URL = "https://github.com/OpenPRoT/openprot"
+ORGANIZATION = "OpenPRoT"
+
+# SPDX defines the supplier of a package as its distribution source, which can
+# differ from whoever wrote it. Registries distribute every package in them.
+_REGISTRY_SUPPLIERS = {
+    "crates.io": "crates.io",
+    "static.crates.io": "crates.io",
+    "bcr.bazel.build": "Bazel Central Registry",
+    "pypi.org": "PyPI",
+    "files.pythonhosted.org": "PyPI",
+}
+# Code hosts where the first part of a path names the owner of the repository.
+_OWNER_HOSTS = ("github.com", "raw.githubusercontent.com")
 _CRATES_IO_SOURCES = (
     "registry+https://github.com/rust-lang/crates.io-index",
     "registry+sparse+https://index.crates.io/",
@@ -1006,6 +1024,29 @@ def _utc_timestamp(value: str) -> str:
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def supplier(package: Package) -> str:
+    """The SPDX supplier of a package: its distribution source, if known.
+
+    A first-party package is supplied by this project. A package from a
+    registry is supplied by the registry, and one from a git or archive URL on
+    a code host by the owner of the repository, such as the GitHub organization.
+    Anything else is NOASSERTION, which says that the source is not known and
+    not that there is none.
+    """
+    if package.scope:
+        return f"Organization: {ORGANIZATION}"
+    url = urlsplit(package.download_location.removeprefix("git+"))
+    host = url.hostname or ""
+    if host in _REGISTRY_SUPPLIERS:
+        return f"Organization: {_REGISTRY_SUPPLIERS[host]}"
+    owner = url.path.strip("/").split("/")[0]
+    if host in _OWNER_HOSTS and owner:
+        return f"Organization: {owner}"
+    if host.endswith(".googlesource.com"):
+        return f"Organization: {host.split('.')[0]}"
+    return NOASSERTION
+
+
 def _top_level(packages: list[Package]) -> list[Package]:
     """The packages that the root depends on directly.
 
@@ -1058,7 +1099,7 @@ def build_spdx(
         "versionInfo": version or commit,
         "downloadLocation": f"git+{repo_url}@{commit}",
         "filesAnalyzed": False,
-        "supplier": "Organization: OpenPRoT",
+        "supplier": f"Organization: {ORGANIZATION}",
         "licenseConcluded": NOASSERTION,
         "licenseDeclared": "Apache-2.0",
         "copyrightText": NOASSERTION,
@@ -1090,12 +1131,11 @@ def build_spdx(
             "versionInfo": package.version,
             "downloadLocation": package.download_location,
             "filesAnalyzed": False,
+            "supplier": supplier(package),
             "licenseConcluded": NOASSERTION,
             "licenseDeclared": NOASSERTION,
             "copyrightText": NOASSERTION,
         }
-        if package.scope:
-            entry["supplier"] = "Organization: OpenPRoT"
         if package.purl:
             entry["externalRefs"] = [
                 {
@@ -1141,7 +1181,10 @@ def build_spdx(
         "documentNamespace": f"{repo_url}/spdx/{root_name}-{commit}",
         "creationInfo": {
             "created": _utc_timestamp(created),
-            "creators": [f"Tool: openprot-gen-sbom-{TOOL_VERSION}"],
+            "creators": [
+                f"Organization: {ORGANIZATION}",
+                f"Tool: openprot-gen-sbom-{TOOL_VERSION}",
+            ],
             "comment": _DOCUMENT_COMMENT,
         },
         "packages": spdx_packages,

@@ -77,6 +77,19 @@ of them are `DEPENDS_ON`. The module graph of Bazel is not in
 `MODULE.bazel.lock`, so the modules and the pins have no dependencies of their
 own in the SBOM.
 
+Each package names its supplier. SPDX defines the supplier as the distribution
+source of a package, which can differ from whoever wrote it. It is `crates.io`
+for a registry crate, the Bazel Central Registry for a module, PyPI for a Python
+package, and the owner of the repository for a package from GitHub, such as
+`chipsalliance`. The first-party packages are supplied by `OpenPRoT`. A package
+whose source names no owner, such as a file in a cloud storage bucket, has the
+supplier `NOASSERTION`, which says that the source is not known. The SBOM names
+its author as `Organization: OpenPRoT` and names the tool and its version.
+Together with the names, versions, package URLs, relationships and timestamp,
+that covers the minimum elements of the NTIA, except for the packages whose
+supplier is `NOASSERTION`. The `ntia-conformance-checker` tool reports exactly
+those.
+
 Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
 about the license of a component. It does not mean that the component has no
 license.
