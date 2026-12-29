@@ -116,6 +116,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d7e60934ceec538daadb9d8432424ed043a904d8e0243f3c6446bce549a46ac"
 
 [[package]]
+name = "bitfield"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b56e92e42c7e82416925c583156d76ae1d3d83fa5133c379173319dbe1ad51e"
+dependencies = [
+ "bitfield-macros",
+]
+
+[[package]]
+name = "bitfield-macros"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11499bf38d9079be6f0f993f9d033ab3cc4dbd66bd5a51a63b6310ea689f534b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.5",
+]
+
+[[package]]
 name = "bitfield-struct"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1060,18 +1080,19 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 [[package]]
 name = "pldm-common"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/pldm-lib.git#a82db709ed80051a598f5cfb147ac0a36a2ae3f0"
+source = "git+https://github.com/OpenPRoT/pldm-lib.git#c4911cb1a6591dcf0a4d25f1a8e097a40dd674e0"
 dependencies = [
- "bitfield 0.14.0",
+ "bitfield 0.20.0",
+ "crc",
  "zerocopy",
 ]
 
 [[package]]
 name = "pldm-interface"
 version = "0.1.0"
-source = "git+https://github.com/OpenPRoT/pldm-lib.git#a82db709ed80051a598f5cfb147ac0a36a2ae3f0"
+source = "git+https://github.com/OpenPRoT/pldm-lib.git#c4911cb1a6591dcf0a4d25f1a8e097a40dd674e0"
 dependencies = [
- "bitfield 0.14.0",
+ "bitfield 0.20.0",
  "pldm-common",
  "zerocopy",
 ]
