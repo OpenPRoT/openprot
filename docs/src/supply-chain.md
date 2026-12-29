@@ -64,6 +64,24 @@ host-only tooling, such as the crates of the documentation tools, and crates for
 operating systems and processors that the firmware does not run on. A scanner can
 therefore report findings against components that do not ship.
 
+To tell firmware from tooling, `presubmit/gen_sbom.py` has a role for each
+`Cargo.lock` in `_LOCKFILE_ROLES`, with the reason taken from what the repository
+says about it. A lockfile is for `firmware` (the embedded Caliptra crates), for a
+`build tool` (the documentation plugins), for a `development tool` (the Caliptra
+host tools and emulator), or `mixed`. The root crate universe is `mixed`: it holds
+the crates that firmware links and the dependencies of Pigweed's tools, and a
+lockfile cannot tell them apart. A lockfile without a role, or a role for a
+lockfile that no longer exists, fails the check.
+
+Each crate says in its comment which lockfiles list it, with their roles, and a
+crate that only lockfiles for tools list says so. The root of a tooling lockfile
+has the relationship `BUILD_TOOL_OF` or `DEV_TOOL_OF` to the root of the SBOM,
+and not `DEPENDS_ON`, which tells a scanner that it is not part of what the
+release ships. A crate that is listed by a `mixed` lockfile may or may not link
+into firmware. A role says what a lockfile is for. It does not say what an image
+links, and the SBOM has no list of what a firmware image links: that needs the
+Bazel build graph, and a release is source only.
+
 The SBOM has the dependency graph of the crates, so that a reader can tell a
 direct dependency from a transitive one and see what pulls in a crate. Each
 crate has a `DEPENDS_ON` relationship to every crate that its entry in
