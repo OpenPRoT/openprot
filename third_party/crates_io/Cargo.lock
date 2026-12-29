@@ -111,12 +111,6 @@ checksum = "46afbd2983a5d5a7bd740ccb198caf5b82f45c40c09c0eed36052d91cb92e719"
 
 [[package]]
 name = "bitfield"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d7e60934ceec538daadb9d8432424ed043a904d8e0243f3c6446bce549a46ac"
-
-[[package]]
-name = "bitfield"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b56e92e42c7e82416925c583156d76ae1d3d83fa5133c379173319dbe1ad51e"
@@ -1270,7 +1264,7 @@ version = "0.1.0"
 dependencies = [
  "aligned",
  "anyhow",
- "bitfield 0.14.0",
+ "bitfield 0.20.0",
  "bitfield-struct",
  "bitflags",
  "byteorder",
