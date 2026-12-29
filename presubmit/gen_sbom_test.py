@@ -387,6 +387,31 @@ class DependencyGraphTest(unittest.TestCase):
             _graph(lock)
 
 
+class PackageKeyTest(unittest.TestCase):
+    def test_the_key_names_its_parts(self):
+        package = gen_sbom.Package(
+            "x", "1.2", "pkg:generic/x@1.2", "https://e.com/x", scope="a/Cargo.lock"
+        )
+        key = package.key
+        self.assertIsInstance(key, gen_sbom.PackageKey)
+        self.assertEqual(
+            (key.name, key.version, key.purl, key.download_location, key.scope),
+            ("x", "1.2", "pkg:generic/x@1.2", "https://e.com/x", "a/Cargo.lock"),
+        )
+
+    def test_the_key_is_a_tuple_that_sorts_and_hashes_like_one(self):
+        key = gen_sbom.Package("x", "1", "p", "d").key
+        self.assertEqual(key, ("x", "1", "p", "d", ""))
+        self.assertEqual(hash(key), hash(("x", "1", "p", "d", "")))
+        later = gen_sbom.Package("y", "1", "p", "d").key
+        self.assertEqual(sorted([later, key]), [key, later])
+
+    def test_a_first_party_package_differs_from_a_crate_by_its_lockfile(self):
+        a = gen_sbom.Package("x", "1", "", "NOASSERTION", scope="a/Cargo.lock")
+        b = gen_sbom.Package("x", "1", "", "NOASSERTION", scope="b/Cargo.lock")
+        self.assertNotEqual(a.key, b.key)
+
+
 class TopLevelTest(unittest.TestCase):
     def _package(self, name, depends_on=()):
         return gen_sbom.Package(
@@ -432,7 +457,7 @@ class CollectGraphTest(unittest.TestCase):
             "1",
             "pkg:generic/x@1",
             "NOASSERTION",
-            depends_on=(("nothing", "0", "p", "d", ""),),
+            depends_on=(gen_sbom.PackageKey("nothing", "0", "p", "d", ""),),
         )
         with self.assertRaisesRegex(ValueError, "x depends on unknown packages"):
             gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK, [bogus])

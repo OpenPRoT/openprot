@@ -58,6 +58,7 @@ import sys
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 NOASSERTION = "NOASSERTION"
@@ -82,9 +83,15 @@ _DOCUMENT_COMMENT = (
 )
 
 
-# The identity of a package: its name, version, purl, download location and the
-# lockfile that a first-party package comes from (empty for the others).
-PackageKey = tuple[str, str, str, str, str]
+class PackageKey(NamedTuple):
+    """The identity of a package."""
+
+    name: str
+    version: str
+    purl: str
+    download_location: str
+    # The lockfile that a first-party package comes from; empty for the others.
+    scope: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,7 +111,9 @@ class Package:
 
     @property
     def key(self) -> PackageKey:
-        return (self.name, self.version, self.purl, self.download_location, self.scope)
+        return PackageKey(
+            self.name, self.version, self.purl, self.download_location, self.scope
+        )
 
 
 def _cargo_purl(name: str, version: str, vcs_url: str | None = None) -> str:
