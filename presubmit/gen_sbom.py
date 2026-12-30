@@ -50,6 +50,12 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     a repository rule, a rule whose name the patterns do not match, and the
     repos that other modules generate.
 
+By default the script reads nothing from the network. With `--download` it
+downloads the files that the lockfiles pin by hash, over https, and uses a
+file only if it has that hash. Today these are the source.json files of the
+Bazel modules, which give each module the URL and integrity of its source and
+the patches that the registry adds. `--cache-dir` keeps them by hash.
+
 `--check` runs all of these checks without writing an SBOM; presubmit uses it.
 Both a check and a run build the document and validate its structure before
 anything is written: the SPDX IDs, the fields and checksums of each package,
@@ -63,6 +69,7 @@ document namespace come from the commit being released.
 import argparse
 import base64
 import collections
+import concurrent.futures
 import dataclasses
 import hashlib
 import json
@@ -70,7 +77,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -90,6 +99,9 @@ _REGISTRY_SUPPLIERS = {
     "pypi.org": "PyPI",
     "files.pythonhosted.org": "PyPI",
 }
+# A Bazel module is supplied by the registry, whatever host its source archive
+# is on: the registry distributes the module with its patches and overlay.
+_BCR_SUPPLIER = f"Organization: {_REGISTRY_SUPPLIERS['bcr.bazel.build']}"
 # Code hosts where the first part of a path names the owner of the repository.
 _OWNER_HOSTS = ("github.com", "raw.githubusercontent.com")
 # Cloud Storage buckets, as (host, bucket), whose owner the URL does not name
@@ -145,6 +157,10 @@ class Package:
     scope: str = ""
     # The role of that lockfile, such as "firmware"; empty if it has none.
     role: str = ""
+    # Checksums in other algorithms than SHA-256, as (SPDX algorithm, hex).
+    checksums: tuple[tuple[str, str], ...] = ()
+    # The SPDX supplier, when the download location does not say it.
+    supplier: str = ""
 
     @property
     def key(self) -> PackageKey:
@@ -381,20 +397,164 @@ def crates_from_cargo_locks(
     return list(unique.values())
 
 
-def bazel_modules_from_lock(lock_text: str) -> list[Package]:
+_MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
+_DOWNLOAD_ATTEMPTS = 3
+_DOWNLOAD_WORKERS = 8
+
+
+def _fetch_url(url: str) -> bytes:
+    """The content of an https URL."""
+    request = urllib.request.Request(url, headers={"User-Agent": "openprot-gen-sbom"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read(_MAX_DOWNLOAD_BYTES + 1)
+    if len(data) > _MAX_DOWNLOAD_BYTES:
+        raise ValueError(f"{url} is larger than {_MAX_DOWNLOAD_BYTES} bytes")
+    return data
+
+
+class Downloader:
+    """Downloads files whose SHA-256 is already known, and checks it.
+
+    The script reads no file from the network unless it is asked to, and then
+    only a file that a lockfile of this repository pins by hash: the content is
+    used only if it has that hash, so a changed or substituted file fails
+    instead of ending up in the SBOM. With a `cache_dir` the files are kept by
+    their hash, so a later run needs no network; a cached file is checked again
+    each time it is used.
+    """
+
+    def __init__(self, cache_dir: Path | None = None, fetch=None, sleep=None):
+        self._cache_dir = cache_dir
+        self._fetch = fetch or _fetch_url
+        self._sleep = sleep or time.sleep
+
+    def get(self, url: str, sha256: str) -> bytes:
+        """The content of `url`, which has to have the SHA-256 `sha256`."""
+        if not url.startswith("https://"):
+            raise ValueError(f"refusing to download {url}: only https is allowed")
+        if not _SHA256.match(sha256):
+            raise ValueError(f"{url}: {sha256!r} is not a SHA-256")
+        cached = self._cache_dir / sha256 if self._cache_dir else None
+        if cached is not None and cached.is_file():
+            data = cached.read_bytes()
+            if hashlib.sha256(data).hexdigest() == sha256:
+                return data
+        error: Exception | None = None
+        for attempt in range(_DOWNLOAD_ATTEMPTS):
+            try:
+                data = self._fetch(url)
+                break
+            except OSError as exc:
+                error = exc
+                if attempt + 1 < _DOWNLOAD_ATTEMPTS:
+                    self._sleep(2**attempt)
+        else:
+            raise ValueError(f"cannot download {url}: {error}") from error
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != sha256:
+            raise ValueError(
+                f"{url} has the SHA-256 {digest}, but the lockfile says {sha256}"
+            )
+        if cached is not None:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            partial = cached.with_name(f"{cached.name}.part")
+            partial.write_bytes(data)
+            partial.replace(cached)
+        return data
+
+
+# The algorithms of an `integrity` value (a Subresource Integrity string), with
+# the length of their digest in hexadecimal digits. SPDX has all three.
+_INTEGRITY_ALGORITHMS = {"sha256": 64, "sha384": 96, "sha512": 128}
+
+
+def _parse_integrity(value: str, where: str) -> tuple[str, str]:
+    """The SPDX algorithm and the hex digest of a `sha256-<base64>` string."""
+    algorithm, _, encoded = str(value).partition("-")
+    if algorithm not in _INTEGRITY_ALGORITHMS:
+        raise ValueError(f"{where}: unsupported integrity {value!r}")
+    try:
+        digest = base64.b64decode(encoded, validate=True).hex()
+    except ValueError as exc:
+        raise ValueError(f"{where}: integrity {value!r} is not base64") from exc
+    if len(digest) != _INTEGRITY_ALGORITHMS[algorithm]:
+        raise ValueError(f"{where}: integrity {value!r} has the wrong length")
+    return algorithm.upper(), digest
+
+
+def _bcr_source(name: str, version: str, text: str, lock_hash: str) -> Package:
+    """The package of a module, from its `source.json` as the registry has it."""
+    where = f"source.json of {name} {version}"
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the {where} is not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"the {where} is not an object")
+    kind = data.get("type", "archive")
+    sha256 = None
+    extra: tuple[tuple[str, str], ...] = ()
+    if kind == "archive":
+        url = data.get("url")
+        if not isinstance(url, str) or not url:
+            raise ValueError(f"the {where} has no url")
+        location = url
+        algorithm, digest = _parse_integrity(data.get("integrity", ""), where)
+        if algorithm == "SHA256":
+            sha256 = digest
+        else:
+            extra = ((algorithm, digest),)
+    elif kind == "git_repository":
+        remote, commit = data.get("remote"), data.get("commit")
+        if not remote or not commit:
+            raise ValueError(f"the {where} has no remote or no commit")
+        location = f"git+{remote}@{commit}"
+    else:
+        raise ValueError(f"the {where} has the unsupported type {kind!r}")
+    registry_files = []
+    for field, noun in (("patches", "patch"), ("overlay", "overlay")):
+        for file_name, integrity in sorted((data.get(field) or {}).items()):
+            registry_files.append(f"{noun} {file_name} ({integrity})")
+    comment = (
+        "Bazel module selected in MODULE.bazel.lock. Its source.json (SHA-256 "
+        f"{lock_hash}) was downloaded and checked against the lockfile."
+    )
+    if registry_files:
+        comment += " The registry adds: " + "; ".join(registry_files) + "."
+    return Package(
+        name=name,
+        version=version,
+        purl=f"pkg:generic/{name}@{quote(version, safe='')}",
+        download_location=location,
+        sha256=sha256,
+        comment=comment,
+        checksums=extra,
+        supplier=_BCR_SUPPLIER,
+    )
+
+
+def bazel_modules_from_lock(
+    lock_text: str, downloader: Downloader | None = None
+) -> list[Package]:
     """The BCR modules that MODULE.bazel.lock selected.
 
     `registryFileHashes` has a `MODULE.bazel` key for every module version seen
     during resolution but a `source.json` key only for the selected ones. The
     values are hashes of the registry metadata, not of the module sources. A
     `source.json` key from another registry fails instead of being dropped.
+
+    With a `downloader`, each module's `source.json` is downloaded and checked
+    against that hash, and the module is listed with the URL and the integrity
+    of its source archive (or the commit of its git repository), and with the
+    patches and overlay files that the registry adds. A file that does not
+    have the hash of the lockfile fails.
     """
     try:
         hashes = json.loads(lock_text)["registryFileHashes"]
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"MODULE.bazel.lock has no registryFileHashes: {exc}") from exc
 
-    packages = []
+    selected = []
     foreign = []
     for key in hashes:
         if not key.endswith("/source.json"):
@@ -403,33 +563,41 @@ def bazel_modules_from_lock(lock_text: str) -> list[Package]:
         if not match:
             foreign.append(key)
             continue
-        name, version = match["name"], match["version"]
-        packages.append(
-            Package(
-                name=name,
-                version=version,
-                purl=f"pkg:generic/{name}@{quote(version, safe='')}",
-                download_location=(
-                    f"https://bcr.bazel.build/modules/{name}/{version}/"
-                ),
-                comment=(
-                    "Bazel module selected in MODULE.bazel.lock. The "
-                    "lockfile records a hash of the registry metadata, "
-                    "not of the module source."
-                ),
-            )
-        )
+        selected.append((match["name"], match["version"], hashes[key]))
     if foreign:
         raise ValueError(
             "MODULE.bazel.lock selects modules that are not from "
             f"bcr.bazel.build, so they cannot be listed: {sorted(foreign)}"
         )
-    if not packages:
+    if not selected:
         raise ValueError(
             "no BCR modules found in MODULE.bazel.lock; has the lockfile "
             "format changed?"
         )
-    return packages
+
+    def listed(item: tuple[str, str, str]) -> Package:
+        name, version, lock_hash = item
+        if downloader is not None:
+            url = f"https://bcr.bazel.build/modules/{name}/{version}/source.json"
+            text = downloader.get(url, lock_hash).decode("utf-8", errors="replace")
+            return _bcr_source(name, version, text, lock_hash)
+        return Package(
+            name=name,
+            version=version,
+            purl=f"pkg:generic/{name}@{quote(version, safe='')}",
+            download_location=f"https://bcr.bazel.build/modules/{name}/{version}/",
+            comment=(
+                "Bazel module selected in MODULE.bazel.lock. The lockfile "
+                "records a hash of the registry metadata, not of the module "
+                "source."
+            ),
+            supplier=_BCR_SUPPLIER,
+        )
+
+    if downloader is None:
+        return [listed(item) for item in selected]
+    with concurrent.futures.ThreadPoolExecutor(_DOWNLOAD_WORKERS) as pool:
+        return list(pool.map(listed, selected))
 
 
 # Names that fetch code or define how it is fetched. They are matched by
@@ -1044,18 +1212,20 @@ def collect_packages(
     patches: dict[str, tuple[str | None, str]] | None = None,
     cargo_lock_labels: list[str] | None = None,
     lockfile_roles: dict[str, LockfileRole] | None = None,
+    downloader: Downloader | None = None,
 ) -> list[Package]:
     """All packages once each, sorted by name, version and source.
 
     A package that several sources list keeps the union of their dependencies.
     With `lockfile_roles`, each crate says which lockfiles list it and for what
-    they are.
+    they are. With a `downloader`, files that the lockfiles pin by hash are
+    downloaded, checked and read, and the packages say more because of them.
     """
     packages = crates_from_cargo_locks(
         cargo_lock_texts, cargo_lock_labels, lockfile_roles
     )
     packages += _apply_module_patches(
-        bazel_modules_from_lock(module_lock_text), patches or {}
+        bazel_modules_from_lock(module_lock_text, downloader), patches or {}
     )
     packages += pins or []
     unique: dict[PackageKey, Package] = {}
@@ -1200,8 +1370,12 @@ def supplier(package: Package) -> str:
     a code host by the owner of the repository, such as the GitHub organization.
     A file in a Cloud Storage bucket on the reviewed list has the owner that a
     maintainer confirmed. Anything else is NOASSERTION, which says that the
-    source is not known and not that there is none.
+    source is not known and not that there is none. A package can name its
+    supplier itself: a Bazel module is supplied by the registry that
+    distributes it, whatever host its source archive is on.
     """
+    if package.supplier:
+        return package.supplier
     if package.scope:
         return f"Organization: {ORGANIZATION}"
     url = urlsplit(package.download_location.removeprefix("git+"))
@@ -1315,9 +1489,12 @@ def build_spdx(
                     "referenceLocator": package.purl,
                 }
             ]
-        if package.sha256:
+        checksums = [("SHA256", package.sha256)] if package.sha256 else []
+        checksums += package.checksums
+        if checksums:
             entry["checksums"] = [
-                {"algorithm": "SHA256", "checksumValue": package.sha256}
+                {"algorithm": algorithm, "checksumValue": value}
+                for algorithm, value in checksums
             ]
         if package.comment:
             entry["comment"] = package.comment
@@ -1377,6 +1554,8 @@ _CHECK_CREATED = "1970-01-01T00:00:00Z"
 
 _SPDX_ID = re.compile(r"^SPDXRef-[A-Za-z0-9.-]+$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# The checksum algorithms that the script writes, with their hex digits.
+_CHECKSUM_DIGITS = {"SHA256": 64, "SHA384": 96, "SHA512": 128}
 _CREATED = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 _PURL = re.compile(r"^pkg:[a-z][a-z0-9.+-]*/[^@\s]+@\S+$")
 _CREATOR = re.compile(r"^(Tool|Organization|Person): \S")
@@ -1431,8 +1610,9 @@ def validate_document(doc: dict) -> list[str]:
         if "supplier" in package and not _SUPPLIER.match(package["supplier"]):
             problems.append(f"package {name} has the supplier {package['supplier']!r}")
         for checksum in package.get("checksums", []):
-            if checksum.get("algorithm") != "SHA256" or not _SHA256.match(
-                str(checksum.get("checksumValue", ""))
+            digits = _CHECKSUM_DIGITS.get(str(checksum.get("algorithm")))
+            if digits is None or not re.fullmatch(
+                f"[0-9a-f]{{{digits}}}", str(checksum.get("checksumValue", ""))
             ):
                 problems.append(f"package {name} has the checksum {checksum!r}")
         for ref in package.get("externalRefs", []):
@@ -1529,7 +1709,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--created", help="Commit time, ISO 8601.")
     parser.add_argument("--repo-url", default=_DEFAULT_REPO_URL)
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--download",
+        action="store_true",
+        help="Download the files that the lockfiles pin by hash, such as the "
+        "source.json of each Bazel module, check each against its hash and "
+        "list what they say. Off by default: without it the script reads "
+        "nothing from the network, and presubmit does not use it.",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        help="Keep the downloaded files here, by hash, so that a later run "
+        "needs no network. Used only with --download.",
+    )
     args = parser.parse_args(argv)
+    if args.cache_dir is not None and not args.download:
+        parser.error("--cache-dir is used only with --download")
     if not args.check:
         for flag in ("commit", "created", "output"):
             if getattr(args, flag) is None:
@@ -1570,6 +1766,7 @@ def main(argv: list[str] | None = None) -> int:
             patched_modules(args.repo_root),
             [_lockfile_label(path, args.repo_root) for path in args.cargo_lock],
             _LOCKFILE_ROLES,
+            downloader=Downloader(args.cache_dir) if args.download else None,
         )
         # A check builds the document too, with a placeholder commit and time,
         # so that the output is validated on the real lockfiles in presubmit.

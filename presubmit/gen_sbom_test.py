@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -3085,6 +3086,643 @@ class ValidateDocumentTest(unittest.TestCase):
 
     def test_an_empty_document_is_reported_many_ways(self):
         self.assertGreater(len(gen_sbom.validate_document({})), 4)
+
+
+def _sri(algorithm, byte):
+    sizes = {"sha256": 32, "sha384": 48, "sha512": 64}
+    return f"{algorithm}-" + base64.b64encode(bytes([byte]) * sizes[algorithm]).decode()
+
+
+def _source_json(url="https://example.com/a-1.tar.gz", integrity=None, **extra):
+    data = {
+        "integrity": _sri("sha256", 0xAB) if integrity is None else integrity,
+        "url": url,
+        "strip_prefix": "a-1",
+    }
+    return json.dumps(data | extra)
+
+
+class FakeRegistry:
+    """The source.json files of a registry, by module, and what was asked for."""
+
+    def __init__(self, modules):
+        self.texts = {}
+        self.calls = []
+        hashes = {}
+        for (name, version), text in modules.items():
+            url = f"https://bcr.bazel.build/modules/{name}/{version}/source.json"
+            self.texts[url] = text.encode()
+            hashes[url] = hashlib.sha256(text.encode()).hexdigest()
+        self.lock = json.dumps({"registryFileHashes": hashes})
+
+    def fetch(self, url):
+        self.calls.append(url)
+        return self.texts[url]
+
+    def downloader(self, **kwargs):
+        return gen_sbom.Downloader(
+            fetch=self.fetch, sleep=lambda seconds: None, **kwargs
+        )
+
+
+class DownloaderTest(unittest.TestCase):
+    def setUp(self):
+        self.data = b"the file"
+        self.sha = hashlib.sha256(self.data).hexdigest()
+        self.url = "https://example.com/f"
+
+    def _downloader(self, fetch, **kwargs):
+        self.sleeps = []
+        return gen_sbom.Downloader(fetch=fetch, sleep=self.sleeps.append, **kwargs)
+
+    def test_a_file_with_the_pinned_hash_is_returned(self):
+        calls = []
+        downloader = self._downloader(lambda url: calls.append(url) or self.data)
+        self.assertEqual(downloader.get(self.url, self.sha), self.data)
+        self.assertEqual(calls, [self.url])
+
+    def test_a_file_with_another_hash_is_an_error_that_names_both(self):
+        downloader = self._downloader(lambda url: b"substituted")
+        with self.assertRaises(ValueError) as raised:
+            downloader.get(self.url, self.sha)
+        message = str(raised.exception)
+        self.assertIn(self.url, message)
+        self.assertIn(self.sha, message)
+        self.assertIn(hashlib.sha256(b"substituted").hexdigest(), message)
+
+    def test_only_https_is_downloaded(self):
+        calls = []
+        downloader = self._downloader(lambda url: calls.append(url) or self.data)
+        for url in (
+            "http://example.com/f",
+            "ftp://example.com/f",
+            "file:///etc/passwd",
+            "example.com/f",
+            "",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "only https"):
+                    downloader.get(url, self.sha)
+        self.assertEqual(calls, [])
+
+    def test_a_hash_that_is_not_a_sha256_is_refused_before_any_download(self):
+        calls = []
+        downloader = self._downloader(lambda url: calls.append(url) or self.data)
+        for value in ("", "abc", "A" * 64, "g" * 64, "a" * 63, "a" * 65):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "not a SHA-256"):
+                    downloader.get(self.url, value)
+        self.assertEqual(calls, [])
+
+    def test_a_failed_download_is_tried_again_with_a_longer_wait(self):
+        attempts = []
+
+        def fetch(url):
+            attempts.append(url)
+            if len(attempts) < 3:
+                raise OSError("connection reset")
+            return self.data
+
+        downloader = self._downloader(fetch)
+        self.assertEqual(downloader.get(self.url, self.sha), self.data)
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(self.sleeps, [1, 2])
+
+    def test_a_download_that_keeps_failing_is_an_error_naming_the_url(self):
+        def fetch(url):
+            raise OSError("no route to host")
+
+        downloader = self._downloader(fetch)
+        with self.assertRaisesRegex(
+            ValueError, "cannot download https://example.com/f: no route"
+        ) as raised:
+            downloader.get(self.url, self.sha)
+        self.assertIsInstance(raised.exception.__cause__, OSError)
+        self.assertEqual(len(self.sleeps), 2)
+
+    def test_an_error_that_is_not_a_network_error_is_not_tried_again(self):
+        attempts = []
+
+        def fetch(url):
+            attempts.append(url)
+            raise ValueError("too large")
+
+        with self.assertRaisesRegex(ValueError, "too large"):
+            self._downloader(fetch).get(self.url, self.sha)
+        self.assertEqual(len(attempts), 1)
+
+    def test_a_cache_keeps_the_file_by_its_hash_and_serves_a_later_run_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            self._downloader(lambda url: self.data, cache_dir=cache).get(
+                self.url, self.sha
+            )
+            self.assertEqual((cache / self.sha).read_bytes(), self.data)
+            self.assertEqual([p.name for p in cache.iterdir()], [self.sha])
+
+            def offline(url):
+                raise AssertionError("the network was used")
+
+            self.assertEqual(
+                self._downloader(offline, cache_dir=cache).get(self.url, self.sha),
+                self.data,
+            )
+
+    def test_a_cached_file_is_checked_again_and_fetched_anew_if_it_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / self.sha).write_bytes(b"damaged")
+            calls = []
+            downloader = self._downloader(
+                lambda url: calls.append(url) or self.data, cache_dir=cache
+            )
+            self.assertEqual(downloader.get(self.url, self.sha), self.data)
+            self.assertEqual(calls, [self.url])
+            self.assertEqual((cache / self.sha).read_bytes(), self.data)
+
+    def test_a_file_with_the_wrong_hash_is_never_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            downloader = self._downloader(lambda url: b"substituted", cache_dir=cache)
+            with self.assertRaises(ValueError):
+                downloader.get(self.url, self.sha)
+            self.assertFalse(cache.exists() and any(cache.iterdir()))
+
+    def test_without_a_cache_directory_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before = set(Path(tmp).iterdir())
+            self._downloader(lambda url: self.data).get(self.url, self.sha)
+            self.assertEqual(set(Path(tmp).iterdir()), before)
+
+    def test_fetch_url_reads_a_url_and_refuses_one_that_is_too_large(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "f"
+            path.write_bytes(b"x" * 10)
+            self.assertEqual(gen_sbom._fetch_url(path.as_uri()), b"x" * 10)
+            with mock.patch.object(gen_sbom, "_MAX_DOWNLOAD_BYTES", 5):
+                with self.assertRaisesRegex(ValueError, "larger than 5 bytes"):
+                    gen_sbom._fetch_url(path.as_uri())
+
+
+class BcrSourceTest(unittest.TestCase):
+    def _package(self, text, name="a", version="1.0", lock_hash="c" * 64):
+        return gen_sbom._bcr_source(name, version, text, lock_hash)
+
+    def test_an_archive_has_its_url_and_sha256(self):
+        package = self._package(_source_json(url="https://github.com/o/a/a-1.tar.gz"))
+        self.assertEqual(package.download_location, "https://github.com/o/a/a-1.tar.gz")
+        self.assertEqual(package.sha256, "ab" * 32)
+        self.assertEqual(package.checksums, ())
+        self.assertEqual(package.purl, "pkg:generic/a@1.0")
+
+    def test_a_sha512_or_sha384_archive_has_that_checksum_and_no_sha256(self):
+        for algorithm, digits, name in (
+            ("sha512", 128, "SHA512"),
+            ("sha384", 96, "SHA384"),
+        ):
+            with self.subTest(algorithm=algorithm):
+                package = self._package(_source_json(integrity=_sri(algorithm, 0xCD)))
+                self.assertIsNone(package.sha256)
+                self.assertEqual(package.checksums, ((name, "cd" * (digits // 2)),))
+
+    def test_an_integrity_that_is_not_usable_is_an_error_naming_the_module(self):
+        for integrity in (
+            "",
+            "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "md5-xx",
+            "sha256",
+            "sha256-!!!!",
+            "sha256-AAAA",
+            "sha512-" + _sri("sha256", 1)[7:],
+        ):
+            with self.subTest(integrity=integrity):
+                with self.assertRaisesRegex(ValueError, "a 1.0"):
+                    self._package(_source_json(integrity=integrity))
+
+    def test_a_git_repository_has_its_remote_and_commit(self):
+        text = json.dumps(
+            {
+                "type": "git_repository",
+                "remote": "https://github.com/o/r.git",
+                "commit": "a" * 40,
+            }
+        )
+        package = self._package(text)
+        self.assertEqual(
+            package.download_location, "git+https://github.com/o/r.git@" + "a" * 40
+        )
+        self.assertIsNone(package.sha256)
+
+    def test_a_git_repository_without_a_commit_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "no remote or no commit"):
+            self._package(json.dumps({"type": "git_repository", "remote": "https://x"}))
+
+    def test_a_type_that_has_no_source_to_list_is_an_error(self):
+        for kind in ("local_path", "other"):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(ValueError, f"unsupported type '{kind}'"):
+                    self._package(json.dumps({"type": kind, "path": "/x"}))
+
+    def test_an_archive_without_a_url_is_an_error(self):
+        for text in (
+            json.dumps({"integrity": _sri("sha256", 1)}),
+            json.dumps({"url": "", "integrity": _sri("sha256", 1)}),
+            json.dumps({"url": 3, "integrity": _sri("sha256", 1)}),
+        ):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "has no url"):
+                    self._package(text)
+
+    def test_a_file_that_is_not_json_or_not_an_object_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "a 1.0 is not JSON"):
+            self._package("{not json")
+        with self.assertRaisesRegex(ValueError, "is not an object"):
+            self._package("[1, 2]")
+
+    def test_the_registry_patches_and_overlay_are_listed_in_order(self):
+        text = _source_json(
+            patches={"b.patch": "sha256-bbb=", "a.patch": "sha256-aaa="},
+            overlay={"BUILD.bazel": "sha256-ccc="},
+        )
+        comment = self._package(text).comment
+        self.assertIn("The registry adds: ", comment)
+        self.assertLess(
+            comment.index("patch a.patch (sha256-aaa=)"), comment.index("patch b.patch")
+        )
+        self.assertIn("overlay BUILD.bazel (sha256-ccc=)", comment)
+
+    def test_the_comment_says_the_file_was_downloaded_and_checked(self):
+        comment = self._package(_source_json(), lock_hash="d" * 64).comment
+        self.assertIn("SHA-256 " + "d" * 64, comment)
+        self.assertIn("downloaded and checked against the lockfile", comment)
+        self.assertNotIn("registry adds", comment)
+
+
+class DownloadedModulesTest(unittest.TestCase):
+    def _registry(self):
+        return FakeRegistry(
+            {
+                ("toml.bzl", "1.18.0.bcr.1"): _source_json(
+                    url="https://github.com/o/toml/t.tar.gz"
+                ),
+                ("rules_rust", "0.70.0"): _source_json(
+                    integrity=_sri("sha512", 7), url="https://github.com/o/rr/r.tar.gz"
+                ),
+                ("zlib", "1.3"): json.dumps(
+                    {
+                        "type": "git_repository",
+                        "remote": "https://github.com/madler/zlib",
+                        "commit": "e" * 40,
+                    }
+                ),
+            }
+        )
+
+    def test_each_selected_module_is_downloaded_once_and_only_those(self):
+        registry = self._registry()
+        packages = gen_sbom.bazel_modules_from_lock(
+            registry.lock, registry.downloader()
+        )
+        self.assertEqual(sorted(registry.calls), sorted(registry.texts))
+        self.assertEqual(len(packages), 3)
+
+    def test_the_modules_have_their_sources(self):
+        registry = self._registry()
+        by_name = {
+            p.name: p
+            for p in gen_sbom.bazel_modules_from_lock(
+                registry.lock, registry.downloader()
+            )
+        }
+        self.assertEqual(
+            by_name["toml.bzl"].download_location, "https://github.com/o/toml/t.tar.gz"
+        )
+        self.assertEqual(by_name["toml.bzl"].sha256, "ab" * 32)
+        self.assertEqual(by_name["rules_rust"].checksums, (("SHA512", "07" * 64),))
+        self.assertEqual(
+            by_name["zlib"].download_location,
+            "git+https://github.com/madler/zlib@" + "e" * 40,
+        )
+
+    def test_the_order_does_not_depend_on_when_each_download_finishes(self):
+        registry = self._registry()
+        delays = {
+            url: i * 0.02 for i, url in enumerate(reversed(sorted(registry.texts)))
+        }
+
+        def slow(url):
+            time.sleep(delays[url])
+            return registry.texts[url]
+
+        downloader = gen_sbom.Downloader(fetch=slow)
+        first = gen_sbom.bazel_modules_from_lock(registry.lock, downloader)
+        second = gen_sbom.bazel_modules_from_lock(registry.lock, registry.downloader())
+        self.assertEqual(first, second)
+
+    def test_a_source_json_that_does_not_have_the_lockfile_hash_fails_the_run(self):
+        registry = self._registry()
+        url = "https://bcr.bazel.build/modules/zlib/1.3/source.json"
+        registry.texts[url] = (
+            b'{"type": "git_repository", "remote": "https://evil", "commit": "'
+            + b"f" * 40
+            + b'"}'
+        )
+        with self.assertRaisesRegex(
+            ValueError, "zlib/1.3/source.json has the SHA-256 .* the lockfile says"
+        ):
+            gen_sbom.bazel_modules_from_lock(registry.lock, registry.downloader())
+
+    def test_a_download_that_fails_fails_the_run_and_names_the_file(self):
+        registry = self._registry()
+
+        def broken(url):
+            raise OSError("offline")
+
+        downloader = gen_sbom.Downloader(fetch=broken, sleep=lambda s: None)
+        with self.assertRaisesRegex(
+            ValueError, "cannot download https://bcr.bazel.build/modules/"
+        ):
+            gen_sbom.bazel_modules_from_lock(registry.lock, downloader)
+
+    def test_a_module_from_another_registry_fails_before_any_download(self):
+        registry = self._registry()
+        data = json.loads(registry.lock)
+        data["registryFileHashes"]["https://example.com/modules/x/1/source.json"] = (
+            "a" * 64
+        )
+        with self.assertRaisesRegex(ValueError, "not from bcr.bazel.build"):
+            gen_sbom.bazel_modules_from_lock(json.dumps(data), registry.downloader())
+        self.assertEqual(registry.calls, [])
+
+    def test_a_lockfile_hash_that_is_not_a_sha256_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "not a SHA-256"):
+            gen_sbom.bazel_modules_from_lock(
+                _MODULE_LOCK, gen_sbom.Downloader(fetch=lambda url: b"")
+            )
+
+    def test_without_a_downloader_nothing_is_downloaded_and_the_modules_are_as_before(
+        self,
+    ):
+        packages = gen_sbom.bazel_modules_from_lock(_MODULE_LOCK)
+        for package in packages:
+            self.assertEqual(
+                package.download_location,
+                f"https://bcr.bazel.build/modules/{package.name}/{package.version}/",
+            )
+            self.assertIsNone(package.sha256)
+            self.assertIn("not of the module source", package.comment)
+
+    def test_a_document_with_the_downloaded_modules_is_valid(self):
+        registry = self._registry()
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], registry.lock, downloader=registry.downloader()
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        self.assertEqual(gen_sbom.validate_document(doc), [])
+        module = next(p for p in doc["packages"] if p["name"] == "rules_rust")
+        self.assertEqual(
+            module["checksums"], [{"algorithm": "SHA512", "checksumValue": "07" * 64}]
+        )
+
+    def test_the_local_patches_are_still_added_to_a_downloaded_module(self):
+        registry = self._registry()
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A],
+            registry.lock,
+            patches={"rules_rust": (None, "Local patches applied: a.patch")},
+            downloader=registry.downloader(),
+        )
+        comment = next(p for p in packages if p.name == "rules_rust").comment
+        self.assertIn("downloaded and checked", comment)
+        self.assertTrue(comment.endswith("Local patches applied: a.patch"))
+
+
+class ModuleSupplierTest(unittest.TestCase):
+    """A module is supplied by the registry, whatever host its archive is on.
+
+    A real registry run had two modules whose archives are on hosts that name
+    no owner (a SourceForge mirror and download.gnome.org). Deriving their
+    supplier from the URL made it NOASSERTION, and the SBOM stopped passing the
+    NTIA check.
+    """
+
+    _BCR = "Organization: Bazel Central Registry"
+
+    def _registry(self):
+        return FakeRegistry(
+            {
+                ("a", "1"): _source_json(url="https://github.com/o/a/a.tar.gz"),
+                ("b", "1"): _source_json(
+                    url="https://netcologne.dl.sourceforge.net/project/b/b-1.tar.gz"
+                ),
+                ("c", "1"): _source_json(
+                    url="https://download.gnome.org/sources/c/1/c-1.tar.xz"
+                ),
+                ("d", "1"): json.dumps(
+                    {
+                        "type": "git_repository",
+                        "remote": "https://gitlab.com/o/d",
+                        "commit": "a" * 40,
+                    }
+                ),
+            }
+        )
+
+    def test_a_downloaded_module_is_supplied_by_the_registry_on_any_host(self):
+        registry = self._registry()
+        packages = gen_sbom.bazel_modules_from_lock(
+            registry.lock, registry.downloader()
+        )
+        for package in packages:
+            with self.subTest(module=package.name):
+                self.assertEqual(gen_sbom.supplier(package), self._BCR)
+
+    def test_a_module_that_is_not_downloaded_has_the_same_supplier(self):
+        for package in gen_sbom.bazel_modules_from_lock(_MODULE_LOCK):
+            self.assertEqual(gen_sbom.supplier(package), self._BCR)
+
+    def test_the_document_has_a_supplier_for_every_module(self):
+        registry = self._registry()
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], registry.lock, downloader=registry.downloader()
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        for name in "abcd":
+            module = next(p for p in doc["packages"] if p["name"] == name)
+            self.assertEqual(module["supplier"], self._BCR)
+        self.assertNotIn(
+            "NOASSERTION",
+            [p["supplier"] for p in doc["packages"] if p["name"] in "abcd"],
+        )
+
+    def test_the_supplier_does_not_change_with_download(self):
+        registry = self._registry()
+        before = gen_sbom.bazel_modules_from_lock(registry.lock)
+        after = gen_sbom.bazel_modules_from_lock(registry.lock, registry.downloader())
+        self.assertEqual(
+            [gen_sbom.supplier(p) for p in before],
+            [gen_sbom.supplier(p) for p in after],
+        )
+
+    def test_a_package_that_names_its_supplier_keeps_it(self):
+        package = gen_sbom.Package(
+            "x",
+            "1",
+            "pkg:generic/x@1",
+            "https://github.com/o/r",
+            supplier="Organization: Someone",
+        )
+        self.assertEqual(gen_sbom.supplier(package), "Organization: Someone")
+
+    def test_without_a_named_supplier_the_location_decides_as_before(self):
+        package = gen_sbom.Package(
+            "x", "1", "pkg:generic/x@1", "https://github.com/o/r"
+        )
+        self.assertEqual(gen_sbom.supplier(package), "Organization: o")
+
+
+class ValidateChecksumAlgorithmsTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", _collect())
+        self.crate = next(p for p in self.doc["packages"] if "checksums" in p)
+
+    def test_sha384_and_sha512_of_the_right_length_are_accepted(self):
+        for algorithm, digits in (("SHA384", 96), ("SHA512", 128)):
+            with self.subTest(algorithm=algorithm):
+                self.crate["checksums"] = [
+                    {"algorithm": algorithm, "checksumValue": "a" * digits}
+                ]
+                self.assertEqual(gen_sbom.validate_document(self.doc), [])
+
+    def test_a_digest_of_the_wrong_length_for_its_algorithm_is_reported(self):
+        for algorithm, digits in (("SHA512", 64), ("SHA384", 128), ("SHA256", 96)):
+            with self.subTest(algorithm=algorithm):
+                self.crate["checksums"] = [
+                    {"algorithm": algorithm, "checksumValue": "a" * digits}
+                ]
+                self.assertTrue(gen_sbom.validate_document(self.doc))
+
+    def test_an_algorithm_the_script_does_not_write_is_reported(self):
+        for algorithm in ("SHA1", "MD5", "sha256", ""):
+            with self.subTest(algorithm=algorithm):
+                self.crate["checksums"] = [
+                    {"algorithm": algorithm, "checksumValue": "a" * 64}
+                ]
+                self.assertTrue(gen_sbom.validate_document(self.doc))
+
+
+class DownloadOptionTest(unittest.TestCase):
+    def _main(self, registry, extra=(), fetch=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text(registry.lock, encoding="utf-8")
+            args = [
+                *_SKIP_CHECKS,
+                "--repo-root",
+                tmp,
+                "--cargo-lock",
+                str(root / "Cargo.lock"),
+                "--module-lock",
+                str(root / "MODULE.bazel.lock"),
+                "--commit",
+                _COMMIT,
+                "--created",
+                "2026-12-11T15:00:00Z",
+                "--output",
+                str(root / "sbom.json"),
+                *extra,
+            ]
+            errors = io.StringIO()
+            with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                with mock.patch.object(gen_sbom, "_fetch_url", fetch or registry.fetch):
+                    with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(
+                        io.StringIO()
+                    ):
+                        code = gen_sbom.main(args)
+            out = root / "sbom.json"
+            doc = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+            return code, errors.getvalue(), doc
+
+    def _registry(self):
+        return FakeRegistry(
+            {("a", "1.0"): _source_json(url="https://github.com/o/a/a.tar.gz")}
+        )
+
+    def test_without_download_the_network_is_not_used(self):
+        registry = self._registry()
+
+        def forbidden(url):
+            raise AssertionError("the network was used")
+
+        code, errors, doc = self._main(registry, fetch=forbidden)
+        self.assertEqual(code, 0, errors)
+        module = next(p for p in doc["packages"] if p["name"] == "a")
+        self.assertEqual(
+            module["downloadLocation"], "https://bcr.bazel.build/modules/a/1.0/"
+        )
+        self.assertNotIn("checksums", module)
+
+    def test_download_lists_the_source_of_each_module(self):
+        registry = self._registry()
+        code, errors, doc = self._main(registry, ("--download",))
+        self.assertEqual(code, 0, errors)
+        module = next(p for p in doc["packages"] if p["name"] == "a")
+        self.assertEqual(module["downloadLocation"], "https://github.com/o/a/a.tar.gz")
+        self.assertEqual(
+            module["checksums"], [{"algorithm": "SHA256", "checksumValue": "ab" * 32}]
+        )
+
+    def test_download_with_a_substituted_file_fails_and_writes_nothing(self):
+        registry = self._registry()
+        url = next(iter(registry.texts))
+        registry.texts[url] = b"{}"
+        code, errors, doc = self._main(registry, ("--download",))
+        self.assertEqual(code, 1)
+        self.assertIsNone(doc)
+        self.assertIn("the lockfile says", errors)
+
+    def test_download_with_a_failing_network_fails_and_writes_nothing(self):
+        registry = self._registry()
+
+        def broken(url):
+            raise OSError("offline")
+
+        with mock.patch.object(gen_sbom.time, "sleep", lambda s: None):
+            code, errors, doc = self._main(registry, ("--download",), fetch=broken)
+        self.assertEqual(code, 1)
+        self.assertIsNone(doc)
+        self.assertIn(
+            "cannot download https://bcr.bazel.build/modules/a/1.0/source.json", errors
+        )
+
+    def test_a_cache_directory_serves_the_next_run_offline(self):
+        registry = self._registry()
+        with tempfile.TemporaryDirectory() as cache:
+            code, _, first = self._main(registry, ("--download", "--cache-dir", cache))
+            self.assertEqual(code, 0)
+
+            def forbidden(url):
+                raise AssertionError("the network was used")
+
+            code, errors, second = self._main(
+                registry, ("--download", "--cache-dir", cache), fetch=forbidden
+            )
+            self.assertEqual(code, 0, errors)
+            self.assertEqual(first, second)
+
+    def test_a_cache_directory_without_download_is_refused(self):
+        registry = self._registry()
+        with self.assertRaises(SystemExit) as raised:
+            self._main(registry, ("--cache-dir", "/tmp/x"))
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_the_output_is_the_same_on_every_run(self):
+        registry = self._registry()
+        _, _, first = self._main(registry, ("--download",))
+        _, _, second = self._main(registry, ("--download",))
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":
