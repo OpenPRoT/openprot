@@ -3497,6 +3497,90 @@ class DownloadedModulesTest(unittest.TestCase):
         self.assertTrue(comment.endswith("Local patches applied: a.patch"))
 
 
+class ModuleSupplierTest(unittest.TestCase):
+    """A module is supplied by the registry, whatever host its archive is on.
+
+    A real registry run had two modules whose archives are on hosts that name
+    no owner (a SourceForge mirror and download.gnome.org). Deriving their
+    supplier from the URL made it NOASSERTION, and the SBOM stopped passing the
+    NTIA check.
+    """
+
+    _BCR = "Organization: Bazel Central Registry"
+
+    def _registry(self):
+        return FakeRegistry(
+            {
+                ("a", "1"): _source_json(url="https://github.com/o/a/a.tar.gz"),
+                ("b", "1"): _source_json(
+                    url="https://netcologne.dl.sourceforge.net/project/b/b-1.tar.gz"
+                ),
+                ("c", "1"): _source_json(
+                    url="https://download.gnome.org/sources/c/1/c-1.tar.xz"
+                ),
+                ("d", "1"): json.dumps(
+                    {
+                        "type": "git_repository",
+                        "remote": "https://gitlab.com/o/d",
+                        "commit": "a" * 40,
+                    }
+                ),
+            }
+        )
+
+    def test_a_downloaded_module_is_supplied_by_the_registry_on_any_host(self):
+        registry = self._registry()
+        packages = gen_sbom.bazel_modules_from_lock(
+            registry.lock, registry.downloader()
+        )
+        for package in packages:
+            with self.subTest(module=package.name):
+                self.assertEqual(gen_sbom.supplier(package), self._BCR)
+
+    def test_a_module_that_is_not_downloaded_has_the_same_supplier(self):
+        for package in gen_sbom.bazel_modules_from_lock(_MODULE_LOCK):
+            self.assertEqual(gen_sbom.supplier(package), self._BCR)
+
+    def test_the_document_has_a_supplier_for_every_module(self):
+        registry = self._registry()
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], registry.lock, downloader=registry.downloader()
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        for name in "abcd":
+            module = next(p for p in doc["packages"] if p["name"] == name)
+            self.assertEqual(module["supplier"], self._BCR)
+        self.assertNotIn(
+            "NOASSERTION",
+            [p["supplier"] for p in doc["packages"] if p["name"] in "abcd"],
+        )
+
+    def test_the_supplier_does_not_change_with_download(self):
+        registry = self._registry()
+        before = gen_sbom.bazel_modules_from_lock(registry.lock)
+        after = gen_sbom.bazel_modules_from_lock(registry.lock, registry.downloader())
+        self.assertEqual(
+            [gen_sbom.supplier(p) for p in before],
+            [gen_sbom.supplier(p) for p in after],
+        )
+
+    def test_a_package_that_names_its_supplier_keeps_it(self):
+        package = gen_sbom.Package(
+            "x",
+            "1",
+            "pkg:generic/x@1",
+            "https://github.com/o/r",
+            supplier="Organization: Someone",
+        )
+        self.assertEqual(gen_sbom.supplier(package), "Organization: Someone")
+
+    def test_without_a_named_supplier_the_location_decides_as_before(self):
+        package = gen_sbom.Package(
+            "x", "1", "pkg:generic/x@1", "https://github.com/o/r"
+        )
+        self.assertEqual(gen_sbom.supplier(package), "Organization: o")
+
+
 class ValidateChecksumAlgorithmsTest(unittest.TestCase):
     def setUp(self):
         self.doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", _collect())

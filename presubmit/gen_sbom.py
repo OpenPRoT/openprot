@@ -99,6 +99,9 @@ _REGISTRY_SUPPLIERS = {
     "pypi.org": "PyPI",
     "files.pythonhosted.org": "PyPI",
 }
+# A Bazel module is supplied by the registry, whatever host its source archive
+# is on: the registry distributes the module with its patches and overlay.
+_BCR_SUPPLIER = f"Organization: {_REGISTRY_SUPPLIERS['bcr.bazel.build']}"
 # Code hosts where the first part of a path names the owner of the repository.
 _OWNER_HOSTS = ("github.com", "raw.githubusercontent.com")
 # Cloud Storage buckets, as (host, bucket), whose owner the URL does not name
@@ -156,6 +159,8 @@ class Package:
     role: str = ""
     # Checksums in other algorithms than SHA-256, as (SPDX algorithm, hex).
     checksums: tuple[tuple[str, str], ...] = ()
+    # The SPDX supplier, when the download location does not say it.
+    supplier: str = ""
 
     @property
     def key(self) -> PackageKey:
@@ -524,6 +529,7 @@ def _bcr_source(name: str, version: str, text: str, lock_hash: str) -> Package:
         sha256=sha256,
         comment=comment,
         checksums=extra,
+        supplier=_BCR_SUPPLIER,
     )
 
 
@@ -585,6 +591,7 @@ def bazel_modules_from_lock(
                 "records a hash of the registry metadata, not of the module "
                 "source."
             ),
+            supplier=_BCR_SUPPLIER,
         )
 
     if downloader is None:
@@ -1363,8 +1370,12 @@ def supplier(package: Package) -> str:
     a code host by the owner of the repository, such as the GitHub organization.
     A file in a Cloud Storage bucket on the reviewed list has the owner that a
     maintainer confirmed. Anything else is NOASSERTION, which says that the
-    source is not known and not that there is none.
+    source is not known and not that there is none. A package can name its
+    supplier itself: a Bazel module is supplied by the registry that
+    distributes it, whatever host its source archive is on.
     """
+    if package.supplier:
+        return package.supplier
     if package.scope:
         return f"Organization: {ORGANIZATION}"
     url = urlsplit(package.download_location.removeprefix("git+"))
