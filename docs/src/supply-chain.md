@@ -169,6 +169,11 @@ write an invalid SBOM fails the pull request instead.
 - It rejects a tag that does not match the pattern above or is not on `main`.
 - It builds the archive twice and compares the two, so a tool that makes the
   archive differ between runs fails the release.
+- It generates the SBOM with `--download`, so each Bazel module is listed with
+  the URL and integrity of its source and not with the registry directory. The
+  only network requests are the `source.json` files of the modules, over https,
+  and a file is used only if it has the hash that `MODULE.bazel.lock` pins. A
+  file that changed, or a download that fails, fails the release.
 - It signs the build provenance and the SBOM attestation with a short-lived
   Sigstore certificate bound to the workflow identity, and verifies both before
   it publishes. The job that creates the files has no permission to sign. A

@@ -69,6 +69,10 @@ jobs:
         tar -tzf "${archive}" | head -3
 
     - name: Generate the SBOM
+      # --download lists the real source of each Bazel module. It downloads the
+      # source.json of each module and uses it only if it has the hash that
+      # MODULE.bazel.lock pins, so a changed file fails the release. This job
+      # has no permission to sign.
       run: |
         python3 presubmit/gen_sbom.py \
             --cargo-lock $(git ls-files '*Cargo.lock') \
@@ -77,6 +81,7 @@ jobs:
             --version "${TAG}" \
             --source-archive "release-artifacts/openprot-${TAG}.tar.gz" \
             --created "$(git show -s --format=%cI "${GITHUB_SHA}")" \
+            --download --cache-dir "${RUNNER_TEMP}/sbom-cache" \
             --output "release-artifacts/openprot-${TAG}.spdx.json"
 
     - name: Checksums
