@@ -6,6 +6,7 @@
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 
+use crate::smc::block::SmcRegs;
 use crate::smc::helpers::{
     encode_fmc_segment, encode_spi_segment, get_mid_point_of_longest_one, spi_calibration_enable,
     spi_freq_div, validate_dma_read, validate_mapped_range, SMC_WINDOW_SIZE_BYTES,
@@ -13,8 +14,8 @@ use crate::smc::helpers::{
     SPI_DMA_RAM_MAP_BASE,
 };
 use crate::smc::interrupts::{SmcInterrupt, SmcInterruptDecoder};
-use crate::smc::registers::SmcRegisters;
 use crate::smc::types::*;
+use crate::tokens::{self, Owned};
 use util_sfdp::{decode_geometry, FlashGeometry};
 
 /// Internal controller state
@@ -88,7 +89,7 @@ pub trait GeometrySource {
     /// `baseline_ctrl` is the CS control-register value to derive user-mode
     /// transfers from (used only by [`Discover`]).
     fn resolve(
-        regs: &SmcRegisters,
+        regs: &dyn SmcRegs,
         cs: ChipSelect,
         window_base: usize,
         baseline_ctrl: u32,
@@ -103,7 +104,7 @@ pub trait GeometrySource {
 
 impl GeometrySource for Discover {
     fn resolve(
-        regs: &SmcRegisters,
+        regs: &dyn SmcRegs,
         cs: ChipSelect,
         window_base: usize,
         baseline_ctrl: u32,
@@ -138,7 +139,7 @@ pub struct Pinned<const G: FlashGeometry>;
 
 impl<const G: FlashGeometry> GeometrySource for Pinned<G> {
     fn resolve(
-        _regs: &SmcRegisters,
+        _regs: &dyn SmcRegs,
         _cs: ChipSelect,
         _window_base: usize,
         _baseline_ctrl: u32,
@@ -209,6 +210,22 @@ fn loop_delay(spin_cnt: u32) {
     }
 }
 
+/// A controller's ownership token. It knows which controller it is.
+pub trait SmcToken: Owned {
+    /// The controller this token owns.
+    const CONTROLLER: SmcController;
+}
+
+impl SmcToken for tokens::FmcToken {
+    const CONTROLLER: SmcController = SmcController::Fmc;
+}
+impl SmcToken for tokens::SpiToken {
+    const CONTROLLER: SmcController = SmcController::Spi1;
+}
+impl SmcToken for tokens::Spi1Token {
+    const CONTROLLER: SmcController = SmcController::Spi2;
+}
+
 /// Generic Static Memory Controller (SMC).
 ///
 /// `I` names the wired controller and carries its config as compile-time consts
@@ -216,7 +233,8 @@ fn loop_delay(spin_cnt: u32) {
 /// controller id is stored: both are read from `I`, and everything derived from
 /// them is computed at compile time in `init`.
 pub struct Smc<I: SmcInstance, Mode: SmcMode> {
-    regs: SmcRegisters,
+    /// This controller's register block, through the PAC peripheral its token owned.
+    ctrl: I::Block,
     state: SmcState,
     /// Geometry + calibration resolved at init; `None` until `Ready` (and for
     /// any absent chip select).
@@ -233,25 +251,39 @@ pub type UninitSmc<I> = Smc<I, Uninitialized>;
 pub type ReadySmc<I> = Smc<I, Ready>;
 
 impl<I: SmcInstance> Smc<I, Uninitialized> {
-    /// Create a new SMC controller instance.
+    /// Take ownership of the controller, proven by its token.
     ///
-    /// # Safety
-    /// Caller must ensure:
-    /// - No other Smc instance exists for this hardware controller
-    /// - The controller's base address points to valid hardware
-    pub unsafe fn new() -> Result<Self, SmcError> {
-        let base = I::CONTROLLER.base_address() as *const _;
-        // SAFETY: Caller ensures base address is valid and no other instance exists.
-        let regs = unsafe { SmcRegisters::new(base) };
+    /// The token must be the one for this instance's controller: `Peripherals::fmc` for an
+    /// FMC instance, `Peripherals::spi` for SPI1 and `Peripherals::spi1` for SPI2. A mismatch
+    /// is a build error.
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: SmcToken + Owned<Pac = I::Block>,
+    {
+        const {
+            assert!(
+                T::CONTROLLER as u8 == I::CONTROLLER as u8,
+                "the token is for a different SMC controller than this instance"
+            );
+        }
+        Self::from_block(token.release())
+    }
 
-        Ok(Self {
-            regs,
+    /// Build the controller over register blocks that are not reached through a token.
+    ///
+    /// For code that owns its registers by other means, such as the userspace flash server,
+    /// which maps them by grant. Kernel code should use [`new`](Self::new).
+    #[must_use]
+    pub fn from_block(ctrl: I::Block) -> Self {
+        Self {
+            ctrl,
             state: SmcState::Idle,
             cs0_resolved: None,
             cs1_resolved: None,
             _i: PhantomData,
             _mode: PhantomData,
-        })
+        }
     }
 
     /// Initialize hardware and transition to `Ready` mode.
@@ -311,18 +343,18 @@ impl<I: SmcInstance> Smc<I, Uninitialized> {
         };
 
         // 1. Configure flash types and write-enable per CS.
-        self.regs.write_config(layout.conf);
+        self.ctrl.write_config(layout.conf);
 
         // 2. Set up segment addresses (memory mapping).
         if layout.cs0_present {
-            self.regs.write_cs0_segment(layout.cs0_segment);
+            self.ctrl.write_cs0_segment(layout.cs0_segment);
         }
         if layout.cs1_present {
-            self.regs.write_cs1_segment(layout.cs1_segment);
+            self.ctrl.write_cs1_segment(layout.cs1_segment);
         }
 
         let mut smc = Smc::<I, Ready> {
-            regs: self.regs,
+            ctrl: self.ctrl,
             state: SmcState::Idle,
             cs0_resolved: None,
             cs1_resolved: None,
@@ -385,7 +417,7 @@ impl<I: SmcInstance> Smc<I, Ready> {
         .ok_or(SmcError::InvalidChipSelect)?;
 
         Ok(Cs {
-            regs: &self.regs,
+            regs: &*self.ctrl,
             state: &mut self.state,
             cs,
             window_base: resolved.window_base,
@@ -413,8 +445,8 @@ impl<I: SmcInstance> Smc<I, Ready> {
         let window_base = layout.window_base[cs as usize];
         // Reset-time CS control value; user-mode transfers (incl. SFDP) derive
         // their frequency bits from this baseline.
-        let baseline_ctrl = self.regs.read_cs_ctrl(cs);
-        let geometry = S::resolve(&self.regs, cs, window_base, baseline_ctrl)?;
+        let baseline_ctrl = self.ctrl.read_cs_ctrl(cs);
+        let geometry = S::resolve(&*self.ctrl, cs, window_base, baseline_ctrl)?;
 
         if geometry.capacity_bytes as usize > layout.region_size {
             return Err(SmcError::InvalidCapacity);
@@ -447,7 +479,7 @@ impl<I: SmcInstance> Smc<I, Ready> {
     fn poll_blocking_dma_completion(&self, timeout: u32) -> u32 {
         let mut to = timeout;
 
-        while (self.regs.read_dma_status() & DMA_STATUS_RELEVANT_BITS) == 0 {
+        while (self.ctrl.read_dma_status() & DMA_STATUS_RELEVANT_BITS) == 0 {
             if to == 0 {
                 return 0;
             }
@@ -473,9 +505,9 @@ impl<I: SmcInstance> Smc<I, Ready> {
         let read_cmd =
             mode.data_io_bits() | (read_opcode << 16) | (dummy << 6) | ASPEED_SPI_NORMAL_READ;
 
-        self.regs.write_cs_ctrl(cs, read_cmd);
-        let addr_width = spi_nor_addr_width_reg(self.regs.read_addr_width(), cs, use_4b_addr);
-        self.regs.write_addr_width(addr_width);
+        self.ctrl.write_cs_ctrl(cs, read_cmd);
+        let addr_width = spi_nor_addr_width_reg(self.ctrl.read_addr_width(), cs, use_4b_addr);
+        self.ctrl.write_addr_width(addr_width);
 
         if cs != ChipSelect::Cs0 {
             // CS1 calibration can fault on boards where the secondary flash is
@@ -491,10 +523,10 @@ impl<I: SmcInstance> Smc<I, Ready> {
         let sysclk_mhz = 200u32;
         let encoded_div = spi_freq_div(sysclk_mhz, spi_clock_mhz)?;
 
-        let reg = self.regs.read_cs_ctrl(cs);
-        self.regs
+        let reg = self.ctrl.read_cs_ctrl(cs);
+        self.ctrl
             .write_cs_ctrl(cs, (reg & !SPI_CTRL_FREQ_MASK) | encoded_div);
-        Ok(self.regs.read_cs_ctrl(cs))
+        Ok(self.ctrl.read_cs_ctrl(cs))
     }
 
     fn timing_calibration(
@@ -503,7 +535,7 @@ impl<I: SmcInstance> Smc<I, Ready> {
         spi_clock_mhz: u32,
         window_base: usize,
     ) -> Result<u32, SmcError> {
-        if self.regs.already_calibrated(cs) {
+        if self.ctrl.already_calibrated(cs) {
             pw_log::info!("already calibrated");
             return self.configure_timing(cs, spi_clock_mhz);
         }
@@ -517,8 +549,8 @@ impl<I: SmcInstance> Smc<I, Ready> {
          * use the related low frequency to get check calibration data
          * and get golden data.
          */
-        let ctrl_val = self.regs.read_cs_ctrl(cs) & (!SPI_CTRL_FREQ_MASK);
-        self.regs.write_cs_ctrl(cs, ctrl_val);
+        let ctrl_val = self.ctrl.read_cs_ctrl(cs) & (!SPI_CTRL_FREQ_MASK);
+        self.ctrl.write_cs_ctrl(cs, ctrl_val);
 
         let check_buf = unsafe { &mut *CALIBRATION_SCRATCH.0.get() };
         let window = window_base as *const u8;
@@ -543,13 +575,13 @@ impl<I: SmcInstance> Smc<I, Ready> {
         let timing_offset = 0x0;
 
         // Request DMA access
-        self.regs.acquire_dma_arbiter();
+        self.ctrl.acquire_dma_arbiter();
 
         // Set DMA flash start address
         let flash_addr = window_base + timing_offset;
-        self.regs.write_dma_flash_addr(flash_addr as u32);
+        self.ctrl.write_dma_flash_addr(flash_addr as u32);
         // Set DMA length
-        self.regs.write_dma_len(SPI_CALIB_LEN as u32);
+        self.ctrl.write_dma_len(SPI_CALIB_LEN as u32);
 
         // Configure DMA control register
         let ctrl_val = SPI_DMA_ENABLE
@@ -557,7 +589,7 @@ impl<I: SmcInstance> Smc<I, Ready> {
             | SPI_DMA_CALIB_MODE
             | (delay << 0x8)
             | ((div & 0xf) << 16);
-        self.regs.write_dma_ctrl(ctrl_val);
+        self.ctrl.write_dma_ctrl(ctrl_val);
 
         // Wait until DMA done
         if self.poll_blocking_dma_completion(0x1000) == 0 {
@@ -566,9 +598,9 @@ impl<I: SmcInstance> Smc<I, Ready> {
 
         // Read checksum result
         // disable dma will clear the checksum
-        let checksum = self.regs.read_dma_checksum();
+        let checksum = self.ctrl.read_dma_checksum();
         // Clear DMA control and discard request
-        self.regs.disable_dma();
+        self.ctrl.disable_dma();
 
         return checksum;
     }
@@ -624,7 +656,7 @@ impl<I: SmcInstance> Smc<I, Ready> {
                     final_delay as u32
                 );
 
-                self.regs.write_cs_timing_compensation(cs, final_delay);
+                self.ctrl.write_cs_timing_compensation(cs, final_delay);
                 return;
             } else {
                 pw_log::info!("Cannot get good calibration point.");
@@ -643,7 +675,14 @@ pub struct Cs<'a> {
     /// Shared register access: MMIO writes go through `&self`, so a shared
     /// borrow suffices. Kept disjoint from `state` so the handle can stay free
     /// of the controller's `SmcInstance` type parameter.
-    regs: &'a SmcRegisters,
+    ///
+    /// Dynamic dispatch, on purpose: the FMC and SPI blocks are different PAC types, and a
+    /// generic here would spread a type parameter into `SpiTransaction`, the flash backend and
+    /// the tests. Measured on the AST1060 EVB (DWT cycle counter, 20k `read_config()` calls),
+    /// a register access costs about 25 cycles through the vtable against about 6 direct. The
+    /// 19 extra cycles (about 100 ns at 200 MHz) times the 10 or so accesses of a DMA kick-off
+    /// or an IRQ completion is about 1 microsecond, noise next to the flash transfer itself.
+    regs: &'a dyn SmcRegs,
     /// Exclusive borrow of the controller's operation state; this is what makes
     /// the handle exclusive (only one `Cs` can exist at a time) and lets DMA
     /// transitions mutate state without threading `Smc<I, Ready>`.
@@ -864,7 +903,7 @@ impl Cs<'_> {
 /// guardless: assumes segments and the per-CS normal-read snapshot are set.
 #[allow(clippy::too_many_arguments)]
 fn transceive_user_raw(
-    regs: &SmcRegisters,
+    regs: &dyn SmcRegs,
     cs: ChipSelect,
     window_base: usize,
     normal_read_ctrl: u32,

@@ -7,10 +7,16 @@
 //! are kept for potential future use or testing. The main byte/buffer mode logic
 //! is now in master.rs with inline command building for better control.
 
-use super::{constants, controller::Ast1060I2c, error::I2cError, types::I2cXferMode};
+use super::{
+    constants,
+    device::{I2c, I2cBuffRegisterBlock, I2cRegisterBlock},
+    error::I2cError,
+    types::I2cXferMode,
+};
+use crate::block::Block;
 
 #[allow(dead_code)]
-impl<Y: FnMut(u32)> Ast1060I2c<'_, Y> {
+impl<C: Block<I2cRegisterBlock>, B: Block<I2cBuffRegisterBlock>, Y: FnMut(u32)> I2c<'_, C, B, Y> {
     /// Start a transfer (common setup for byte/buffer modes)
     ///
     /// Note: Currently unused - byte/buffer mode functions in master.rs

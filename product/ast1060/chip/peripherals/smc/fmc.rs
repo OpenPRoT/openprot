@@ -16,8 +16,9 @@
 //!
 //! See [`crate::smc`] module-level documentation for the full taxonomy.
 
-use crate::smc::controller::{Cs, ReadySmc, UninitSmc};
+use crate::smc::controller::{Cs, ReadySmc, SmcToken, UninitSmc};
 use crate::smc::types::{SmcController, SmcError, SmcInstance};
+use crate::tokens::Owned;
 
 /// FMC handle before hardware initialization.
 pub struct FmcUninit<I: SmcInstance> {
@@ -34,20 +35,37 @@ pub struct FmcReady<I: SmcInstance> {
 }
 
 impl<I: SmcInstance> FmcUninit<I> {
-    /// Construct an uninitialized FMC controller.
-    ///
-    /// # Safety
-    /// Caller must ensure unique ownership of the FMC hardware block.
-    pub unsafe fn new() -> Result<Self, SmcError> {
+    /// Take ownership of the FMC, proven by its token (`Peripherals::fmc`).
+    #[must_use]
+    pub fn new<T>(token: T) -> Self
+    where
+        T: SmcToken + Owned<Pac = I::Block>,
+    {
         const {
             assert!(
                 matches!(I::CONTROLLER, SmcController::Fmc),
                 "FmcUninit requires an SmcInstance whose CONTROLLER is Fmc"
             );
         }
-        // SAFETY: Caller upholds controller ownership requirements.
-        let inner = unsafe { UninitSmc::<I>::new()? };
-        Ok(Self { inner })
+        Self {
+            inner: UninitSmc::<I>::new(token),
+        }
+    }
+
+    /// Build the FMC over register blocks that are not reached through a token, such as
+    /// the userspace flash server's memory-mapped grant. Kernel code should use
+    /// [`new`](Self::new).
+    #[must_use]
+    pub fn from_block(block: I::Block) -> Self {
+        const {
+            assert!(
+                matches!(I::CONTROLLER, SmcController::Fmc),
+                "FmcUninit requires an SmcInstance whose CONTROLLER is Fmc"
+            );
+        }
+        Self {
+            inner: UninitSmc::<I>::from_block(block),
+        }
     }
 
     /// Initialize FMC hardware and transition to ready state.

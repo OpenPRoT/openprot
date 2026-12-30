@@ -6,17 +6,21 @@
 //! Provides safe abstractions over the FMC (Firmware Memory Controller)
 //! and SPI1/SPI2 flash controllers.
 
+pub mod block;
 pub mod controller;
 pub mod device;
 pub mod fmc;
 mod helpers;
 pub mod interrupts;
-pub mod registers;
 pub mod spi;
 pub mod types;
 
+/// The PAC register blocks of the three controllers, for an [`SmcInstance`]'s `Block`:
+/// FMC, SPI1 and SPI2.
+pub use ast1060_pac::{Fmc as FmcBlock, Spi as Spi1Block, Spi1 as Spi2Block};
+pub use block::SmcRegs;
 pub use controller::{
-    Cs, GeometrySource, Pinned, Ready, ReadySmc, Smc, SmcMode, UninitSmc, Uninitialized,
+    Cs, GeometrySource, Pinned, Ready, ReadySmc, Smc, SmcMode, SmcToken, UninitSmc, Uninitialized,
 };
 pub use device::{
     BlockDeviceInfo, FlashAddressingPolicy, FlashCommandProfile, JedecId, SpiNorBlockDevice,

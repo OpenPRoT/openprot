@@ -3,9 +3,9 @@
 
 //! AST10x0 data-cache maintenance.
 
-use super::registers::ScuRegisters;
+use super::device::Scu;
 
-impl ScuRegisters {
+impl Scu {
     /// Invalidate the entire AST10x0 data cache.
     ///
     /// Toggles `DCACHE_CLEAN` (SCUA58 bit 1) low→high, mirroring the Zephyr
@@ -29,15 +29,4 @@ impl ScuRegisters {
             }
         });
     }
-}
-
-/// Thin free-function wrapper around [`ScuRegisters::dcache_invd_all`].
-///
-/// Exists solely so the function can be stored as a bare `fn()` pointer in
-/// [`HaceDevice::cache_flush`], which is wired at construction by the board
-/// crate. All SCU register access goes through [`ScuRegisters`].
-pub fn dcache_invd_all() {
-    // SAFETY: singleton SCU; single-threaded HACE use is upheld by HaceDevice's
-    // single-instance contract.
-    unsafe { ScuRegisters::new_global() }.dcache_invd_all();
 }

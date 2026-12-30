@@ -280,6 +280,11 @@ pub struct SmcConfig {
 pub trait SmcInstance {
     /// Which hardware controller this marker describes.
     const CONTROLLER: SmcController;
+    /// The controller's register block. In the kernel this is the PAC peripheral the
+    /// controller's token owns: `ast1060_pac::Fmc`, `Spi` (SPI1) or `Spi1` (SPI2). Code that
+    /// owns the registers by a memory-map grant instead, like the userspace flash server,
+    /// names a raw-pointer type that derefs to the block.
+    type Block: core::ops::Deref<Target: crate::smc::block::SmcRegs + Sized + 'static>;
     /// The controller's configuration (chip selects, clocks, topology, …).
     const CONFIG: SmcConfig;
     /// How CS0's geometry is resolved at init: [`Discover`] to read SFDP, or a
