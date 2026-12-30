@@ -111,9 +111,24 @@ that covers the minimum elements of the NTIA, except for the packages whose
 supplier is `NOASSERTION`. The `ntia-conformance-checker` tool reports exactly
 those.
 
-Licenses are recorded as `NOASSERTION`. That means the SBOM makes no statement
-about the license of a component. It does not mean that the component has no
-license.
+The declared license of a crate (`licenseDeclared`) is the one that the crate
+itself gives, as an SPDX expression. It comes from `cargo-bazel-lock.json`,
+which `crate_universe` writes next to a `Cargo.lock` with the `license` that
+each crate declares. The script matches each entry to the crate by name and
+version and checks it against the checksum or commit in the `Cargo.lock`, so an
+out-of-date file fails instead of giving the license of another crate. The old
+Cargo form `MIT/Apache-2.0` is written as `MIT OR Apache-2.0`. The script checks
+that the result has the form of an SPDX expression. It does not check the IDs
+against the SPDX list, and spdx-tools does when it reads the document.
+
+Today only the two Caliptra lockfiles have a `cargo-bazel-lock.json`, and the
+git crates there record no license. A crate without a declared license has the
+license `NOASSERTION`, and its comment says why: no `cargo-bazel-lock.json` lists
+it, or the one that does records no license for it. The concluded license
+(`licenseConcluded`) is always `NOASSERTION`, because the SBOM does not analyze
+the licenses. For the Bazel modules and the pins the SBOM makes no statement
+about the license either. `NOASSERTION` means that no statement is made. It does
+not mean that the component has no license.
 
 Dependencies that the lockfiles do not cover are read from where the build
 declares them: the git and archive overrides and `http_file` repos in
