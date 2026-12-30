@@ -222,6 +222,11 @@ Caliptra repositories. In testing, the image reproduced bit for bit across two
 paths. That was one commit, one product and one runner image, so it is not a
 guarantee.
 
+A second job in the same workflow makes the SBOM the way the release does, with
+`--download`, and again from the cache without the network. Pull request checks
+do not use the network, so this job is what notices that the registry or its
+files changed in a way that breaks the release.
+
 ## Level and known gaps
 
 No SLSA level is claimed for a release yet. The Source track controls listed

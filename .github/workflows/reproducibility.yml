@@ -4,6 +4,11 @@
 # paths, and compares the outputs. A difference means the build depends on
 # something other than the sources (paths, time, environment), which would make
 # independent verification of release artifacts impossible.
+#
+# A second job makes the SBOM the way the release does, with the downloads of
+# gen_sbom.py --download, and again from the cache without the network. The
+# pull request checks do not use the network, so this is what notices that the
+# registry or its files changed in a way that breaks the release.
 # See docs/src/supply-chain.md.
 
 name: Reproducibility
@@ -159,3 +164,38 @@ jobs:
         name: reproducibility-report
         path: repro-report/
         if-no-files-found: warn
+
+  sbom-downloads:
+    name: SBOM with downloads
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+
+    - name: Generate the SBOM with the downloads of the release
+      # The same options as the release workflow. A file that does not have the
+      # hash that MODULE.bazel.lock pins, or a download that fails, fails this.
+      run: |
+        python3 presubmit/gen_sbom.py \
+            --cargo-lock $(git ls-files '*Cargo.lock') \
+            --module-lock MODULE.bazel.lock \
+            --commit "${GITHUB_SHA}" \
+            --created "$(git show -s --format=%cI "${GITHUB_SHA}")" \
+            --download --cache-dir "${RUNNER_TEMP}/sbom-cache" \
+            --output "${RUNNER_TEMP}/first.spdx.json"
+        echo "cached files: $(ls "${RUNNER_TEMP}/sbom-cache" | wc -l)"
+
+    - name: Generate the SBOM again from the cache, without the network
+      # An unreachable proxy makes any request fail, so this passes only if the
+      # cache serves every file, and the SBOM must not change.
+      run: |
+        HTTPS_PROXY=http://127.0.0.1:9 python3 presubmit/gen_sbom.py \
+            --cargo-lock $(git ls-files '*Cargo.lock') \
+            --module-lock MODULE.bazel.lock \
+            --commit "${GITHUB_SHA}" \
+            --created "$(git show -s --format=%cI "${GITHUB_SHA}")" \
+            --download --cache-dir "${RUNNER_TEMP}/sbom-cache" \
+            --output "${RUNNER_TEMP}/second.spdx.json"
+        cmp "${RUNNER_TEMP}/first.spdx.json" "${RUNNER_TEMP}/second.spdx.json"
