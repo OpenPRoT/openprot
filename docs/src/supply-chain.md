@@ -95,6 +95,21 @@ of them are `DEPENDS_ON`. The module graph of Bazel is not in
 `MODULE.bazel.lock`, so the modules and the pins have no dependencies of their
 own in the SBOM.
 
+By default `presubmit/gen_sbom.py` reads nothing from the network. The hash that
+`MODULE.bazel.lock` records for a module is a hash of the registry's
+`source.json`, and not of the module's source, so the SBOM lists a module with
+the registry directory as its download location and no checksum. With
+`--download` the script downloads the `source.json` of each selected module,
+checks it against the hash in the lockfile, and lists the module with the URL and
+the integrity of its source archive (or the remote and commit of a git
+repository) and the patches and overlay files that the registry adds. Only a
+file that a lockfile pins by hash is downloaded, only over https, and the content
+is used only if it has that hash: a changed file fails the run, and so does a
+download that fails after three attempts. `--cache-dir` keeps the files by their
+hash, so a later run needs no network, and the script checks a cached file again
+each time. `./pw presubmit` does not use `--download`, and the release workflow
+does not yet.
+
 Each package names its supplier. SPDX defines the supplier as the distribution
 source of a package, which can differ from whoever wrote it. It is `crates.io`
 for a registry crate, the Bazel Central Registry for a module, PyPI for a Python
