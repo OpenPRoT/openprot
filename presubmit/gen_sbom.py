@@ -22,6 +22,11 @@ The SBOM is built from the lockfiles in the repository, not from a build:
     packages that nothing else depends on: the first-party roots, the Bazel
     modules and the pins, whose dependencies the lockfiles do not record. The
     script fails on an entry that does not name exactly one package.
+  * The declared license of each crate, from the cargo-bazel-lock.json next to
+    its Cargo.lock, as an SPDX expression. An entry is matched by name and
+    version and checked against the checksum or commit of the Cargo.lock; one
+    that disagrees fails. A crate with no license says why in its comment, and
+    its license is NOASSERTION, as is every concluded license.
   * The supplier of each package, as SPDX defines it: the distribution source.
     That is the registry (crates.io, the Bazel Central Registry, PyPI), the
     owner of a GitHub repository, or this project for first-party packages.
@@ -112,10 +117,91 @@ _DOCUMENT_COMMENT = (
     "Binaries and toolchains (rustc, clang, the Python interpreter, Pigweed's "
     "CIPD packages) are intentionally excluded. The list is a superset of what "
     "any one firmware image links: it includes host-only tooling and crates "
-    "for platforms the firmware does not target. NOASSERTION in a license "
-    "field means that no statement is made about the license. It does not "
-    "mean that the component has no license."
+    "for platforms the firmware does not target. A declared license is the "
+    "one that the crate itself gives, as an SPDX expression. NOASSERTION in a "
+    "license field means that no statement is made about the license. It does "
+    "not mean that the component has no license."
 )
+
+
+def _is_license_id(token: str) -> bool:
+    return bool(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", token)
+        and token not in ("AND", "OR", "WITH")
+        and not token.startswith(("LicenseRef-", "DocumentRef-"))
+    )
+
+
+def spdx_license_expression(text: str | None) -> str | None:
+    """`text` as an SPDX license expression, or None if it is not one.
+
+    Cargo's old form `MIT/Apache-2.0` means `MIT OR Apache-2.0`, and operators
+    in lower case are accepted; the result uses the SPDX form. The grammar is
+    checked, with `WITH` binding tighter than `AND` and `AND` tighter than
+    `OR`, and a license ID has to look like one. Whether an ID is on the SPDX
+    list is not checked, because the list is not in this repository. A
+    reference to a license that the document would have to define
+    (`LicenseRef-`) is refused for the same reason.
+    """
+    if not text or not text.strip():
+        return None
+    tokens: list[str] = []
+    for raw in re.findall(r"[()]|[^\s()]+", text):
+        if raw in ("(", ")"):
+            tokens.append(raw)
+        elif "/" in raw:
+            parts = raw.split("/")
+            if not all(parts):
+                return None
+            for number, part in enumerate(parts):
+                if number:
+                    tokens.append("OR")
+                tokens.append(part)
+        else:
+            tokens.append(raw.upper() if raw.upper() in ("AND", "OR", "WITH") else raw)
+
+    index = 0
+
+    def parse_with() -> bool:
+        nonlocal index
+        if index >= len(tokens):
+            return False
+        token = tokens[index]
+        if token == "(":
+            index += 1
+            if not parse_or() or index >= len(tokens) or tokens[index] != ")":
+                return False
+            index += 1
+            return True
+        if not _is_license_id(token):
+            return False
+        index += 1
+        if index < len(tokens) and tokens[index] == "WITH":
+            index += 1
+            if index >= len(tokens) or not _is_license_id(tokens[index]):
+                return False
+            index += 1
+        return True
+
+    def parse_and() -> bool:
+        nonlocal index
+        ok = parse_with()
+        while ok and index < len(tokens) and tokens[index] == "AND":
+            index += 1
+            ok = parse_with()
+        return ok
+
+    def parse_or() -> bool:
+        nonlocal index
+        ok = parse_and()
+        while ok and index < len(tokens) and tokens[index] == "OR":
+            index += 1
+            ok = parse_and()
+        return ok
+
+    if not parse_or() or index != len(tokens):
+        return None
+    return " ".join(tokens).replace("( ", "(").replace(" )", ")")
 
 
 class PackageKey(NamedTuple):
@@ -145,6 +231,9 @@ class Package:
     scope: str = ""
     # The role of that lockfile, such as "firmware"; empty if it has none.
     role: str = ""
+    # The license that the package declares, as an SPDX expression; empty if
+    # none is known.
+    license: str = ""
 
     @property
     def key(self) -> PackageKey:
@@ -379,6 +468,121 @@ def crates_from_cargo_locks(
                 package = dataclasses.replace(seen, depends_on=tuple(sorted(union)))
             unique[package.key] = package
     return list(unique.values())
+
+
+@dataclasses.dataclass(frozen=True)
+class CrateLicense:
+    """The license of a crate, or why there is none."""
+
+    expression: str  # An SPDX expression; empty if none is known.
+    note: str  # Why there is none; empty if there is an expression.
+
+
+_NO_LICENSE_DATA = (
+    "No license is declared here: no cargo-bazel lockfile of the repository "
+    "lists this crate."
+)
+
+
+def _license_of(entry: dict) -> CrateLicense:
+    raw = entry.get("license")
+    expression = spdx_license_expression(raw)
+    if expression:
+        return CrateLicense(expression, "")
+    if raw:
+        return CrateLicense(
+            "",
+            f"The cargo-bazel lockfile gives the license {raw!r}, which is "
+            "not an SPDX expression.",
+        )
+    return CrateLicense("", "The cargo-bazel lockfile records no license for it.")
+
+
+def _check_cargo_bazel_source(entry: dict, pkg: dict, label: str) -> None:
+    """Fails if the cargo-bazel entry is for other bytes than the Cargo.lock one.
+
+    A license read for a crate that is not the locked one would be wrong, so a
+    cargo-bazel lockfile that is out of date fails instead of being trusted.
+    """
+    repository = entry.get("repository") or {}
+    what = f"{pkg['name']} {pkg['version']}"
+    http = repository.get("Http") or {}
+    if http.get("sha256") and pkg.get("checksum") and http["sha256"] != pkg["checksum"]:
+        raise ValueError(
+            f"the cargo-bazel lockfile next to {label} lists {what} with the "
+            f"checksum {http['sha256']}, and {label} with {pkg['checksum']}"
+        )
+    commit = ((repository.get("Git") or {}).get("commitish") or {}).get("Rev")
+    locked = pkg.get("source", "").partition("#")[2]
+    if commit and locked and commit != locked:
+        raise ValueError(
+            f"the cargo-bazel lockfile next to {label} lists {what} at the "
+            f"commit {commit}, and {label} at {locked}"
+        )
+
+
+def licenses_from_cargo_bazel_locks(
+    lock_texts: list[str],
+    bazel_texts: list[str | None],
+    labels: list[str] | None = None,
+) -> dict[PackageKey, CrateLicense]:
+    """The license of each crate that a cargo-bazel lockfile records one for.
+
+    `crate_universe` writes `cargo-bazel-lock.json` next to a Cargo.lock, with
+    the `license` that each crate declares. The entries are matched to the
+    crates by name and version, and checked against the lockfile's checksum or
+    commit. A crate in several lockfiles takes the license that one gives, and
+    two that give different licenses fail.
+    """
+    result: dict[PackageKey, CrateLicense] = {}
+    for number, (text, bazel_text) in enumerate(zip(lock_texts, bazel_texts)):
+        if bazel_text is None:
+            continue
+        label = labels[number] if labels else _anonymous_label(text)
+        try:
+            crates = json.loads(bazel_text)["crates"]
+        except (KeyError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"the cargo-bazel lockfile next to {label} cannot be read: {exc!r}"
+            ) from exc
+        for pkg in tomllib.loads(text).get("package", []):
+            entry = crates.get(f"{pkg.get('name')} {pkg.get('version')}")
+            if "source" not in pkg or entry is None:
+                continue
+            _check_cargo_bazel_source(entry, pkg, label)
+            key = _package_from_lock(pkg).key
+            found = _license_of(entry)
+            seen = result.get(key)
+            if seen is None or (found.expression and not seen.expression):
+                result[key] = found
+            elif found.expression and seen.expression != found.expression:
+                if sorted(found.expression.split()) != sorted(seen.expression.split()):
+                    raise ValueError(
+                        f"two cargo-bazel lockfiles give {pkg['name']} "
+                        f"{pkg['version']} different licenses: "
+                        f"{seen.expression!r} and {found.expression!r}"
+                    )
+                result[key] = min(seen, found, key=lambda c: c.expression)
+    return result
+
+
+def _apply_licenses(
+    packages: list[Package], licenses: dict[PackageKey, CrateLicense]
+) -> list[Package]:
+    """Gives each crate its declared license, or says why it has none."""
+    applied = []
+    for package in packages:
+        if package.scope or not package.purl.startswith("pkg:cargo/"):
+            applied.append(package)
+            continue
+        found = licenses.get(package.key)
+        if found and found.expression:
+            applied.append(dataclasses.replace(package, license=found.expression))
+            continue
+        note = found.note if found else _NO_LICENSE_DATA
+        comment = f"{package.comment} {note}" if package.comment else note
+        applied.append(dataclasses.replace(package, comment=comment))
+    return applied
 
 
 def bazel_modules_from_lock(lock_text: str) -> list[Package]:
@@ -1044,12 +1248,15 @@ def collect_packages(
     patches: dict[str, tuple[str | None, str]] | None = None,
     cargo_lock_labels: list[str] | None = None,
     lockfile_roles: dict[str, LockfileRole] | None = None,
+    cargo_bazel_texts: list[str | None] | None = None,
 ) -> list[Package]:
     """All packages once each, sorted by name, version and source.
 
     A package that several sources list keeps the union of their dependencies.
     With `lockfile_roles`, each crate says which lockfiles list it and for what
-    they are.
+    they are. With `cargo_bazel_texts`, the cargo-bazel lockfile next to each
+    Cargo.lock (or None), each crate has its declared license, or a note that
+    says why it has none.
     """
     packages = crates_from_cargo_locks(
         cargo_lock_texts, cargo_lock_labels, lockfile_roles
@@ -1075,7 +1282,15 @@ def collect_packages(
         missing = [dep for dep in package.depends_on if dep not in unique]
         if missing:
             raise ValueError(f"{package.name} depends on unknown packages: {missing}")
-    return _tag_origins([unique[key] for key in sorted(unique)])
+    tagged = _tag_origins([unique[key] for key in sorted(unique)])
+    if cargo_bazel_texts is None:
+        return tagged
+    return _apply_licenses(
+        tagged,
+        licenses_from_cargo_bazel_locks(
+            cargo_lock_texts, cargo_bazel_texts, cargo_lock_labels
+        ),
+    )
 
 
 def _tag_origins(packages: list[Package]) -> list[Package]:
@@ -1151,6 +1366,12 @@ def missing_cargo_locks(
         for name in tracked
         if Path(name).name == "Cargo.lock" and name not in given
     )
+
+
+def _cargo_bazel_text(cargo_lock: Path) -> str | None:
+    """The cargo-bazel lockfile next to a Cargo.lock, if there is one."""
+    sibling = cargo_lock.parent / "cargo-bazel-lock.json"
+    return sibling.read_text(encoding="utf-8") if sibling.is_file() else None
 
 
 def _lockfile_label(path: Path, repo_root: Path) -> str:
@@ -1304,7 +1525,7 @@ def build_spdx(
             "filesAnalyzed": False,
             "supplier": supplier(package),
             "licenseConcluded": NOASSERTION,
-            "licenseDeclared": NOASSERTION,
+            "licenseDeclared": package.license or NOASSERTION,
             "copyrightText": NOASSERTION,
         }
         if package.purl:
@@ -1428,6 +1649,11 @@ def validate_document(doc: dict) -> list[str]:
         for field in ("licenseConcluded", "licenseDeclared", "copyrightText"):
             if field not in package:
                 problems.append(f"package {name} has no {field}")
+        declared = package.get("licenseDeclared", "NOASSERTION")
+        if declared not in ("NOASSERTION", "NONE") and (
+            spdx_license_expression(declared) != declared
+        ):
+            problems.append(f"package {name} has the licenseDeclared {declared!r}")
         if "supplier" in package and not _SUPPLIER.match(package["supplier"]):
             problems.append(f"package {name} has the supplier {package['supplier']!r}")
         for checksum in package.get("checksums", []):
@@ -1570,6 +1796,7 @@ def main(argv: list[str] | None = None) -> int:
             patched_modules(args.repo_root),
             [_lockfile_label(path, args.repo_root) for path in args.cargo_lock],
             _LOCKFILE_ROLES,
+            [_cargo_bazel_text(path) for path in args.cargo_lock],
         )
         # A check builds the document too, with a placeholder commit and time,
         # so that the output is validated on the real lockfiles in presubmit.

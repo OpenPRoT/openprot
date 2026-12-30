@@ -3087,5 +3087,463 @@ class ValidateDocumentTest(unittest.TestCase):
         self.assertGreater(len(gen_sbom.validate_document({})), 4)
 
 
+class SpdxLicenseExpressionTest(unittest.TestCase):
+    def _expr(self, text):
+        return gen_sbom.spdx_license_expression(text)
+
+    def test_a_single_license_is_kept(self):
+        for text in (
+            "MIT",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "GPL-2.0+",
+            "LGPL-2.1-or-later",
+            "0BSD",
+            "Unicode-3.0",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self._expr(text), text)
+
+    def test_or_and_and_with_are_kept(self):
+        for text in (
+            "MIT OR Apache-2.0",
+            "Apache-2.0 OR MIT",
+            "MIT AND Unicode-3.0",
+            "Apache-2.0 WITH LLVM-exception",
+            "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+            "(MIT OR Apache-2.0) AND Unicode-3.0",
+            "MIT OR (Apache-2.0 AND BSD-3-Clause)",
+            "((MIT))",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self._expr(text), text)
+
+    def test_the_old_cargo_form_with_a_slash_means_or(self):
+        cases = {
+            "MIT/Apache-2.0": "MIT OR Apache-2.0",
+            "Unlicense/MIT": "Unlicense OR MIT",
+            "Apache-2.0/MIT": "Apache-2.0 OR MIT",
+            "MIT/Apache-2.0/BSD-3-Clause": "MIT OR Apache-2.0 OR BSD-3-Clause",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self._expr(text), expected)
+
+    def test_operators_in_lower_case_and_extra_spaces_are_normalized(self):
+        self.assertEqual(self._expr("  mit  or   apache-2.0 "), "mit OR apache-2.0")
+        self.assertEqual(self._expr("MIT or Apache-2.0"), "MIT OR Apache-2.0")
+        self.assertEqual(
+            self._expr("( MIT  OR Apache-2.0 ) and BSD-3-Clause"),
+            "(MIT OR Apache-2.0) AND BSD-3-Clause",
+        )
+        self.assertEqual(
+            self._expr("Apache-2.0 with LLVM-exception"),
+            "Apache-2.0 WITH LLVM-exception",
+        )
+
+    def test_a_normalized_expression_stays_as_it_is(self):
+        for text in (
+            "MIT/Apache-2.0",
+            "mit or apache-2.0",
+            "(MIT OR Apache-2.0) AND X",
+        ):
+            with self.subTest(text=text):
+                once = self._expr(text)
+                self.assertEqual(self._expr(once), once)
+
+    def test_text_that_is_not_an_expression_is_refused(self):
+        for text in (
+            None,
+            "",
+            "   ",
+            "OR",
+            "MIT OR",
+            "OR MIT",
+            "MIT OR OR Apache-2.0",
+            "MIT AND",
+            "MIT Apache-2.0",
+            "(MIT",
+            "MIT)",
+            "()",
+            "(MIT OR)",
+            "MIT WITH",
+            "WITH LLVM-exception",
+            "(MIT) WITH LLVM-exception",
+            "MIT WITH (LLVM-exception)",
+            "MIT WITH A WITH B",
+            "MIT//Apache-2.0",
+            "/MIT",
+            "MIT/",
+            "MIT;Apache-2.0",
+            "MIT, Apache-2.0",
+            "<MIT>",
+            "LicenseRef-custom",
+            "MIT OR DocumentRef-x:LicenseRef-y",
+            "See LICENSE file",
+            "-MIT",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(self._expr(text))
+
+    def test_an_id_that_looks_like_an_operator_is_not_an_id(self):
+        self.assertIsNone(self._expr("AND"))
+        self.assertIsNone(self._expr("MIT WITH AND"))
+
+    def test_a_long_expression_is_handled(self):
+        text = " OR ".join(f"L{i}" for i in range(500))
+        self.assertEqual(self._expr(text), text)
+
+
+def _bazel_entry(license=None, sha256=None, rev=None):
+    entry = {"name": "x", "version": "1", "license": license}
+    if sha256:
+        entry["repository"] = {"Http": {"sha256": sha256, "url": "https://example.com"}}
+    if rev:
+        entry["repository"] = {
+            "Git": {"commitish": {"Rev": rev}, "remote": "https://example.com/r"}
+        }
+    return entry
+
+
+def _bazel_lock(**crates):
+    return json.dumps(
+        {"crates": {k.replace("_", " ", 1): v for k, v in crates.items()}}
+    )
+
+
+_MCTP_REV = "9e52b626863b916d900ca1ddfdd9215baf0f80fc"
+_EMBEDDED_IO_SUM = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+
+def _licenses(bazel, lock=_LOCK_A, labels=("a/Cargo.lock",)):
+    return gen_sbom.licenses_from_cargo_bazel_locks([lock], [bazel], list(labels))
+
+
+def _key_of(name, lock=_LOCK_A):
+    packages = gen_sbom.crates_from_cargo_locks([lock], ["a/Cargo.lock"])
+    return next(p for p in packages if p.name == name).key
+
+
+class CargoBazelLicensesTest(unittest.TestCase):
+    def test_a_license_is_read_by_name_and_version(self):
+        found = _licenses(
+            json.dumps(
+                {"crates": {"bitflags 2.9.1": _bazel_entry("MIT OR Apache-2.0")}}
+            )
+        )
+        self.assertEqual(
+            found[_key_of("bitflags")], gen_sbom.CrateLicense("MIT OR Apache-2.0", "")
+        )
+
+    def test_the_old_cargo_form_is_normalized(self):
+        found = _licenses(
+            json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT/Apache-2.0")}})
+        )
+        self.assertEqual(found[_key_of("bitflags")].expression, "MIT OR Apache-2.0")
+
+    def test_a_crate_that_the_lockfile_does_not_list_has_no_entry(self):
+        found = _licenses(json.dumps({"crates": {"other 1.0.0": _bazel_entry("MIT")}}))
+        self.assertEqual(found, {})
+
+    def test_another_version_is_not_matched(self):
+        found = _licenses(
+            json.dumps({"crates": {"bitflags 2.0.0": _bazel_entry("MIT")}})
+        )
+        self.assertEqual(found, {})
+
+    def test_a_crate_without_a_license_says_so(self):
+        found = _licenses(
+            json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry(None)}})
+        )
+        license = found[_key_of("bitflags")]
+        self.assertEqual(license.expression, "")
+        self.assertIn("records no license", license.note)
+
+    def test_a_license_that_is_not_an_expression_says_what_it_was(self):
+        found = _licenses(
+            json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("See LICENSE file")}})
+        )
+        license = found[_key_of("bitflags")]
+        self.assertEqual(license.expression, "")
+        self.assertIn("'See LICENSE file'", license.note)
+        self.assertIn("not an SPDX expression", license.note)
+
+    def test_the_checksum_of_the_entry_must_be_the_one_of_the_lockfile(self):
+        good = _bazel_entry("MIT", sha256=_BITFLAGS_SUM)
+        found = _licenses(json.dumps({"crates": {"bitflags 2.9.1": good}}))
+        self.assertEqual(found[_key_of("bitflags")].expression, "MIT")
+        bad = _bazel_entry("MIT", sha256="e" * 64)
+        with self.assertRaisesRegex(
+            ValueError, r"a/Cargo.lock.*bitflags 2.9.1.*checksum"
+        ):
+            _licenses(json.dumps({"crates": {"bitflags 2.9.1": bad}}))
+
+    def test_the_commit_of_a_git_entry_must_be_the_one_of_the_lockfile(self):
+        good = _bazel_entry("MIT", rev=_MCTP_REV)
+        found = _licenses(json.dumps({"crates": {"mctp 0.2.0": good}}))
+        self.assertEqual(found[_key_of("mctp")].expression, "MIT")
+        with self.assertRaisesRegex(ValueError, r"mctp 0.2.0.*commit"):
+            _licenses(
+                json.dumps(
+                    {"crates": {"mctp 0.2.0": _bazel_entry("MIT", rev="f" * 40)}}
+                )
+            )
+
+    def test_an_entry_without_a_checksum_or_commit_is_accepted(self):
+        found = _licenses(
+            json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        )
+        self.assertEqual(found[_key_of("bitflags")].expression, "MIT")
+
+    def test_a_lockfile_without_a_cargo_bazel_lockfile_is_skipped(self):
+        self.assertEqual(
+            gen_sbom.licenses_from_cargo_bazel_locks(
+                [_LOCK_A], [None], ["a/Cargo.lock"]
+            ),
+            {},
+        )
+
+    def test_first_party_packages_get_no_license(self):
+        found = _licenses(
+            json.dumps({"crates": {"rust_crates 0.0.0": _bazel_entry("MIT")}})
+        )
+        self.assertEqual(found, {})
+
+    def test_a_cargo_bazel_lockfile_that_is_not_json_names_the_lockfile(self):
+        with self.assertRaisesRegex(ValueError, "next to a/Cargo.lock cannot be read"):
+            _licenses("{not json")
+
+    def test_a_cargo_bazel_lockfile_without_crates_names_the_lockfile(self):
+        with self.assertRaisesRegex(ValueError, "next to a/Cargo.lock cannot be read"):
+            _licenses(json.dumps({"checksum": "x"}))
+
+    def test_a_crate_in_two_lockfiles_takes_the_license_one_of_them_gives(self):
+        with_license = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        without = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry(None)}})
+        for order in ((with_license, without), (without, with_license)):
+            with self.subTest(order=order == (with_license, without)):
+                found = gen_sbom.licenses_from_cargo_bazel_locks(
+                    [_LOCK_A, _LOCK_B], list(order), ["a/Cargo.lock", "b/Cargo.lock"]
+                )
+                self.assertEqual(found[_key_of("bitflags")].expression, "MIT")
+
+    def test_the_same_license_in_another_order_is_the_same_license(self):
+        one = json.dumps(
+            {"crates": {"bitflags 2.9.1": _bazel_entry("MIT OR Apache-2.0")}}
+        )
+        two = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("Apache-2.0/MIT")}})
+        results = []
+        for order in ((one, two), (two, one)):
+            found = gen_sbom.licenses_from_cargo_bazel_locks(
+                [_LOCK_A, _LOCK_B], list(order), ["a/Cargo.lock", "b/Cargo.lock"]
+            )
+            results.append(found[_key_of("bitflags")].expression)
+        self.assertEqual(results[0], results[1])
+
+    def test_two_different_licenses_for_one_crate_are_an_error(self):
+        one = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        two = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("GPL-3.0-only")}})
+        with self.assertRaisesRegex(ValueError, "bitflags 2.9.1 different licenses"):
+            gen_sbom.licenses_from_cargo_bazel_locks(
+                [_LOCK_A, _LOCK_B], [one, two], ["a/Cargo.lock", "b/Cargo.lock"]
+            )
+
+
+class DeclaredLicenseTest(unittest.TestCase):
+    def _packages(self, bazel_texts, locks=(_LOCK_A,), labels=("a/Cargo.lock",)):
+        return {
+            p.name: p
+            for p in gen_sbom.collect_packages(
+                list(locks), _MODULE_LOCK, None, None, list(labels), None, bazel_texts
+            )
+        }
+
+    def _lock(self, **crates):
+        return json.dumps(
+            {"crates": {k.replace("_", " ", 1): v for k, v in crates.items()}}
+        )
+
+    def test_a_crate_with_a_license_declares_it(self):
+        bazel = json.dumps(
+            {"crates": {"bitflags 2.9.1": _bazel_entry("MIT/Apache-2.0")}}
+        )
+        packages = self._packages([bazel])
+        self.assertEqual(packages["bitflags"].license, "MIT OR Apache-2.0")
+
+    def test_the_license_ends_up_in_the_document_and_the_conclusion_stays_open(self):
+        bazel = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], _MODULE_LOCK, None, None, ["a/Cargo.lock"], None, [bazel]
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        crate = next(p for p in doc["packages"] if p["name"] == "bitflags")
+        self.assertEqual(crate["licenseDeclared"], "MIT")
+        self.assertEqual(crate["licenseConcluded"], "NOASSERTION")
+        self.assertEqual(gen_sbom.validate_document(doc), [])
+
+    def test_a_crate_without_a_cargo_bazel_lockfile_says_why_it_has_no_license(self):
+        packages = self._packages([None])
+        self.assertEqual(packages["bitflags"].license, "")
+        self.assertIn("no cargo-bazel lockfile", packages["bitflags"].comment)
+
+    def test_a_crate_that_the_cargo_bazel_lockfile_gives_none_says_so(self):
+        bazel = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry(None)}})
+        packages = self._packages([bazel])
+        self.assertIn("records no license for it", packages["bitflags"].comment)
+
+    def test_the_note_follows_the_existing_comment(self):
+        packages = self._packages([None])
+        self.assertTrue(packages["mctp"].comment.startswith("Fetched from git: "))
+        self.assertTrue(packages["mctp"].comment.endswith("lists this crate."))
+
+    def test_an_undeclared_license_is_noassertion_in_the_document(self):
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], _MODULE_LOCK, None, None, ["a/Cargo.lock"], None, [None]
+        )
+        doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", packages)
+        crate = next(p for p in doc["packages"] if p["name"] == "bitflags")
+        self.assertEqual(crate["licenseDeclared"], "NOASSERTION")
+        self.assertIn("No license is declared", crate["comment"])
+
+    def test_modules_and_first_party_packages_are_left_alone(self):
+        packages = self._packages([None])
+        self.assertEqual(packages["rules_rust"].license, "")
+        self.assertNotIn(
+            "license", packages["rules_rust"].comment.lower().replace("local", "")
+        )
+        self.assertNotIn("No license", packages["rust_crates"].comment)
+
+    def test_a_crate_that_a_pin_and_a_lockfile_share_gets_the_license(self):
+        crates = gen_sbom.crates_from_cargo_locks([_LOCK_A], ["a/Cargo.lock"])
+        bitflags = next(p for p in crates if p.name == "bitflags")
+        pin = dataclasses.replace(bitflags, depends_on=(), comment="pinned too")
+        bazel = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        packages = gen_sbom.collect_packages(
+            [_LOCK_A], _MODULE_LOCK, [pin], None, ["a/Cargo.lock"], None, [bazel]
+        )
+        self.assertEqual(
+            next(p for p in packages if p.name == "bitflags").license, "MIT"
+        )
+
+    def test_without_cargo_bazel_texts_nothing_changes(self):
+        plain = gen_sbom.collect_packages([_LOCK_A], _MODULE_LOCK)
+        self.assertEqual({p.license for p in plain}, {""})
+        self.assertNotIn(
+            "license",
+            " ".join(p.comment or "" for p in plain).lower().replace("local", ""),
+        )
+
+    def test_the_licenses_do_not_depend_on_the_order_of_the_lockfiles(self):
+        bazel_a = json.dumps({"crates": {"bitflags 2.9.1": _bazel_entry("MIT")}})
+        first = gen_sbom.collect_packages(
+            [_LOCK_A, _LOCK_B],
+            _MODULE_LOCK,
+            None,
+            None,
+            ["a", "b"],
+            None,
+            [bazel_a, None],
+        )
+        second = gen_sbom.collect_packages(
+            [_LOCK_B, _LOCK_A],
+            _MODULE_LOCK,
+            None,
+            None,
+            ["b", "a"],
+            None,
+            [None, bazel_a],
+        )
+        self.assertEqual(first, second)
+
+
+class ValidateLicenseTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = gen_sbom.build_spdx("o", _COMMIT, "2026-12-11T15:00:00Z", _collect())
+        self.crate = next(p for p in self.doc["packages"] if "checksums" in p)
+
+    def test_a_valid_expression_is_accepted(self):
+        for value in (
+            "MIT",
+            "MIT OR Apache-2.0",
+            "NOASSERTION",
+            "NONE",
+            "(MIT OR Apache-2.0) AND BSD-3-Clause",
+        ):
+            with self.subTest(value=value):
+                self.crate["licenseDeclared"] = value
+                self.assertEqual(gen_sbom.validate_document(self.doc), [])
+
+    def test_a_license_that_is_not_an_expression_is_reported(self):
+        for value in (
+            "MIT/Apache-2.0",
+            "mit or apache-2.0",
+            "See LICENSE",
+            "",
+            "MIT OR",
+            "LicenseRef-x",
+        ):
+            with self.subTest(value=value):
+                self.crate["licenseDeclared"] = value
+                problems = gen_sbom.validate_document(self.doc)
+                self.assertTrue(any("licenseDeclared" in p for p in problems), problems)
+
+
+class CargoBazelNextToLockTest(unittest.TestCase):
+    def _run(self, with_bazel_lock):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            (root / "Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "MODULE.bazel.lock").write_text(_MODULE_LOCK, encoding="utf-8")
+            if with_bazel_lock:
+                (root / "cargo-bazel-lock.json").write_text(
+                    json.dumps(
+                        {"crates": {"bitflags 2.9.1": _bazel_entry("MIT/Apache-2.0")}}
+                    ),
+                    encoding="utf-8",
+                )
+            out = root / "sbom.json"
+            with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                code = gen_sbom.main(
+                    [
+                        *_SKIP_CHECKS,
+                        "--repo-root",
+                        tmp,
+                        "--cargo-lock",
+                        str(root / "Cargo.lock"),
+                        "--module-lock",
+                        str(root / "MODULE.bazel.lock"),
+                        "--commit",
+                        _COMMIT,
+                        "--created",
+                        "2026-12-11T15:00:00Z",
+                        "--output",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+            return {p["name"]: p for p in doc["packages"]}
+
+    def test_the_file_next_to_the_lockfile_gives_the_license(self):
+        packages = self._run(True)
+        self.assertEqual(packages["bitflags"]["licenseDeclared"], "MIT OR Apache-2.0")
+
+    def test_without_the_file_the_crate_says_why_it_has_no_license(self):
+        packages = self._run(False)
+        self.assertEqual(packages["bitflags"]["licenseDeclared"], "NOASSERTION")
+        self.assertIn("No license is declared", packages["bitflags"]["comment"])
+
+    def test_the_file_is_looked_for_next_to_each_lockfile_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a").mkdir()
+            (root / "a/Cargo.lock").write_text(_LOCK_A, encoding="utf-8")
+            (root / "cargo-bazel-lock.json").write_text("{}", encoding="utf-8")
+            self.assertIsNone(gen_sbom._cargo_bazel_text(root / "a/Cargo.lock"))
+            (root / "a/cargo-bazel-lock.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(gen_sbom._cargo_bazel_text(root / "a/Cargo.lock"), "{}")
+
+
 if __name__ == "__main__":
     unittest.main()
