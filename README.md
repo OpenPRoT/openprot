@@ -16,14 +16,20 @@ You can run tasks using the Pigweed workflow launcher `pw` or `bazel`.
 
 - `./pw presubmit` - Run presubmit checks: formatting, license checks, C/C++ header checks and `clippy`.
 - `./pw format` - Run the code formatters.
-- `bazel test //...` - Run all tests.
+- `./pw default` - Build everything buildable on a dev host, without running tests.
+- `./pw ci` - Build and run the CI tests, excluding hardware and Verilator targets.
+- `bazel test //path/to:target` - Run the tests of one target. Wildcard builds and tests need
+  tag filters; see [docs/src/usage.md](docs/src/usage.md).
 - `bazel build //docs` - Build documentation.
 - `bazel run //:watch build //docs` - Rebuild documentation when files change. `./pw watch build //docs` does the same.
 - `bazel run //docs:serve` - Serve documentation on `http://localhost:8000`.
 
 ### Development
 
-The project is structured as a bazel module.
+The project is structured as a bazel module. See
+[docs/src/architecture.md](docs/src/architecture.md) for the repository layout (`hal/`,
+`services/`, `product/`, `third_party/`) and [AGENTS.md](AGENTS.md) for the build, test and
+pre-push commands.
 
 ### Supply chain security
 
@@ -124,11 +130,11 @@ in `rust-project.json`. Check, in order:
    on the host, with no error. Pass the config that selects its Bazel platform
    after the `--`. The configs are defined in `.bazelrc`:
 
-   | Directory               | Config                           |
-   |-------------------------|----------------------------------|
-   | `product/ast1060/`      | `--config=ast1060_qemu`          |
-   | `product/earlgrey/`     | `--config=earlgrey_silicon`      |
-   | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator` |
+   | Directory               | Config                                                      |
+   |-------------------------|-------------------------------------------------------------|
+   | `product/ast1060/`      | `--config=ast1060_qemu` (or `ast1060_test_harness` for the board) |
+   | `product/earlgrey/`     | `--config=earlgrey_silicon`                                 |
+   | `product/caliptra_mcu/` | `--config=caliptra_mcu_emulator`                            |
 
 3. **No config exists for your product?** Add one to `.bazelrc` next to the existing
    ones. It must use the `common:` prefix, not just `build:`, so the setting also
@@ -162,8 +168,10 @@ suggested starting point:
             "bazel", "run",
             "--noshow_progress", "--noshow_loading_progress", "--show_result=0",
             "--ui_event_filters=-info,-warning,-debug", "--curses=no", "--color=no",
+            "--build_tag_filters=-do_not_build,-kernel_doc_test",
             "@rules_rust//tools/rust_analyzer:discover_bazel_rust_project", "--",
-            "--bazel_arg=--config=ast1060_qemu"
+            "--bazel_arg=--config=ast1060_qemu",
+            "{arg}"
         ],
         "progressLabel": "bazel",
         "filesToWatch": ["BUILD", "BUILD.bazel", "MODULE.bazel", "*.bzl"]
@@ -178,6 +186,8 @@ suggested starting point:
         "//product/ast1060/..."
     ],
     "rust-analyzer.files.exclude": ["third_party/**", "bazel-*/**"],
+    "rust-analyzer.inlayHints.implicitDrops.enable": false,
+    "bazel.executable": "/usr/bin/bazel",
     "bazel.buildifier.executable": "/usr/local/bin/buildifier",
     "bazel.codeLens.enable": true,
     "[rust]": {
@@ -192,21 +202,23 @@ suggested starting point:
 ```
 
 - `discoverConfig` makes rust-analyzer ask Bazel for the crate graph, so you do not need
-  to generate `rust-project.json` by hand. The `--bazel_arg` and `--ui_event_filters`
-  flags matter: rust-analyzer parses every line the command prints as JSON, so any Bazel
+  to generate `rust-project.json` by hand. The `--bazel_arg`, `--ui_event_filters` and
+  `--build_tag_filters` flags matter (the last one skips targets tagged `do_not_build` or
+  `kernel_doc_test`): rust-analyzer parses every line the command prints as JSON, so any Bazel
   progress output on stderr makes discovery fail with `expected value`. Rerunning
   `gen_rust_project` (step 3) and setting `"rust-analyzer.linkedProjects":
   ["rust-project.json"]` instead is still supported.
-- Without an argument, discovery covers `//...` under the given config, which is large
-  (see the memory note in step 3). If it is too heavy, append `"{arg}"` to the command so
-  rust-analyzer discovers only the package of the file you open.
+- `"{arg}"` is a placeholder that rust-analyzer replaces with the file you open, so
+  discovery covers only that file's package instead of `//...` (which is large; see the
+  memory note in step 3). Keep it as the last element of the command.
 - `checkOnSave` and `check.overrideCommand` show compiler errors inline. rust-analyzer
   needs `--@rules_rust//:error_format=json` so rustc emits machine-readable diagnostics.
   This builds the whole target tree on every save, so narrow the label
   (e.g. `//product/ast1060/chip/peripherals/...`) if it is slow.
 - `cachePriming.enable`, `numThreads` and `files.exclude` limit rust-analyzer's memory
   use; relax them if your machine has plenty of RAM.
-- Set `bazel.buildifier.executable` to the output of `which buildifier`.
+- Set `bazel.executable` and `bazel.buildifier.executable` to the output of `which bazel`
+  and `which buildifier`.
 - `[rust]` formats on save with rustfmt, which the pinned toolchain in `rust-toolchain.toml`
   provides. Run "Format Document" once to confirm it works.
 
