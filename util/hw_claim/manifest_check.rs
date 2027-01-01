@@ -133,7 +133,7 @@ fn main() {
         .clone();
 
     let text = std::fs::read_to_string(&path).expect("read manifest");
-    let manifest: Manifest = serde_json5::from_str(&text).expect("parse manifest");
+    let manifest: Manifest = json5::from_str(&text).expect("parse manifest");
 
     let mut conflicts = 0;
     let mut pins_checked = 0;

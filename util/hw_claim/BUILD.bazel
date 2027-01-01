@@ -10,8 +10,8 @@ rust_binary(
     srcs = ["manifest_check.rs"],
     edition = "2024",
     deps = [
+        "@rust_crates//:json5",
         "@rust_crates//:serde",
-        "@rust_crates//:serde_json5",
     ],
 )
 
