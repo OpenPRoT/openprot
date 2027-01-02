@@ -646,7 +646,8 @@ pub struct RecvAnyArgs {
 impl RecvAnyArgs {
     /// The handles to wait on, in priority order.
     pub fn handles(&self) -> &[u32] {
-        &self.handles[..self.count]
+        // `decode_recv_any` checked `count`, so this is never the empty default.
+        self.handles.get(..self.count).unwrap_or(&[])
     }
 }
 

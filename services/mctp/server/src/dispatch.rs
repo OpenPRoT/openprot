@@ -108,7 +108,9 @@ pub fn dispatch_mctp_op<S: Sender, const N: usize>(
             for (slot, raw) in handles.iter_mut().zip(args.handles()) {
                 *slot = Handle(*raw);
             }
-            let handles = &handles[..args.handles().len()];
+            let Some(handles) = handles.get(..args.handles().len()) else {
+                return DispatchOutcome::Reply(encode_error(response, ResponseCode::BadArgument));
+            };
 
             match server.try_recv_any(handles, recv_buf) {
                 Some((fired, meta)) => encode_recv_on(response, recv_buf, fired, &meta),
